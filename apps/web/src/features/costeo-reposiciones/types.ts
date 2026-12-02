@@ -65,8 +65,14 @@ export interface PiezaAdmin extends Pieza {
   usos: number
 }
 
-/** Un producto de los ítems de la orden con sus tallas: lo único que se puede elegir como prenda. */
-export interface PrendaDisponible {
+/**
+ * Un ÍTEM de la orden con su producto y sus tallas: lo único que se puede elegir como prenda.
+ * Uno por ítem, no por producto: el mismo producto aparece en varios ítems de una orden.
+ */
+export interface ItemDisponible {
+  idLineaProduccion: number
+  /** El Item tal como sale en la OP impresa: `7013425919-2`. */
+  codigoLine: string
   idProducto: number
   codigo: string
   descripcion: string | null
@@ -80,16 +86,31 @@ export interface SiguienteNumero {
   estilos: string[]
   /** Si la orden no tiene ítems (las migradas del legacy) no se piden prendas. */
   tieneItems: boolean
-  prendasDisponibles: PrendaDisponible[]
+  itemsDisponibles: ItemDisponible[]
 }
 
 /** Una prenda repuesta, ya guardada, con producto y talla resueltos. */
 export interface ReposicionPrenda {
   idReposicionPrenda: number
+  /** De qué defecto de la reposición es. */
+  idReposicionDefecto: number
+  /** NULL solo en las históricas cuyo producto estaba en varios ítems. */
+  lineaProduccion: { idLineaProduccion: number; codigoLine: string } | null
   cantidad: number
   producto: { idProducto: number; codigo: string; descripcion: string | null; estilo: { nombre: string } | null }
   talla: { idTalla: number; nombre: string; orden: number }
   pieza: Pieza
+}
+
+/** Un defecto de la reposición con su departamento, responsable y consumo propios. */
+export interface ReposicionDefecto {
+  idReposicionDefecto: number
+  orden: number
+  yardasPapel: string
+  yardasTela: string
+  defecto: Defecto
+  departamento: Departamento
+  empleado: { nombres: string } | null
 }
 
 export interface Reposicion {
@@ -106,10 +127,15 @@ export interface Reposicion {
   creadoEn: string
   anuladoEn: string | null
   motivoAnulacion: string | null
+  /** El del defecto 1 ("principal"); el detalle de todos está en `defectos`. */
   departamento: Departamento
   defecto: Defecto
   empleado: { nombres: string } | null
+  /** Los defectos (1..N). `yardasPapel`/`yardasTela` de arriba son la SUMA de estos. */
+  defectos: ReposicionDefecto[]
   impresora: Impresora | null
+  /** Autorizada pero el papel todavía no salió del rollo (falta impresora o rollo). */
+  descuentoPendiente: boolean
   calandra: Calandra | null
   tipoPapel: { nombre: string } | null
   insumoTela: InsumoTela | null
@@ -200,18 +226,40 @@ export interface FilaSeguimiento {
   semaforo: SemaforoReposicion | null
   anuladoEn: string | null
   motivoAnulacion: string | null
+  /** Los del defecto 1; el detalle de todos va en `defectos`. */
   departamento: string
   defecto: string
   responsable: string | null
+  defectos: {
+    idReposicionDefecto: number
+    orden: number
+    defecto: string
+    departamento: string
+    responsable: string | null
+    yardasPapel: number
+    yardasTela: number
+  }[]
+  /** Autorizada con el papel todavía sin descontar. */
+  descuentoPendiente: boolean
+  /** Reimpresión sin impresora asignada todavía. */
+  sinImpresora: boolean
   bodegaSac: string | null
   impresora: string | null
   calandra: string | null
   tipoPapel: string | null
   tela: { codigo: string; descripcion: string } | null
+  /** SUMA de los defectos. */
   yardasPapel: number
   yardasTela: number
   comentario: string | null
-  prendas: { producto: string; talla: string; pieza: string; cantidad: number }[]
+  prendas: {
+    idReposicionDefecto: number
+    item: string | null
+    producto: string
+    talla: string
+    pieza: string
+    cantidad: number
+  }[]
   materiales: { codigo: string; descripcion: string; unidad: string; cantidad: number }[]
   creadoPor: number
   creadoPorNombre: string | null
@@ -232,6 +280,8 @@ export interface FilaSeguimiento {
     entregar: boolean
     /** Modo sin validaciones prendido y la reposición sigue esperando validación. */
     autorizarDirecto: boolean
+    /** El equipo de impresión puede asignar (o reasignar) la impresora. */
+    asignarImpresora: boolean
     anular: boolean
   }
 }
@@ -267,6 +317,9 @@ export interface ResumenSeguimiento {
   porRecoger: number
   despachadas: number
   porValidar: number
+  /** Reposiciones esperando que el equipo de impresión asigne impresora (si el usuario puede). */
+  porAsignar: number
+  puedeAsignarImpresora: boolean
   devueltasMias: number
   pasosQueValido: number[]
   puedeImprimir: boolean
@@ -285,6 +338,8 @@ export interface AvisosReposiciones {
   devueltas: { cantidad: number; masReciente: string | null }
   /** Las que pidió (o cuyo encargado de área es) este usuario y bodega ya dejó listas. */
   porRecoger: { cantidad: number; masReciente: string | null }
+  /** Equipo de impresión: reposiciones esperando impresora. `masReciente` = la CREACIÓN más nueva. */
+  porAsignarImpresora: { cantidad: number; masReciente: string | null }
 }
 
 export interface PaginaSeguimiento {

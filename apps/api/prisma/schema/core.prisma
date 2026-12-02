@@ -80,6 +80,12 @@ model Rol {
   /// sumar un rol permisivo para anular el control.
   /// + SQL: CHECK (NULL o entre 0 y 1440).
   minutosInactividad  Int?                @map("minutos_inactividad")
+  /// false = los usuarios con este rol pueden ACTUAR en lo que sus permisos
+  /// permiten, pero no reciben avisos por ello (toast, contador del menú,
+  /// notificación de Windows). Es lo que separa "puede hacerlo" de "le toca
+  /// hacerlo": ADMIN tiene los permisos de todos los pasos y sin esto recibiría
+  /// toda la cola. Un aviso llega solo si el permiso viene de un rol con true.
+  recibeAvisos        Boolean             @default(true) @map("recibe_avisos")
   permisos            RolPermiso[]
   usuarioEmpresaRoles UsuarioEmpresaRol[]
 

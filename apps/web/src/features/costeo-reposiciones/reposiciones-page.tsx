@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
@@ -13,15 +13,13 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { Textarea } from '@/components/ui/textarea'
 import { useAuth } from '@/features/auth/auth-context'
 import { costeoOrdenesApi } from '@/features/costeo-ordenes/api'
-import { costeoRollosApi } from '@/features/costeo-rollos/api'
 import { ApiError } from '@/lib/api'
 import { avisarError, avisarExito, avisarFaltan } from '@/lib/avisos'
 import { normalizarCodigoCosteo } from '@/lib/codigos-costeo'
 import { resumirMateriales } from '@/lib/materiales'
-import { resumirPrendas } from '@/lib/prendas'
+import { etiquetaItem, resumirPrendas } from '@/lib/prendas'
 import { costeoReposicionesApi } from './api'
 import { ModalAnular } from './components/modal-anular'
-import { PanelImpresoras } from './components/panel-impresoras'
 import { SeccionMateriales, type LineaMaterial } from './components/seccion-materiales'
 import { ModalPiezas } from './components/modal-piezas'
 import { SeccionPrendas, type LineaPrenda } from './components/seccion-prendas'
@@ -46,34 +44,48 @@ const CATEGORIA_TELA = 'Telas'
 
 const SIN_VALOR = '__ninguno__'
 
-/** Los campos que participan de la validacion de "falta completar". */
-type CampoForm =
-  | 'idDepartamento'
-  | 'idDefecto'
-  | 'idImpresora'
-  | 'yardasPapel'
-  | 'idInsumoTela'
-  | 'yardasTela'
-  | 'materiales'
-  | 'prendas'
+/**
+ * Un defecto de la reposición con su departamento, su consumo y sus prendas. Una reposición
+ * puede tener varios; lo que se descuenta es la SUMA (el servidor la calcula).
+ */
+interface DefectoForm {
+  /** Identidad estable de la tarjeta (no el índice: quitar una no debe mover las demás). */
+  clave: number
+  idDefecto: string
+  idDepartamento: string
+  yardasPapel: string
+  yardasTela: string
+  /** Las yardas de tela igualan a las de papel hasta que alguien las edite. */
+  telaTocada: boolean
+  prendas: LineaPrenda[]
+}
+
+let secuenciaDefecto = 0
+const defectoVacio = (): DefectoForm => ({
+  clave: ++secuenciaDefecto,
+  idDefecto: '',
+  idDepartamento: '',
+  yardasPapel: '',
+  yardasTela: '',
+  telaTocada: false,
+  prendas: [],
+})
 
 function campoVacio() {
   return {
     fecha: HORA_LOCAL(),
-    idDepartamento: '',
-    idDefecto: '',
     bodegaSac: '',
-    idImpresora: '',
-    yardasPapel: '',
     idCalandra: '',
     idInsumoTela: '',
-    yardasTela: '',
     comentario: '',
   }
 }
 
+/** Marca de un control para el "falta completar": `d3:idDefecto`, `idInsumoTela`, `materiales`. */
+const marca = (clave: number, campo: string) => `d${clave}:${campo}`
+
 export function ReposicionesPage() {
-  const marca = useMarcaEmpresa()
+  const marcaEmpresa = useMarcaEmpresa()
   const queryClient = useQueryClient()
   const { usuario, tienePermiso } = useAuth()
   const puedeAnular = tienePermiso('costeo.reposicion.anular')
@@ -97,47 +109,25 @@ export function ReposicionesPage() {
   const [ordenInfo, setOrdenInfo] = useState<{ idOrdenProduccion: number; cliente: string | null; estilos: string[] } | null>(null)
 
   const [campos, setCampos] = useState(campoVacio())
+  // Los defectos (mínimo uno). Cada uno con su departamento, consumo y prendas.
+  const [defectosForm, setDefectosForm] = useState<DefectoForm[]>(() => [defectoVacio()])
   // REIMPRESION (papel + tela) o MATERIALES (N insumos). Son excluyentes: el
   // CHECK `ck_reposicion_tipo_regla` las separa en la base, así que una mezcla
   // ni siquiera es representable.
   const [esMateriales, setEsMateriales] = useState(false)
   const [materiales, setMateriales] = useState<LineaMaterial[]>([])
-  // Qué prendas (producto + talla + pieza + cantidad) cubre la reposición. Obligatorio si
-  // la orden tiene ítems; el servidor lo valida igual.
-  const [prendas, setPrendas] = useState<LineaPrenda[]>([])
-  // Las yardas de tela igualan a las de papel salvo que alguien las edite: el
-  // usuario confirmó que "regularmente son el mismo número, muy raras veces
-  // cambia". En cuanto se tocan, dejan de copiarse solas.
-  const [telaTocada, setTelaTocada] = useState(false)
   const [guardando, setGuardando] = useState(false)
   // Que campos faltan AHORA MISMO (recalculado en cada submit fallido). Se
   // usa para marcar los controles en rojo (`aria-invalid`) y llevar el foco
   // al primero — el toast dice QUE falta, esto dice DONDE. Se vacia en
   // cuanto el campo se toca, no cuando queda valido: mas simple y, en la
   // practica, pasa casi siempre al mismo tiempo.
-  const [camposInvalidos, setCamposInvalidos] = useState<Set<CampoForm>>(new Set())
+  const [camposInvalidos, setCamposInvalidos] = useState<Set<string>>(new Set())
   const [reposicionAnular, setReposicionAnular] = useState<Reposicion | null>(null)
 
-  const refDepartamento = useRef<HTMLButtonElement>(null)
-  const refDefecto = useRef<HTMLButtonElement>(null)
-  const refImpresora = useRef<HTMLButtonElement>(null)
-  const refYardasPapel = useRef<HTMLInputElement>(null)
-  const refInsumoTela = useRef<HTMLButtonElement>(null)
-  const refYardasTela = useRef<HTMLInputElement>(null)
-  const refMateriales = useRef<HTMLDivElement>(null)
-  const refPrendas = useRef<HTMLDivElement>(null)
-  const refsPorCampo: Record<CampoForm, React.RefObject<HTMLElement | null>> = {
-    idDepartamento: refDepartamento,
-    idDefecto: refDefecto,
-    idImpresora: refImpresora,
-    yardasPapel: refYardasPapel,
-    idInsumoTela: refInsumoTela,
-    yardasTela: refYardasTela,
-    materiales: refMateriales,
-    prendas: refPrendas,
-  }
+  const invalido = (id: string) => camposInvalidos.has(id)
 
-  function limpiarInvalido(campo: CampoForm) {
+  function limpiarInvalido(campo: string) {
     setCamposInvalidos((prev) => {
       if (!prev.has(campo)) return prev
       const next = new Set(prev)
@@ -163,16 +153,6 @@ export function ReposicionesPage() {
     () => (todosLosInsumos ?? []).filter((i) => i.categoria === CATEGORIA_TELA),
     [todosLosInsumos],
   )
-  const { data: impresoras } = useQuery({
-    queryKey: ['costeo-rollos', 'impresoras'],
-    queryFn: () => costeoRollosApi.listarImpresoras(),
-  })
-  // Misma queryKey que usa PanelImpresoras, así que react-query lo sirve de
-  // caché y no hay una segunda llamada.
-  const { data: panelRollos } = useQuery({
-    queryKey: ['costeo-rollos', 'panel'],
-    queryFn: () => costeoRollosApi.panel(),
-  })
   const { data: siguienteNumero } = useQuery({
     queryKey: ['costeo-reposiciones', 'siguiente-numero', opBuscada],
     queryFn: () => costeoReposicionesApi.siguienteNumero(opBuscada!),
@@ -214,21 +194,13 @@ export function ReposicionesPage() {
         setErrorOp(null)
         const local = new Date(r.fecha)
         local.setMinutes(local.getMinutes() - local.getTimezoneOffset())
-        const yp = String(Number(r.yardasPapel) || '')
-        const yt = r.insumoTela ? String(Number(r.yardasTela)) : ''
         setCampos({
           fecha: local.toISOString().slice(0, 16),
-          idDepartamento: String(r.departamento.idDepartamento),
-          idDefecto: String(r.defecto.idDefecto),
           bodegaSac: r.bodegaSac ?? '',
-          idImpresora: r.impresora ? String(r.impresora.idImpresora) : '',
-          yardasPapel: yp,
           idCalandra: r.calandra ? String(r.calandra.idCalandra) : '',
           idInsumoTela: r.insumoTela ? String(r.insumoTela.idInsumo) : '',
-          yardasTela: yt,
           comentario: r.comentario ?? '',
         })
-        setTelaTocada(yt !== yp)
         setEsMateriales(r.tipo === 'MATERIALES')
         setMateriales(
           r.reposicionInsumos.map((m) => ({
@@ -239,16 +211,36 @@ export function ReposicionesPage() {
             cantidad: String(Number(m.cantidad)),
           })),
         )
-        setPrendas(
-          r.prendas.map((p) => ({
-            idProducto: p.producto.idProducto,
-            codigo: p.producto.codigo,
-            idTalla: p.talla.idTalla,
-            talla: p.talla.nombre,
-            idPieza: p.pieza.idPieza,
-            pieza: p.pieza.nombre,
-            cantidad: p.cantidad,
-          })),
+        // Un DefectoForm por defecto de la reposición, con SUS prendas (las históricas sin
+        // ítem no se pueden corregir por acá y no se cargan: el servidor las rehace de cero).
+        const lista = r.defectos.length > 0 ? r.defectos : []
+        setDefectosForm(
+          lista.length > 0
+            ? lista.map((d) => {
+                const yp = String(Number(d.yardasPapel) || '')
+                const yt = r.insumoTela ? String(Number(d.yardasTela)) : ''
+                return {
+                  clave: ++secuenciaDefecto,
+                  idDefecto: String(d.defecto.idDefecto),
+                  idDepartamento: String(d.departamento.idDepartamento),
+                  yardasPapel: yp,
+                  yardasTela: yt,
+                  telaTocada: yt !== yp,
+                  prendas: r.prendas
+                    .filter((p) => p.idReposicionDefecto === d.idReposicionDefecto && p.lineaProduccion)
+                    .map((p) => ({
+                      idLineaProduccion: p.lineaProduccion!.idLineaProduccion,
+                      codigoLine: p.lineaProduccion!.codigoLine,
+                      codigo: p.producto.codigo,
+                      idTalla: p.talla.idTalla,
+                      talla: p.talla.nombre,
+                      idPieza: p.pieza.idPieza,
+                      pieza: p.pieza.nombre,
+                      cantidad: p.cantidad,
+                    })),
+                }
+              })
+            : [defectoVacio()],
         )
         const dev = [...eventos].reverse().find((e) => e.accion === 'DEVOLVER')
         setMotivoDevolucion(r.estado === 'DEVUELTA' && dev ? { usuario: dev.usuario, motivo: dev.motivo, paso: dev.paso } : null)
@@ -272,27 +264,9 @@ export function ReposicionesPage() {
     setCodigoOp('')
   }
 
-  // El selector solo ofrece impresoras con un rollo montado AHORA: elegir una
-  // sin rollo terminaba siempre en un 409 al guardar, porque el servidor
-  // resuelve el rollo con fn_rollo_en y no acepta uno indeterminado. Registrar
-  // sobre una impresora sin rollo es la excepción (una reposición de algo que
-  // pasó antes, con ese rollo ya desmontado) y exige permiso de administrador;
-  // el servidor valida lo mismo, esto no es solo cosmética.
-  const idsConRollo = new Set(
-    (panelRollos ?? []).filter((p) => p.montaje).map((p) => p.impresora.idImpresora),
-  )
-  // Desde el flujo de validaciones el rollo se resuelve al AUTORIZAR (paso 6),
-  // no al registrar, así que se ofrecen todas las impresoras activas. El panel
-  // de la derecha sigue mostrando cuáles tienen rollo ahora, como referencia.
-  // Modo sin validaciones: el papel sale al registrar, así que vale la regla de
-  // siempre — solo impresoras con rollo montado ahora, salvo que el usuario tenga
-  // el permiso de excepción. El servidor valida lo mismo.
   // Vale para toda la empresa (modo transitorio) o solo para esta persona: quien tiene
   // `sin_validacion` registra y se autoriza en el acto, aunque la empresa use el flujo.
   const sinValidacion = useModoSinValidacion() || tienePermiso('costeo.reposicion.sin_validacion')
-  const puedeSinRollo = tienePermiso('costeo.reposicion.impresora_sin_rollo')
-  const impresorasElegibles =
-    sinValidacion && !puedeSinRollo && panelRollos ? (impresoras ?? []).filter((i) => idsConRollo.has(i.idImpresora)) : (impresoras ?? [])
 
   async function buscarOp() {
     if (!codigoOp.trim()) return
@@ -319,25 +293,36 @@ export function ReposicionesPage() {
   function limpiarFormulario() {
     setCampos(campoVacio())
     setMateriales([])
-    setPrendas([])
-    setTelaTocada(false)
+    setDefectosForm([defectoVacio()])
     setCamposInvalidos(new Set())
   }
 
   function set<K extends keyof ReturnType<typeof campoVacio>>(campo: K, valor: string) {
     setCampos((prev) => ({ ...prev, [campo]: valor }))
-    if (campo in refsPorCampo) limpiarInvalido(campo as CampoForm)
+    limpiarInvalido(campo)
+  }
+
+  function actualizarDefecto(clave: number, parche: Partial<DefectoForm>) {
+    setDefectosForm((prev) => prev.map((d) => (d.clave === clave ? { ...d, ...parche } : d)))
   }
 
   /** Las yardas de papel arrastran a las de tela mientras nadie las edite. */
-  function setYardasPapel(valor: string) {
-    setCampos((prev) => ({
-      ...prev,
-      yardasPapel: valor,
-      yardasTela: telaTocada ? prev.yardasTela : valor,
-    }))
-    limpiarInvalido('yardasPapel')
-    if (!telaTocada) limpiarInvalido('yardasTela')
+  function setYardasPapel(clave: number, valor: string) {
+    setDefectosForm((prev) =>
+      prev.map((d) =>
+        d.clave === clave ? { ...d, yardasPapel: valor, yardasTela: d.telaTocada ? d.yardasTela : valor } : d,
+      ),
+    )
+    limpiarInvalido(marca(clave, 'yardasPapel'))
+    limpiarInvalido(marca(clave, 'yardasTela'))
+  }
+
+  function agregarDefecto() {
+    setDefectosForm((prev) => [...prev, defectoVacio()])
+  }
+
+  function quitarDefecto(clave: number) {
+    setDefectosForm((prev) => (prev.length <= 1 ? prev : prev.filter((d) => d.clave !== clave)))
   }
 
   function cambiarMateriales(lineas: typeof materiales) {
@@ -345,40 +330,46 @@ export function ReposicionesPage() {
     if (lineas.length > 0) limpiarInvalido('materiales')
   }
 
+  // Lo que se va a descontar: solo para MOSTRAR, el servidor recalcula la suma.
+  const totalPapel = defectosForm.reduce((a, d) => a + (Number(d.yardasPapel) || 0), 0)
+  const totalTela = defectosForm.reduce((a, d) => a + (Number(d.yardasTela) || 0), 0)
+  const tieneItems = siguienteNumero?.tieneItems ?? true
+
   /**
    * Las mismas reglas que verifica el servidor, para no gastar un viaje. El
    * servidor las revalida igual: ocultar un control no es una validacion.
    * Cada item lleva la seccion donde esta el campo (para el toast) y a que
    * control corresponde (para marcarlo en rojo y enfocarlo).
    */
-  function loQueFalta(): { campo: CampoForm; seccion: string; etiqueta: string }[] {
-    const faltan: { campo: CampoForm; seccion: string; etiqueta: string }[] = []
-    if (!campos.idDepartamento)
-      faltan.push({ campo: 'idDepartamento', seccion: 'Datos', etiqueta: 'Departamento' })
-    if (!campos.idDefecto)
-      faltan.push({ campo: 'idDefecto', seccion: 'Datos', etiqueta: 'Defecto' })
-    // Solo se exige si la orden tiene ítems; las migradas del legacy no los
-    // tienen y se registran sin prendas. El servidor revalida.
-    if (siguienteNumero?.tieneItems && prendas.length === 0)
-      faltan.push({ campo: 'prendas', seccion: 'Prendas', etiqueta: 'Agregar al menos una prenda' })
+  function loQueFalta(): { campo: string; seccion: string; etiqueta: string }[] {
+    const faltan: { campo: string; seccion: string; etiqueta: string }[] = []
+    defectosForm.forEach((d, i) => {
+      const seccion = `Defecto ${i + 1}`
+      if (!d.idDepartamento)
+        faltan.push({ campo: marca(d.clave, 'idDepartamento'), seccion, etiqueta: 'Departamento' })
+      if (!d.idDefecto) faltan.push({ campo: marca(d.clave, 'idDefecto'), seccion, etiqueta: 'Defecto' })
+      // Solo se exige si la orden tiene ítems (las migradas del legacy no los tienen) y no es
+      // MATERIALES: reponer una etiqueta no implica reemplazar la prenda. El servidor revalida.
+      if (!esMateriales && tieneItems && siguienteNumero && d.prendas.length === 0)
+        faltan.push({ campo: marca(d.clave, 'prendas'), seccion, etiqueta: 'Agregar al menos una prenda' })
+      if (!esMateriales) {
+        if (!(Number(d.yardasPapel) > 0))
+          faltan.push({ campo: marca(d.clave, 'yardasPapel'), seccion, etiqueta: 'Yardas de papel' })
+        // A diferencia del papel, 0 es un valor válido acá: a veces se usan
+        // retazos de tela y el consumo real es cero. Lo que falta es que el
+        // campo esté vacío o con algo que no sea un número (negativo incluido),
+        // no que valga 0 — por eso no se puede usar `Number(x) > 0` como con
+        // yardasPapel, que sí exige una cantidad positiva.
+        if (d.yardasTela.trim() === '' || !(Number(d.yardasTela) >= 0))
+          faltan.push({ campo: marca(d.clave, 'yardasTela'), seccion, etiqueta: 'Yardas de tela' })
+      }
+    })
     if (esMateriales) {
       if (materiales.length === 0)
         faltan.push({ campo: 'materiales', seccion: 'Materiales', etiqueta: 'Agregar al menos un material' })
-      return faltan
-    }
-    if (!campos.idImpresora)
-      faltan.push({ campo: 'idImpresora', seccion: 'Papel', etiqueta: 'Impresora' })
-    if (!(Number(campos.yardasPapel) > 0))
-      faltan.push({ campo: 'yardasPapel', seccion: 'Papel', etiqueta: 'Yardas de papel' })
-    if (!campos.idInsumoTela)
+    } else if (!campos.idInsumoTela) {
       faltan.push({ campo: 'idInsumoTela', seccion: 'Tela', etiqueta: 'Insumo de tela' })
-    // A diferencia del papel, 0 es un valor válido acá: a veces se usan
-    // retazos de tela y el consumo real es cero. Lo que falta es que el
-    // campo esté vacío o con algo que no sea un número (negativo incluido),
-    // no que valga 0 — por eso no se puede usar `Number(x) > 0` como con
-    // yardasPapel, que sí exige una cantidad positiva.
-    if (campos.yardasTela.trim() === '' || !(Number(campos.yardasTela) >= 0))
-      faltan.push({ campo: 'yardasTela', seccion: 'Tela', etiqueta: 'Yardas de tela' })
+    }
     return faltan
   }
 
@@ -391,9 +382,9 @@ export function ReposicionesPage() {
       // El toast dice QUE falta; esto lleva al operario directo a DONDE esta.
       // Sin esto, con el formulario largo, el primer campo faltante puede
       // estar fuera de la pantalla y hay que ir a buscarlo a ciegas.
-      const primerRef = refsPorCampo[faltan[0].campo]
-      primerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
-      primerRef.current?.focus()
+      const primero = document.querySelector<HTMLElement>(`[data-campo="${faltan[0].campo}"]`)
+      primero?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      primero?.focus()
       return
     }
     setCamposInvalidos(new Set())
@@ -401,23 +392,29 @@ export function ReposicionesPage() {
     try {
       // Los campos del otro tipo no se mandan vacíos sino que no se mandan:
       // el servidor exige que una MATERIALES no traiga nada de papel ni tela.
+      // La impresora NO se manda: la asigna el equipo de impresión después.
       const cuerpo = {
         fecha: new Date(campos.fecha).toISOString(),
         tipo: esMateriales ? ('MATERIALES' as const) : ('REIMPRESION' as const),
-        idDepartamento: Number(campos.idDepartamento),
-        idDefecto: Number(campos.idDefecto),
         bodegaSac: campos.bodegaSac || undefined,
         comentario: campos.comentario || undefined,
-        ...(prendas.length > 0
-          ? {
-              prendas: prendas.map((p) => ({
-                idProducto: p.idProducto,
-                idTalla: p.idTalla,
-                idPieza: p.idPieza,
-                cantidad: p.cantidad,
-              })),
-            }
-          : {}),
+        defectos: defectosForm.map((d) => ({
+          idDefecto: Number(d.idDefecto),
+          idDepartamento: Number(d.idDepartamento),
+          ...(esMateriales
+            ? {}
+            : { yardasPapel: Number(d.yardasPapel), yardasTela: Number(d.yardasTela) }),
+          ...(d.prendas.length > 0
+            ? {
+                prendas: d.prendas.map((p) => ({
+                  idLineaProduccion: p.idLineaProduccion,
+                  idTalla: p.idTalla,
+                  idPieza: p.idPieza,
+                  cantidad: p.cantidad,
+                })),
+              }
+            : {}),
+        })),
         ...(esMateriales
           ? {
               materiales: materiales.map((m) => ({
@@ -426,11 +423,8 @@ export function ReposicionesPage() {
               })),
             }
           : {
-              yardasPapel: Number(campos.yardasPapel),
-              idImpresora: Number(campos.idImpresora),
               idCalandra: campos.idCalandra ? Number(campos.idCalandra) : undefined,
               idInsumoTela: Number(campos.idInsumoTela),
-              yardasTela: Number(campos.yardasTela),
             }),
       }
       if (enCorreccion) {
@@ -442,12 +436,18 @@ export function ReposicionesPage() {
         return
       }
       const resultado = await costeoReposicionesApi.crear({ ...cuerpo, codigoOp: opBuscada })
+      const sinImpresora = resultado.tipo === 'REIMPRESION' && !resultado.impresora
       if (resultado.estado === 'HISTORICA') {
         // Modo sin validaciones: quedó autorizada y se imprime como siempre.
-        avisarExito(`Reposición ${resultado.codigoRepo} registrada correctamente.`, {
-          etiqueta: 'Imprimir',
-          onClick: () => imprimirReposicion(resultado, usuario?.nombreCompleto ?? '', marca),
-        })
+        avisarExito(
+          `Reposición ${resultado.codigoRepo} registrada correctamente.${
+            sinImpresora ? ' El papel se descuenta cuando el equipo de impresión asigne la impresora.' : ''
+          }`,
+          {
+            etiqueta: 'Imprimir',
+            onClick: () => imprimirReposicion(resultado, usuario?.nombreCompleto ?? '', marcaEmpresa),
+          },
+        )
       } else {
         // Con el flujo activo no se imprime al registrar: la requisición sale
         // después de la autorización (paso 6).
@@ -474,7 +474,7 @@ export function ReposicionesPage() {
   }
 
   return (
-    <div className="mx-auto max-w-6xl p-4">
+    <div className="mx-auto max-w-4xl p-4">
       <AvisoModoSinValidacion className="mb-3" />
       <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
         <h1 className="text-xl font-semibold text-ink">{enCorreccion ? 'Corregir reposición' : 'Reposiciones'}</h1>
@@ -515,8 +515,7 @@ export function ReposicionesPage() {
         </Alert>
       )}
 
-      <div className="grid gap-4 lg:grid-cols-[1fr_280px]">
-      {/* `min-w-0`: un item de grid no baja de su ancho de contenido sin esto,
+      {/* `min-w-0`: un item de grid/flex no baja de su ancho de contenido sin esto,
           asi que la tabla de reposiciones estiraba la columna entera y la
           pagina desbordaba en telefono en vez de scrollear dentro de su
           `overflow-x-auto`. Mismo defecto ya visto en ImportPreviewDialog. */}
@@ -559,6 +558,8 @@ export function ReposicionesPage() {
               {siguienteNumero && !enCorreccion && (
                 <div className="col-span-2 text-xs text-ink-faint">
                   Siguiente número sugerido: <span className="font-mono font-medium text-ink">R{String(siguienteNumero.siguienteNumero).padStart(2, '0')}</span>
+                  {' · '}
+                  {siguienteNumero.itemsDisponibles.length} ítem(s) en la orden
                 </div>
               )}
             </div>
@@ -572,75 +573,15 @@ export function ReposicionesPage() {
             <CardTitle className="text-base">2. Datos de la reposición</CardTitle>
           </CardHeader>
           <CardContent className="space-y-3">
-            <div>
-              <Label className="mb-1 block text-xs">Fecha y hora</Label>
-              <Input type="datetime-local" value={campos.fecha} onChange={(e) => set('fecha', e.target.value)} />
-            </div>
-
-            <div>
-              <Label className="mb-1 block text-xs">Departamento</Label>
-              <Select value={campos.idDepartamento} onValueChange={(v) => set('idDepartamento', v)}>
-                <SelectTrigger
-                  ref={refDepartamento}
-                  aria-invalid={camposInvalidos.has('idDepartamento')}
-                  className="w-full"
-                >
-                  <SelectValue placeholder="Seleccionar…" />
-                </SelectTrigger>
-                <SelectContent>
-                  {departamentos?.map((d) => (
-                    <SelectItem key={d.idDepartamento} value={String(d.idDepartamento)}>
-                      {d.nombre}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-
-            <div>
-              <Label className="mb-1 block text-xs">Defecto</Label>
-              <Select value={campos.idDefecto} onValueChange={(v) => set('idDefecto', v)}>
-                <SelectTrigger
-                  ref={refDefecto}
-                  aria-invalid={camposInvalidos.has('idDefecto')}
-                  className="w-full"
-                >
-                  <SelectValue placeholder="Seleccionar…" />
-                </SelectTrigger>
-                <SelectContent>
-                  {defectos?.map((d) => (
-                    <SelectItem key={d.idDefecto} value={String(d.idDefecto)}>
-                      {d.nombre}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-
-            <div
-              ref={refPrendas}
-              className={
-                camposInvalidos.has('prendas') ? 'rounded-md ring-2 ring-destructive/60' : undefined
-              }
-            >
-              <Label className="mb-1 block text-xs">Prendas repuestas</Label>
-              <SeccionPrendas
-                disponibles={siguienteNumero?.prendasDisponibles ?? []}
-                piezas={piezas ?? []}
-                onAdministrarPiezas={puedeAdministrarPiezas ? () => setModalPiezas(true) : undefined}
-                tieneItems={siguienteNumero?.tieneItems ?? true}
-                prendas={prendas}
-                onChange={(p) => {
-                  setPrendas(p)
-                  if (p.length > 0) limpiarInvalido('prendas')
-                }}
-                disabled={guardando}
-              />
-            </div>
-
-            <div>
-              <Label className="mb-1 block text-xs">Bodega SAC</Label>
-              <Input value={campos.bodegaSac} onChange={(e) => set('bodegaSac', e.target.value)} />
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div>
+                <Label className="mb-1 block text-xs">Fecha y hora</Label>
+                <Input type="datetime-local" value={campos.fecha} onChange={(e) => set('fecha', e.target.value)} />
+              </div>
+              <div>
+                <Label className="mb-1 block text-xs">Bodega SAC</Label>
+                <Input value={campos.bodegaSac} onChange={(e) => set('bodegaSac', e.target.value)} />
+              </div>
             </div>
 
             <label className="flex items-start gap-2 rounded-md border border-border p-3">
@@ -658,15 +599,10 @@ export function ReposicionesPage() {
                   // haria que el servidor rechace la reposicion por mezclar
                   // los dos tipos, que son excluyentes.
                   if (marcado) {
-                    setCampos((prev) => ({
-                      ...prev,
-                      idImpresora: '',
-                      yardasPapel: '',
-                      idCalandra: '',
-                      idInsumoTela: '',
-                      yardasTela: '',
-                    }))
-                    setTelaTocada(false)
+                    setCampos((prev) => ({ ...prev, idCalandra: '', idInsumoTela: '' }))
+                    setDefectosForm((prev) =>
+                      prev.map((d) => ({ ...d, yardasPapel: '', yardasTela: '', telaTocada: false })),
+                    )
                   } else {
                     setMateriales([])
                   }
@@ -681,11 +617,167 @@ export function ReposicionesPage() {
               </span>
             </label>
 
+            {!esMateriales && (
+              <p className="text-ink-faint rounded-md bg-black/[0.03] px-3 py-2 text-xs dark:bg-white/[0.04]">
+                La impresora no se elige acá: la asigna el equipo de impresión (Diseño) en cuanto
+                recibe el aviso. El papel sale del rollo cuando la reposición está autorizada y
+                tiene impresora.
+              </p>
+            )}
+
+            {/* ── Defectos: cada uno con su departamento, consumo y prendas ── */}
+            <div className="space-y-3">
+              {defectosForm.map((d, i) => (
+                <div key={d.clave} className="space-y-3 rounded-md border border-border p-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-sm font-semibold text-ink">Defecto {i + 1}</p>
+                    {defectosForm.length > 1 && (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        disabled={guardando}
+                        onClick={() => quitarDefecto(d.clave)}
+                      >
+                        Quitar este defecto
+                      </Button>
+                    )}
+                  </div>
+
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <div>
+                      <Label className="mb-1 block text-xs">Departamento</Label>
+                      <Select
+                        value={d.idDepartamento}
+                        onValueChange={(v) => {
+                          actualizarDefecto(d.clave, { idDepartamento: v })
+                          limpiarInvalido(marca(d.clave, 'idDepartamento'))
+                        }}
+                      >
+                        <SelectTrigger
+                          data-campo={marca(d.clave, 'idDepartamento')}
+                          aria-invalid={invalido(marca(d.clave, 'idDepartamento'))}
+                          className="w-full"
+                        >
+                          <SelectValue placeholder="Seleccionar…" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {departamentos?.map((x) => (
+                            <SelectItem key={x.idDepartamento} value={String(x.idDepartamento)}>
+                              {x.nombre}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                    <div>
+                      <Label className="mb-1 block text-xs">Defecto</Label>
+                      <Select
+                        value={d.idDefecto}
+                        onValueChange={(v) => {
+                          actualizarDefecto(d.clave, { idDefecto: v })
+                          limpiarInvalido(marca(d.clave, 'idDefecto'))
+                        }}
+                      >
+                        <SelectTrigger
+                          data-campo={marca(d.clave, 'idDefecto')}
+                          aria-invalid={invalido(marca(d.clave, 'idDefecto'))}
+                          className="w-full"
+                        >
+                          <SelectValue placeholder="Seleccionar…" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {defectos?.map((x) => (
+                            <SelectItem key={x.idDefecto} value={String(x.idDefecto)}>
+                              {x.nombre}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                  </div>
+
+                  {!esMateriales && (
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      <div>
+                        <Label className="mb-1 block text-xs">Yardas papel</Label>
+                        <Input
+                          data-campo={marca(d.clave, 'yardasPapel')}
+                          aria-invalid={invalido(marca(d.clave, 'yardasPapel'))}
+                          type="number"
+                          inputMode="decimal"
+                          min={0}
+                          value={d.yardasPapel}
+                          onChange={(e) => setYardasPapel(d.clave, e.target.value)}
+                        />
+                      </div>
+                      <div>
+                        <Label className="mb-1 block text-xs">Yardas tela</Label>
+                        <Input
+                          data-campo={marca(d.clave, 'yardasTela')}
+                          aria-invalid={invalido(marca(d.clave, 'yardasTela'))}
+                          type="number"
+                          inputMode="decimal"
+                          min={0}
+                          value={d.yardasTela}
+                          onChange={(e) => {
+                            actualizarDefecto(d.clave, { telaTocada: true, yardasTela: e.target.value })
+                            limpiarInvalido(marca(d.clave, 'yardasTela'))
+                          }}
+                        />
+                        {d.telaTocada && d.yardasPapel && d.yardasTela !== d.yardasPapel ? (
+                          <button
+                            type="button"
+                            className="mt-1 text-[11px] text-ink-faint underline underline-offset-2"
+                            onClick={() => actualizarDefecto(d.clave, { telaTocada: false, yardasTela: d.yardasPapel })}
+                          >
+                            Igualar a las yardas de papel ({d.yardasPapel})
+                          </button>
+                        ) : (
+                          <p className="mt-1 text-[11px] text-ink-faint">
+                            Se copia de las yardas de papel. Editala si esta vez no coinciden.
+                          </p>
+                        )}
+                      </div>
+                    </div>
+                  )}
+
+                  <div
+                    data-campo={marca(d.clave, 'prendas')}
+                    tabIndex={-1}
+                    className={
+                      invalido(marca(d.clave, 'prendas')) ? 'rounded-md ring-2 ring-destructive/60' : undefined
+                    }
+                  >
+                    <Label className="mb-1 block text-xs">Prendas repuestas por este defecto</Label>
+                    <SeccionPrendas
+                      disponibles={siguienteNumero?.itemsDisponibles ?? []}
+                      piezas={piezas ?? []}
+                      onAdministrarPiezas={puedeAdministrarPiezas ? () => setModalPiezas(true) : undefined}
+                      tieneItems={tieneItems}
+                      obligatorio={!esMateriales}
+                      prendas={d.prendas}
+                      onChange={(p) => {
+                        actualizarDefecto(d.clave, { prendas: p })
+                        if (p.length > 0) limpiarInvalido(marca(d.clave, 'prendas'))
+                      }}
+                      disabled={guardando}
+                    />
+                  </div>
+                </div>
+              ))}
+
+              <Button type="button" variant="outline" disabled={guardando} onClick={agregarDefecto}>
+                + Agregar otro defecto
+              </Button>
+            </div>
+
             {esMateriales ? (
               <div
-                ref={refMateriales}
+                data-campo="materiales"
+                tabIndex={-1}
                 className={
-                  camposInvalidos.has('materiales')
+                  invalido('materiales')
                     ? 'rounded-md ring-2 ring-destructive ring-offset-2 ring-offset-background'
                     : undefined
                 }
@@ -699,127 +791,50 @@ export function ReposicionesPage() {
                 />
               </div>
             ) : (
-              <>
-                <div className="rounded-md border border-border p-3">
-                  <p className="mb-2 text-xs font-medium text-ink-muted">Papel</p>
-                  <div className="space-y-3">
-                    <div>
-                      <Label className="mb-1 block text-xs">Impresora</Label>
-                      <Select value={campos.idImpresora || SIN_VALOR} onValueChange={(v) => set('idImpresora', v === SIN_VALOR ? '' : v)}>
-                        <SelectTrigger
-                          ref={refImpresora}
-                          aria-invalid={camposInvalidos.has('idImpresora')}
-                          className="w-full"
-                        >
-                          <SelectValue placeholder="Seleccionar…" />
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value={SIN_VALOR}>Seleccionar…</SelectItem>
-                          {impresorasElegibles.map((i) => (
-                            <SelectItem key={i.idImpresora} value={String(i.idImpresora)}>
-                              {i.codigo}
-                              {!idsConRollo.has(i.idImpresora) && ' · sin rollo ahora'}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                      <p className="mt-1 text-[11px] text-ink-faint">
-                        {sinValidacion
-                          ? 'Modo sin validaciones: el papel se descuenta del rollo montado en esa impresora al registrar la reposición.'
-                          : 'El papel se descuenta del rollo montado en esa impresora cuando se AUTORIZA la reposición (paso 6 del flujo), no al registrarla. Ahí se resuelve también el tipo de papel.'}
-                      </p>
-                    </div>
-                    <div>
-                      <Label className="mb-1 block text-xs">Yardas papel</Label>
-                      <Input
-                        ref={refYardasPapel}
-                        aria-invalid={camposInvalidos.has('yardasPapel')}
-                        type="number"
-                        inputMode="decimal"
-                        min={0}
-                        value={campos.yardasPapel}
-                        onChange={(e) => setYardasPapel(e.target.value)}
-                      />
-                    </div>
-                    <div>
-                      <Label className="mb-1 block text-xs">Calandra (opcional)</Label>
-                      <Select value={campos.idCalandra || SIN_VALOR} onValueChange={(v) => set('idCalandra', v === SIN_VALOR ? '' : v)}>
-                        <SelectTrigger className="w-full">
-                          <SelectValue placeholder="Sin calandra" />
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value={SIN_VALOR}>Sin calandra</SelectItem>
-                          {calandras?.map((c) => (
-                            <SelectItem key={c.idCalandra} value={String(c.idCalandra)}>
-                              {c.codigo}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                    </div>
+              <div className="rounded-md border border-border p-3">
+                <p className="mb-2 text-xs font-medium text-ink-muted">Calandra y tela (de toda la reposición)</p>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div>
+                    <Label className="mb-1 block text-xs">Calandra (opcional)</Label>
+                    <Select value={campos.idCalandra || SIN_VALOR} onValueChange={(v) => set('idCalandra', v === SIN_VALOR ? '' : v)}>
+                      <SelectTrigger className="w-full">
+                        <SelectValue placeholder="Sin calandra" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value={SIN_VALOR}>Sin calandra</SelectItem>
+                        {calandras?.map((c) => (
+                          <SelectItem key={c.idCalandra} value={String(c.idCalandra)}>
+                            {c.codigo}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <div>
+                    <Label className="mb-1 block text-xs">Insumo de tela</Label>
+                    <Select value={campos.idInsumoTela || SIN_VALOR} onValueChange={(v) => set('idInsumoTela', v === SIN_VALOR ? '' : v)}>
+                      <SelectTrigger
+                        data-campo="idInsumoTela"
+                        aria-invalid={invalido('idInsumoTela')}
+                        className="w-full"
+                      >
+                        <SelectValue placeholder="Seleccionar…" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value={SIN_VALOR}>Seleccionar…</SelectItem>
+                        {/* El código adelante es solo visual: lo que se guarda
+                            sigue siendo el id. Los operarios identifican la tela
+                            por su código antes que por la descripción. */}
+                        {insumosTela.map((i) => (
+                          <SelectItem key={i.idInsumo} value={String(i.idInsumo)}>
+                            {i.codigo} - {i.descripcion}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
                   </div>
                 </div>
-
-                <div className="rounded-md border border-border p-3">
-                  <p className="mb-2 text-xs font-medium text-ink-muted">Tela</p>
-                  <div className="space-y-3">
-                    <div>
-                      <Label className="mb-1 block text-xs">Insumo de tela</Label>
-                      <Select value={campos.idInsumoTela || SIN_VALOR} onValueChange={(v) => set('idInsumoTela', v === SIN_VALOR ? '' : v)}>
-                        <SelectTrigger
-                          ref={refInsumoTela}
-                          aria-invalid={camposInvalidos.has('idInsumoTela')}
-                          className="w-full"
-                        >
-                          <SelectValue placeholder="Seleccionar…" />
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value={SIN_VALOR}>Seleccionar…</SelectItem>
-                          {/* El código adelante es solo visual: lo que se guarda
-                              sigue siendo el id. Los operarios identifican la tela
-                              por su código antes que por la descripción. */}
-                          {insumosTela.map((i) => (
-                            <SelectItem key={i.idInsumo} value={String(i.idInsumo)}>
-                              {i.codigo} - {i.descripcion}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                    </div>
-                    <div>
-                      <Label className="mb-1 block text-xs">Yardas tela</Label>
-                      <Input
-                        ref={refYardasTela}
-                        aria-invalid={camposInvalidos.has('yardasTela')}
-                        type="number"
-                        inputMode="decimal"
-                        min={0}
-                        value={campos.yardasTela}
-                        onChange={(e) => {
-                          setTelaTocada(true)
-                          set('yardasTela', e.target.value)
-                        }}
-                      />
-                      {telaTocada && campos.yardasPapel && campos.yardasTela !== campos.yardasPapel ? (
-                        <button
-                          type="button"
-                          className="mt-1 text-[11px] text-ink-faint underline underline-offset-2"
-                          onClick={() => {
-                            setTelaTocada(false)
-                            set('yardasTela', campos.yardasPapel)
-                          }}
-                        >
-                          Igualar a las yardas de papel ({campos.yardasPapel})
-                        </button>
-                      ) : (
-                        <p className="mt-1 text-[11px] text-ink-faint">
-                          Se copia de las yardas de papel. Editala si esta vez no coinciden.
-                        </p>
-                      )}
-                    </div>
-                  </div>
-                </div>
-              </>
+              </div>
             )}
 
             <div>
@@ -831,18 +846,33 @@ export function ReposicionesPage() {
               />
             </div>
 
-            {enCorreccion ? (
-              <>
-                <div>
-                  <Label className="mb-1 block text-xs">Nota para los validadores (opcional)</Label>
-                  <Textarea
-                    value={nota}
-                    onChange={(e) => setNota(e.target.value)}
-                    placeholder="Qué se corrigió, en respuesta a la devolución"
-                    rows={2}
-                  />
-                </div>
-                <div className="flex gap-2 pt-2">
+            {enCorreccion && (
+              <div>
+                <Label className="mb-1 block text-xs">Nota para los validadores (opcional)</Label>
+                <Textarea
+                  value={nota}
+                  onChange={(e) => setNota(e.target.value)}
+                  placeholder="Qué se corrigió, en respuesta a la devolución"
+                  rows={2}
+                />
+              </div>
+            )}
+
+            {/* Total a descontar: solo informativo, el servidor lo recalcula. Fijo al pie
+                para verlo mientras se llenan los defectos. */}
+            <div className="sticky bottom-2 z-10 space-y-2 rounded-md border border-border bg-background p-3 shadow-md">
+              <p className="text-sm text-ink">
+                <b>{defectosForm.length}</b> {defectosForm.length === 1 ? 'defecto' : 'defectos'}
+                {!esMateriales && (
+                  <>
+                    {' · '}Total a descontar: <b className="tabular-nums">{totalPapel.toFixed(2)} yd papel</b>
+                    {' · '}
+                    <b className="tabular-nums">{totalTela.toFixed(2)} yd tela</b>
+                  </>
+                )}
+              </p>
+              {enCorreccion ? (
+                <div className="flex gap-2">
                   <Button className="flex-1" disabled={guardando} onClick={() => registrar(false)}>
                     {guardando ? 'Guardando…' : 'Corregir y reenviar'}
                   </Button>
@@ -850,17 +880,23 @@ export function ReposicionesPage() {
                     Cancelar
                   </Button>
                 </div>
-              </>
-            ) : (
-              <div className="flex gap-2 pt-2">
-                <Button className="flex-1" disabled={guardando} onClick={() => registrar(true)}>
-                  {guardando ? 'Guardando…' : 'Registrar y capturar otra'}
-                </Button>
-                <Button variant="outline" className="flex-1" disabled={guardando} onClick={() => registrar(false)}>
-                  Registrar y salir
-                </Button>
-              </div>
-            )}
+              ) : (
+                <div className="flex gap-2">
+                  <Button className="flex-1" disabled={guardando} onClick={() => registrar(true)}>
+                    {guardando ? 'Guardando…' : 'Registrar y capturar otra'}
+                  </Button>
+                  <Button variant="outline" className="flex-1" disabled={guardando} onClick={() => registrar(false)}>
+                    Registrar y salir
+                  </Button>
+                </div>
+              )}
+              {sinValidacion && !esMateriales && (
+                <p className="text-[11px] text-ink-faint">
+                  Modo sin validaciones: queda autorizada al registrar; el papel sale del rollo en
+                  cuanto el equipo de impresión le asigne la impresora.
+                </p>
+              )}
+            </div>
           </CardContent>
         </Card>
       )}
@@ -887,12 +923,16 @@ export function ReposicionesPage() {
                 {reposiciones.map((r) => (
                   <TableRow key={r.idReposicion}>
                     <TableCell className="font-mono">{r.codigoRepo}</TableCell>
-                    <TableCell className="whitespace-normal">{r.defecto.nombre}</TableCell>
+                    <TableCell className="whitespace-normal">
+                      {r.defectos.length > 0
+                        ? r.defectos.map((d) => d.defecto.nombre).join(' · ')
+                        : r.defecto.nombre}
+                    </TableCell>
                     <TableCell className="whitespace-normal text-xs">
                       {r.prendas.length > 0
                         ? resumirPrendas(
                             r.prendas.map((p) => ({
-                              producto: p.producto.codigo,
+                              producto: etiquetaItem(p.producto.codigo, p.lineaProduccion?.codigoLine),
                               talla: p.talla.nombre,
                               pieza: p.pieza.nombre,
                               cantidad: p.cantidad,
@@ -916,7 +956,9 @@ export function ReposicionesPage() {
                               unidad: m.insumo.unidad.nombre,
                             })),
                           )
-                        : `${r.yardasPapel} yd papel · ${r.yardasTela} yd tela`}
+                        : `${r.yardasPapel} yd papel · ${r.yardasTela} yd tela${
+                            !r.anuladoEn && !r.impresora ? ' · impresora pendiente' : ''
+                          }`}
                     </TableCell>
                     <TableCell>
                       <Badge variant="outline" className={`whitespace-nowrap ${claseEstado(r)}`}>
@@ -928,7 +970,7 @@ export function ReposicionesPage() {
                         {/* Las anteriores al flujo se imprimen como siempre; las del
                             flujo, solo desde su requisición (después de autorizar). */}
                         {r.estado === 'HISTORICA' && !r.anuladoEn && (
-                          <Button variant="ghost" size="sm" onClick={() => imprimirReposicion(r, usuario?.nombreCompleto ?? '', marca)}>
+                          <Button variant="ghost" size="sm" onClick={() => imprimirReposicion(r, usuario?.nombreCompleto ?? '', marcaEmpresa)}>
                             Imprimir
                           </Button>
                         )}
@@ -940,7 +982,7 @@ export function ReposicionesPage() {
                               try {
                                 const res = await costeoReposicionesApi.imprimirRequisiciones([r.idReposicion])
                                 if (res.fallidas.length > 0) avisarError(res.fallidas[0].motivo)
-                                else imprimirRequisiciones(res.reposiciones, usuario?.nombreCompleto ?? '', marca)
+                                else imprimirRequisiciones(res.reposiciones, usuario?.nombreCompleto ?? '', marcaEmpresa)
                                 refetchReposiciones()
                               } catch (err) {
                                 avisarError(err instanceof ApiError ? err.message : 'No se pudo imprimir')
@@ -971,14 +1013,6 @@ export function ReposicionesPage() {
           </CardContent>
         </Card>
       )}
-      </div>
-
-      <div className="lg:sticky lg:top-4 lg:self-start">
-        <PanelImpresoras
-          idImpresoraSeleccionada={campos.idImpresora}
-          onSeleccionar={(idImpresora) => set('idImpresora', String(idImpresora))}
-        />
-      </div>
       </div>
 
       {puedeAdministrarPiezas && <ModalPiezas open={modalPiezas} onOpenChange={setModalPiezas} />}

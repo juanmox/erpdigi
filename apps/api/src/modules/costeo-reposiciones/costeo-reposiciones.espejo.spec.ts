@@ -1,15 +1,24 @@
 import { espejarReposicionEnSheets } from './reposiciones-espejo';
 
 /**
- * La fila que el espejo manda a los Google Sheets legacy. Lo que importa acá es
- * la columna P ("Comentario") de "Registro": el comentario del ERP y las piezas
- * repuestas. "Datos" no lleva comentario.
+ * Lo que el espejo manda a los Google Sheets legacy. En "Registro" va UNA fila por
+ * defecto (cada una con su departamento, defecto y yardas) y la columna P lleva el
+ * comentario del ERP —solo en la primera fila— y las piezas de ESE defecto. "Datos"
+ * lleva una sola fila con el total.
  */
-function armar(comentario: string | null, conPrendas: boolean) {
-  const filas: Record<string, unknown[]> = {};
+function armar(opciones: {
+  comentario: string | null;
+  conPrendas: boolean;
+  dosDefectos?: boolean;
+}) {
+  const filas: Record<string, unknown[][]> = {};
   const sheets = {
-    agregarFila: (_id: string, hoja: string, fila: unknown[]) => {
-      filas[hoja] = fila;
+    agregarFilas: (_id: string, hoja: string, f: unknown[][]) => {
+      filas[hoja] = f;
+      return Promise.resolve();
+    },
+    agregarFila: (_id: string, hoja: string, f: unknown[]) => {
+      filas[hoja] = [f];
       return Promise.resolve();
     },
   };
@@ -22,36 +31,72 @@ function armar(comentario: string | null, conPrendas: boolean) {
         }),
     },
   };
+  const defectos = [
+    {
+      idReposicionDefecto: 10,
+      defecto: { nombre: 'MANCHA' },
+      departamento: { nombre: 'CORTE' },
+      empleado: null,
+      yardasPapel: '2',
+      yardasTela: '0.5',
+    },
+    ...(opciones.dosDefectos
+      ? [
+          {
+            idReposicionDefecto: 11,
+            defecto: { nombre: 'ARRUGA DE PAPEL' },
+            departamento: { nombre: 'TRANSFERENCIA' },
+            empleado: { nombres: 'Ana' },
+            yardasPapel: '1.5',
+            yardasTela: '0',
+          },
+        ]
+      : []),
+  ];
   const detalle = {
     fecha: new Date('2026-10-27T15:00:00Z'),
     idOrdenProduccion: 1,
     ordenProduccion: { codigo: '26OP000001' },
     codigoRepo: '26OP000001R01',
-    departamento: { nombre: 'CORTE' },
-    empleado: null,
-    defecto: { nombre: 'MANCHA' },
     bodegaSac: null,
-    yardasPapel: '2',
-    yardasTela: '0',
+    yardasPapel: opciones.dosDefectos ? '3.5' : '2',
+    yardasTela: '0.5',
     tipoPapel: { nombre: 'TEXTPRINT' },
     insumoTela: null,
     impresora: { codigo: 'MS 1' },
     calandra: null,
-    comentario,
-    prendas: conPrendas
+    comentario: opciones.comentario,
+    defectos,
+    prendas: opciones.conPrendas
       ? [
           {
+            idReposicionDefecto: 10,
             producto: { codigo: 'BSN-FB01N' },
+            lineaProduccion: { codigoLine: '7013425919-2' },
             talla: { nombre: 'L' },
             pieza: { nombre: 'MANGA DER' },
             cantidad: 3,
           },
           {
+            idReposicionDefecto: 10,
             producto: { codigo: 'BSN-FB01N' },
+            lineaProduccion: { codigoLine: '7013425919-2' },
             talla: { nombre: 'XL' },
             pieza: { nombre: 'CUELLO V' },
             cantidad: 1,
           },
+          ...(opciones.dosDefectos
+            ? [
+                {
+                  idReposicionDefecto: 11,
+                  producto: { codigo: 'BSN-FB01N' },
+                  lineaProduccion: { codigoLine: '7013425919-4' },
+                  talla: { nombre: 'S' },
+                  pieza: { nombre: 'PRENDA COMPLETA' },
+                  cantidad: 6,
+                },
+              ]
+            : []),
         ]
       : [],
   };
@@ -67,34 +112,78 @@ function armar(comentario: string | null, conPrendas: boolean) {
   };
 }
 
-describe('espejo de reposiciones a Google Sheets: columna Comentario', () => {
-  it('comentario del ERP + piezas, en "Registro" (col. P)', async () => {
-    const t = armar('Se rompió en el calandrado', true);
+describe('espejo de reposiciones a Google Sheets', () => {
+  it('comentario del ERP + piezas por ítem, en "Registro" (col. P)', async () => {
+    const t = armar({
+      comentario: 'Se rompió en el calandrado',
+      conPrendas: true,
+    });
     await t.correr();
-    expect(t.filas['Registro']).toHaveLength(16);
-    expect(t.filas['Registro'][15]).toBe(
-      'Se rompió en el calandrado | Piezas: BSN-FB01N L×3 MANGA DER, XL×1 CUELLO V',
+    expect(t.filas['Registro']).toHaveLength(1);
+    expect(t.filas['Registro'][0]).toHaveLength(16);
+    expect(t.filas['Registro'][0][15]).toBe(
+      'Se rompió en el calandrado | Piezas: BSN-FB01N (7013425919-2) L×3 MANGA DER, XL×1 CUELLO V',
     );
   });
 
   it('sin comentario manda solo las piezas', async () => {
-    const t = armar(null, true);
+    const t = armar({ comentario: null, conPrendas: true });
     await t.correr();
-    expect(t.filas['Registro'][15]).toBe(
-      'Piezas: BSN-FB01N L×3 MANGA DER, XL×1 CUELLO V',
+    expect(t.filas['Registro'][0][15]).toBe(
+      'Piezas: BSN-FB01N (7013425919-2) L×3 MANGA DER, XL×1 CUELLO V',
     );
   });
 
   it('sin prendas (OP migrada) manda solo el comentario, como antes', async () => {
-    const t = armar('Solo comentario', false);
+    const t = armar({ comentario: 'Solo comentario', conPrendas: false });
     await t.correr();
-    expect(t.filas['Registro'][15]).toBe('Solo comentario');
+    expect(t.filas['Registro'][0][15]).toBe('Solo comentario');
   });
 
-  it('"Datos" mantiene sus 15 columnas, sin comentario ni piezas', async () => {
-    const t = armar('algo', true);
+  it('dos defectos: una fila por defecto, mismo No. REPO, cada una con lo suyo', async () => {
+    const t = armar({
+      comentario: 'Nota general',
+      conPrendas: true,
+      dosDefectos: true,
+    });
     await t.correr();
-    expect(t.filas['Datos']).toHaveLength(15);
-    expect(t.filas['Datos'].join('|')).not.toContain('Piezas');
+    const [f1, f2] = t.filas['Registro'];
+    expect(t.filas['Registro']).toHaveLength(2);
+    // mismo No. REPO y misma OP en las dos
+    expect(f1[1]).toBe(f2[1]);
+    expect(f1[2]).toBe(f2[2]);
+    // departamento, responsable, defecto y yardas propios de cada defecto
+    expect([f1[3], f1[4], f1[5], f1[7], f1[10]]).toEqual([
+      'CORTE',
+      'Sin responsable',
+      'MANCHA',
+      2,
+      0.5,
+    ]);
+    expect([f2[3], f2[4], f2[5], f2[7], f2[10]]).toEqual([
+      'TRANSFERENCIA',
+      'Ana',
+      'ARRUGA DE PAPEL',
+      1.5,
+      0,
+    ]);
+    // el comentario general solo en la primera fila; las piezas, las de cada defecto
+    expect(f1[15]).toContain('Nota general');
+    expect(f2[15]).toBe('Piezas: BSN-FB01N (7013425919-4) S×6 PRENDA COMPLETA');
+    // las yardas de las filas suman el total de la reposición
+    expect(Number(f1[7]) + Number(f2[7])).toBe(3.5);
+  });
+
+  it('"Datos" es UNA fila de 15 columnas con el total, sin comentario ni piezas', async () => {
+    const t = armar({
+      comentario: 'algo',
+      conPrendas: true,
+      dosDefectos: true,
+    });
+    await t.correr();
+    expect(t.filas['Datos']).toHaveLength(1);
+    expect(t.filas['Datos'][0]).toHaveLength(15);
+    expect(t.filas['Datos'][0][12]).toBe(3.5);
+    expect(t.filas['Datos'][0].join('|')).not.toContain('Piezas');
   });
 });

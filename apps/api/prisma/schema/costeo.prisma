@@ -86,6 +86,7 @@ model Departamento {
   activo         Boolean @default(true)
 
   reposiciones Reposicion[]
+  reposicionDefectos ReposicionDefecto[]
 
   @@map("departamento")
   @@schema("costeo")
@@ -102,6 +103,7 @@ model Defecto {
   activo      Boolean @default(true)
 
   reposiciones Reposicion[]
+  reposicionDefectos ReposicionDefecto[]
 
   @@map("defecto")
   @@schema("costeo")
@@ -116,6 +118,7 @@ model Empleado {
   activo     Boolean @default(true)
 
   reposiciones Reposicion[]
+  reposicionDefectos ReposicionDefecto[]
 
   @@map("empleado")
   @@schema("costeo")
@@ -476,6 +479,7 @@ model LineaProduccion {
   tipoPapel       TipoPapel?             @relation(fields: [idTipoPapel], references: [idTipoPapel])
   tallas          LineaProduccionTalla[]
   consumosPapel   ConsumoPapel[]
+  reposicionPrendas ReposicionPrenda[]
 
   @@unique([idEmpresa, codigoLine])
   @@index([idEmpresa])
@@ -608,6 +612,10 @@ model Reposicion {
   /// no mueve las ya creadas. NULL en las HISTORICA y en lo creado sin cortes
   /// configurados. Desde acá corre el semáforo.
   corteEn           DateTime? @map("corte_en") @db.Timestamptz(3)
+  /// Autorizada pero el papel todavía NO salió del rollo: falta impresora, o la que se
+  /// asignó no tiene rollo montado. Lo resuelve el equipo de impresión al asignarla.
+  /// Marca explícita: las históricas tampoco tienen montaje y no son "pendientes".
+  descuentoPendiente Boolean  @default(false) @map("descuento_pendiente")
 
   ordenProduccion OrdenProduccion @relation(fields: [idOrdenProduccion], references: [idOrdenProduccion])
   eventos         ReposicionEvento[]
@@ -622,6 +630,9 @@ model Reposicion {
   consumosPapel   ConsumoPapel[]
   reposicionInsumos ReposicionInsumo[]
   prendas           ReposicionPrenda[]
+  /// Los defectos (1..N). `idDefecto`/`idDepartamento`/`idEmpleado` de arriba son los del 1° y
+  /// `yardasPapel`/`yardasTela` la SUMA de todos: el servidor los escribe, nunca el cliente.
+  defectos          ReposicionDefecto[]
 
   // Evita que dos reposiciones concurrentes para la misma OP terminen con el
   // mismo número — el número sugerido (MAX+1) solo es confiable si el motor
@@ -642,10 +653,11 @@ model ReposicionEvento {
   idEvento      Int      @id @default(autoincrement()) @map("id_evento")
   idEmpresa     Int      @map("id_empresa")
   idReposicion  Int      @map("id_reposicion")
-  /// CREAR · VALIDAR · DEVOLVER · CORREGIR · IMPRIMIR · REIMPRIMIR · PREPARAR · DESPACHAR · ANULAR · SIN_VALIDACION
+  /// CREAR · VALIDAR · DEVOLVER · CORREGIR · IMPRIMIR · REIMPRIMIR · PREPARAR · DESPACHAR · ANULAR · SIN_VALIDACION · ASIGNAR_IMPRESORA
   accion        String   @db.VarChar(20)
   /// 1 creación/corrección · 2..6 validaciones · 7 impresión · 8 preparación en
-  /// bodega (PREPARAR) · 9 entrega al solicitante (DESPACHAR)
+  /// bodega (PREPARAR) · 9 entrega al solicitante (DESPACHAR) · 10 asignación de impresora
+  /// (ASIGNAR_IMPRESORA: la hace el equipo de impresión, en paralelo a la secuencia)
   paso          Int      @db.SmallInt
   /// Cuándo quedó pendiente ese paso.
   desde         DateTime @db.Timestamptz(3)
@@ -826,12 +838,44 @@ model ReposicionInsumo {
   @@schema("costeo")
 }
 
+/// Un DEFECTO de una reposición, con su departamento, responsable y consumo, y las
+/// prendas que cubre. El total de la reposición es la suma de sus defectos.
+model ReposicionDefecto {
+  idReposicionDefecto Int      @id @default(autoincrement()) @map("id_reposicion_defecto")
+  idReposicion        Int      @map("id_reposicion")
+  orden               Int      @db.SmallInt
+  idDefecto           Int      @map("id_defecto")
+  idDepartamento      Int      @map("id_departamento")
+  idEmpleado          Int?     @map("id_empleado")
+  yardasPapel         Decimal  @default(0) @map("yardas_papel") @db.Decimal(12, 4)
+  yardasTela          Decimal  @default(0) @map("yardas_tela") @db.Decimal(12, 4)
+  creadoEn            DateTime @default(now()) @map("creado_en") @db.Timestamptz(3)
+
+  reposicion   Reposicion        @relation(fields: [idReposicion], references: [idReposicion], onDelete: Cascade, onUpdate: Cascade)
+  defecto      Defecto           @relation(fields: [idDefecto], references: [idDefecto], onDelete: Restrict, onUpdate: Cascade)
+  departamento Departamento      @relation(fields: [idDepartamento], references: [idDepartamento], onDelete: Restrict, onUpdate: Cascade)
+  empleado     Empleado?         @relation(fields: [idEmpleado], references: [idEmpleado], onDelete: SetNull, onUpdate: Cascade)
+  prendas      ReposicionPrenda[]
+
+  // + SQL: CHECK (orden >= 1) y (yardas >= 0).
+  @@unique([idReposicion, orden], map: "uq_reposicion_defecto_orden")
+  @@index([idDefecto])
+  @@index([idDepartamento])
+  @@map("reposicion_defecto")
+  @@schema("costeo")
+}
+
 /// Las PRENDAS (producto + talla + cantidad) que cubre una reposición. Una
 /// reposición puede cubrir varias. Sin yardas: el papel y la tela son de la
 /// reposición entera y no se reparten entre prendas.
 model ReposicionPrenda {
   idReposicionPrenda Int      @id @default(autoincrement()) @map("id_reposicion_prenda")
   idReposicion       Int      @map("id_reposicion")
+  /// De qué defecto de la reposición es esta prenda.
+  idReposicionDefecto Int     @map("id_reposicion_defecto")
+  /// El ÍTEM de la orden (no solo el producto: el mismo producto aparece en varios ítems).
+  /// NULL solo en las históricas cuyo producto estaba en varios ítems.
+  idLineaProduccion  Int?     @map("id_linea_produccion")
   idProducto         Int      @map("id_producto")
   idTalla            Int      @map("id_talla")
   idPieza            Int      @map("id_pieza")
@@ -839,6 +883,8 @@ model ReposicionPrenda {
   creadoEn           DateTime @default(now()) @map("creado_en") @db.Timestamptz(3)
 
   reposicion Reposicion @relation(fields: [idReposicion], references: [idReposicion], onDelete: Cascade, onUpdate: Cascade)
+  defecto    ReposicionDefecto @relation(fields: [idReposicionDefecto], references: [idReposicionDefecto], onDelete: Cascade, onUpdate: Cascade)
+  lineaProduccion LineaProduccion? @relation(fields: [idLineaProduccion], references: [idLineaProduccion], onDelete: Restrict, onUpdate: Cascade)
   /// Restrict: un producto o una talla ya repuestos no se pueden borrar.
   producto   Producto   @relation(fields: [idProducto], references: [idProducto], onDelete: Restrict, onUpdate: Cascade)
   talla      Talla      @relation(fields: [idTalla], references: [idTalla], onDelete: Restrict, onUpdate: Cascade)
@@ -846,7 +892,11 @@ model ReposicionPrenda {
   pieza      Pieza      @relation(fields: [idPieza], references: [idPieza], onDelete: Restrict, onUpdate: Cascade)
 
   // + SQL: CHECK (cantidad > 0).
-  @@unique([idReposicion, idProducto, idTalla, idPieza])
+  // + SQL: el índice real es (defecto, producto, ítem, talla, pieza) con NULLS NOT DISTINCT,
+  //   que Prisma no expresa. Va declarado igual para tipar los `where`.
+  @@unique([idReposicionDefecto, idProducto, idLineaProduccion, idTalla, idPieza], map: "ux_reposicion_prenda")
+  @@index([idReposicionDefecto])
+  @@index([idLineaProduccion])
   @@index([idProducto])
   @@index([idTalla])
   @@index([idPieza])

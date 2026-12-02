@@ -1,13 +1,15 @@
 import { useQuery } from '@tanstack/react-query'
 import { useAuth } from '@/features/auth/auth-context'
 import { costeoReposicionesApi } from './api'
-import { PERMISO_PASO } from './flujo'
+import { PERMISO_ASIGNAR_IMPRESORA, PERMISO_PASO } from './flujo'
 
 /** Quien tiene alguna cola propia: un paso de validación, imprimir o despachar. */
 const PERMISOS_COLA = [
   ...Object.values(PERMISO_PASO),
   'costeo.reposicion.imprimir_requisicion',
   'costeo.reposicion.despachar',
+  // El equipo de impresión también tiene su cola: reposiciones esperando impresora.
+  PERMISO_ASIGNAR_IMPRESORA,
 ]
 
 /** Lo comparten el aviso del Shell y los contadores del menú (una sola consulta). */

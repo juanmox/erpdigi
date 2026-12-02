@@ -7,6 +7,16 @@ export interface PrendaResumible {
 }
 
 /**
+ * `BSNS-VB-0003W (7013425919-4)`: el producto con el ÍTEM de la orden del que salió la prenda.
+ * El mismo producto puede estar en varios ítems; sin el Item no se sabe cuál se repuso. El
+ * equivalente del backend es `etiquetaItem()` en `apps/api/src/common/prendas-texto.ts`: deben
+ * cambiar juntos.
+ */
+export function etiquetaItem(codigoProducto: string, codigoLine?: string | null): string {
+  return codigoLine ? `${codigoProducto} (${codigoLine})` : codigoProducto
+}
+
+/**
  * `BSN-FB01N M×1 MANGA IZQ, XL×2 CUELLO V · UA-FB02MJ L×3 PRENDA COMPLETA`, para
  * una sola celda.
  *

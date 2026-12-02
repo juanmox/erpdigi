@@ -183,8 +183,22 @@ export function AvisosReposiciones() {
     ruta: `${RUTA}?tab=reposiciones&estado=por_recoger`,
   })
 
+  // Equipo de impresión: reposiciones que esperan impresora. No frena la validación: es
+  // trabajo en paralelo, pero el papel no sale del rollo hasta que se asigne.
+  const porAsignar = data?.porAsignarImpresora.cantidad ?? 0
+  useCanal({
+    id: 'avisos-reposiciones-por-asignar',
+    cantidad: porAsignar,
+    masReciente: data?.porAsignarImpresora.masReciente ?? null,
+    titulo: `${plural(porAsignar, 'reposición espera', 'reposiciones esperan')} que le asignen impresora`,
+    cuerpo: 'Elegí la impresora de cada una. La validación sigue sin esperarte, pero el papel no sale del rollo hasta que la asignes.',
+    texto: 'Elegí la impresora de cada una. La validación sigue sin esperarte, pero el papel no sale del rollo hasta que la asignes.',
+    etiquetaIr: 'Asignar impresoras',
+    ruta: `${RUTA}?tab=por-validar&cola=asig`,
+  })
+
   // El número en la pestaña: se ve aunque el ERP esté detrás de otras pestañas.
-  const pendientes = total + devueltas + porRecoger
+  const pendientes = total + devueltas + porRecoger + porAsignar
   useEffect(() => {
     document.title = pendientes > 0 ? `(${pendientes}) ${TITULO_BASE}` : TITULO_BASE
     return () => {

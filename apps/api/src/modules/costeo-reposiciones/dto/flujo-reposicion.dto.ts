@@ -48,12 +48,6 @@ export class ValidarReposicionesDto {
   @Min(2)
   @Max(6)
   paso!: number;
-
-  /** Solo paso 6: otra impresora (con rollo montado) si la original no lo tiene. */
-  @IsOptional()
-  @Type(() => Number)
-  @IsInt()
-  idImpresora?: number;
 }
 
 export class DevolverReposicionesDto {
@@ -137,4 +131,28 @@ export class AutorizarDirectoDto {
 export class ConfigurarReposicionesDto {
   @IsBoolean()
   sinValidacion!: boolean;
+}
+
+/** Una asignación de impresora (la hace el equipo de impresión). */
+export class AsignacionImpresoraDto {
+  @Type(() => Number)
+  @IsInt()
+  idReposicion!: number;
+
+  @Type(() => Number)
+  @IsInt()
+  idImpresora!: number;
+}
+
+/**
+ * Asignar (o reasignar) la impresora de varias reposiciones. Vale mientras el papel no
+ * haya salido del rollo; si la reposición ya está autorizada, descuenta en el acto.
+ */
+export class AsignarImpresoraDto {
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(TOPE_LOTE)
+  @ValidateNested({ each: true })
+  @Type(() => AsignacionImpresoraDto)
+  items!: AsignacionImpresoraDto[];
 }

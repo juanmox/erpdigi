@@ -11,6 +11,7 @@ import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { RequirePermissions } from '../auth/decorators/permissions.decorator';
 import type { JwtPayload } from '../auth/types/jwt-payload.type';
 import {
+  ActualizarAvisosRolDto,
   ActualizarInactividadRolDto,
   ActualizarPermisosRolDto,
   CrearRolDto,
@@ -55,6 +56,16 @@ export class RolesPermisosController {
       dto,
       usuario.sub,
     );
+  }
+
+  @RequirePermissions('plataforma.roles.administrar')
+  @Patch('roles/:id/avisos')
+  actualizarAvisosRol(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() dto: ActualizarAvisosRolDto,
+    @CurrentUser() usuario: JwtPayload,
+  ) {
+    return this.rolesPermisosService.actualizarAvisosRol(id, dto, usuario.sub);
   }
 
   @RequirePermissions('plataforma.roles.administrar')

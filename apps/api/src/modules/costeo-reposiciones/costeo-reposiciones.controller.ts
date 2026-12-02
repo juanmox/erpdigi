@@ -21,6 +21,7 @@ import { AnularReposicionDto } from './dto/anular-reposicion.dto';
 import { GuardarCortesDto, SemaforoDto } from './dto/configuracion-cortes.dto';
 import { CrearReposicionDto } from './dto/crear-reposicion.dto';
 import {
+  AsignarImpresoraDto,
   AutorizarDirectoDto,
   ConfigurarReposicionesDto,
   CorregirReposicionDto,
@@ -52,13 +53,18 @@ const si = (v?: string) => v === 'true' || v === '1';
 function filtros(q: Record<string, string | undefined>): FiltrosSeguimiento {
   const estado = ESTADOS_FILTRO.includes(q.estado as EstadoFiltro)
     ? (q.estado as EstadoFiltro)
-    : 'en_curso';
+    : // La cola "por asignar impresora" incluye autorizadas en el modo sin validaciones
+      // (HISTORICA con el papel todavía sin descontar), que 'en_curso' esconde.
+      si(q.porAsignar)
+      ? 'todas'
+      : 'en_curso';
   const porPagina = Math.min(200, entero(q.porPagina) ?? 50);
   return {
     estado,
     paso: entero(q.paso),
     soloMias: si(q.soloMias),
     porValidar: si(q.porValidar),
+    porAsignar: si(q.porAsignar),
     corteDia: q.corteDia && DIA.test(q.corteDia) ? q.corteDia : undefined,
     corteHora:
       q.corteDia && q.corteHora && HORA.test(q.corteHora)
@@ -254,6 +260,18 @@ export class CosteoReposicionesController {
     @EmpresaActual() idEmpresa: number,
   ) {
     return this.flujo.autorizarDirectoLote(dto.ids, usuario, idEmpresa);
+  }
+
+  // La hace el equipo de impresión (Operador de impresión, Diseño…), no quien crea ni quien
+  // valida: son quienes saben qué impresora tiene el rollo para esa reposición.
+  @RequirePermissions('costeo.reposicion.asignar_impresora')
+  @Post('asignar-impresora')
+  asignarImpresora(
+    @Body() dto: AsignarImpresoraDto,
+    @CurrentUser() usuario: JwtPayload,
+    @EmpresaActual() idEmpresa: number,
+  ) {
+    return this.flujo.asignarImpresoraLote(dto, usuario, idEmpresa);
   }
 
   @RequirePermissions('costeo.reposicion.ver')

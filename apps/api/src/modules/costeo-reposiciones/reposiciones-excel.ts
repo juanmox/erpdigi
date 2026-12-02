@@ -90,7 +90,21 @@ const ETIQUETA_ACCION: Record<string, string> = {
   DESPACHAR: 'Entregó al solicitante',
   SIN_VALIDACION: 'Registró sin validaciones',
   ANULAR: 'Anuló',
+  ASIGNAR_IMPRESORA: 'Asignó la impresora',
 };
+
+/** Valores distintos en el orden en que aparecen, para una sola celda. */
+const unicos = (valores: (string | null)[]) =>
+  [...new Set(valores.filter((v): v is string => !!v))].join(' | ') || null;
+
+/** `(7013425919-2) BSNS-VB-0003W L×3 MANGA DER, …`: la prenda lleva su ÍTEM. */
+const textoPrendas = (prendas: FilaSeguimiento['prendas']) =>
+  prendas
+    .map(
+      (p) =>
+        `${p.item ? `(${p.item}) ` : ''}${p.producto} ${p.talla}×${p.cantidad} ${p.pieza}`,
+    )
+    .join(', ') || null;
 
 export async function construirExcelSeguimiento(d: {
   filas: FilaSeguimiento[];
@@ -149,11 +163,12 @@ export async function construirExcelSeguimiento(d: {
       { h: 'Semáforo', w: 15 },
       { h: 'Minutos del corte a "lista"', w: 14, fmt: '0' },
       { h: 'Minutos espera del solicitante', w: 14, fmt: '0' },
-      { h: 'Departamento', w: 16 },
-      { h: 'Defecto', w: 22 },
-      { h: 'Responsable', w: 18 },
-      { h: 'Prendas', w: 40 },
+      { h: 'Departamento(s)', w: 18 },
+      { h: 'Defecto(s)', w: 28 },
+      { h: 'Responsable(s)', w: 20 },
+      { h: 'Prendas', w: 48 },
       { h: 'Impresora', w: 10 },
+      { h: 'Papel pendiente de descontar', w: 14 },
       { h: 'Tipo de papel', w: 18 },
       { h: 'Yardas papel', w: 11, fmt: '0.00' },
       { h: 'Tela', w: 28 },
@@ -183,13 +198,14 @@ export async function construirExcelSeguimiento(d: {
       f.semaforo ? ETIQUETA_COLOR[f.semaforo.color] : null,
       f.semaforo?.procesoMin ?? null,
       f.semaforo?.esperaMin ?? null,
-      f.departamento,
-      f.defecto,
-      f.responsable,
-      f.prendas
-        .map((p) => `${p.producto} ${p.talla}×${p.cantidad} ${p.pieza}`)
-        .join(', ') || null,
+      // Con varios defectos van todos, no solo el 1°; el detalle por defecto está en la
+      // hoja "Defectos".
+      unicos(f.defectos.map((d) => d.departamento)),
+      f.defectos.map((d) => d.defecto).join(' | '),
+      unicos(f.defectos.map((d) => d.responsable)),
+      textoPrendas(f.prendas),
       f.impresora,
+      f.descuentoPendiente ? 'Sí' : null,
       f.tipoPapel,
       f.yardasPapel || null,
       f.tela ? `${f.tela.codigo} ${f.tela.descripcion}` : null,
@@ -209,6 +225,47 @@ export async function construirExcelSeguimiento(d: {
       f.comentario,
       f.motivoAnulacion,
     ]),
+  );
+
+  // Una fila por DEFECTO de cada reposición, con su propio consumo: las yardas de estas
+  // filas suman el total de la reposición.
+  hoja(
+    wb,
+    'Defectos',
+    [
+      { h: 'Reposición', w: 18 },
+      { h: 'OP', w: 13 },
+      { h: 'Cliente', w: 22 },
+      { h: 'Fecha', w: 16, fmt: FMT_FECHA },
+      { h: 'Estado', w: 26 },
+      { h: 'Nº', w: 6 },
+      { h: 'Departamento', w: 18 },
+      { h: 'Defecto', w: 26 },
+      { h: 'Responsable', w: 20 },
+      { h: 'Yardas papel', w: 11, fmt: '0.00' },
+      { h: 'Yardas tela', w: 11, fmt: '0.00' },
+      { h: 'Prendas', w: 56 },
+    ],
+    d.filas.flatMap((f) =>
+      f.defectos.map((df) => [
+        f.codigo,
+        f.codigoOp,
+        f.cliente,
+        gt(f.fecha),
+        etiquetaEstado(f),
+        df.orden,
+        df.departamento,
+        df.defecto,
+        df.responsable,
+        df.yardasPapel,
+        df.yardasTela,
+        textoPrendas(
+          f.prendas.filter(
+            (p) => p.idReposicionDefecto === df.idReposicionDefecto,
+          ),
+        ),
+      ]),
+    ),
   );
 
   return wb.xlsx.writeBuffer();

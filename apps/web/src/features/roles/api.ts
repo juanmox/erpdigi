@@ -15,6 +15,12 @@ export const rolesApi = {
       method: 'PATCH',
       body: JSON.stringify({ minutosInactividad }),
     }),
+  /** Va aparte de los permisos por la misma razón: no debe marcar el rol como `personalizado`. */
+  actualizarAvisos: (idRol: number, recibeAvisos: boolean) =>
+    apiFetch<Rol>(`/roles/${idRol}/avisos`, {
+      method: 'PATCH',
+      body: JSON.stringify({ recibeAvisos }),
+    }),
   /** Reemplaza el conjunto completo de permisos, no manda un delta. */
   actualizarPermisos: (idRol: number, codigosPermisos: string[]) =>
     apiFetch<Rol>(`/roles/${idRol}/permisos`, {

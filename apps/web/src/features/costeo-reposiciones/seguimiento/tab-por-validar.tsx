@@ -1,10 +1,12 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useMemo, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { Badge } from '@/components/ui/badge'
 import { DialogoMotivo } from '@/components/shared/dialogo-motivo'
 import { useMarcaEmpresa } from '@/app/marca-empresa'
 import { useAuth } from '@/features/auth/auth-context'
@@ -13,7 +15,7 @@ import { ApiError } from '@/lib/api'
 import { avisarError, avisarExito } from '@/lib/avisos'
 import { cn } from '@/lib/utils'
 import { costeoReposicionesApi, type FiltrosSeguimiento } from '../api'
-import { NOMBRE_PASO, PASOS_VALIDACION, PERMISO_PASO } from '../flujo'
+import { NOMBRE_PASO, PASOS_VALIDACION, PERMISO_ASIGNAR_IMPRESORA, PERMISO_PASO } from '../flujo'
 import { imprimirRequisiciones } from '../imprimir'
 import type { FallaLote, FilaSeguimiento, ResultadoLote } from '../types'
 import { TablaSeguimiento } from './tabla-seguimiento'
@@ -21,21 +23,10 @@ import { TablaSeguimiento } from './tabla-seguimiento'
 type Cola = { clave: string; texto: string; paso?: number; estado: string }
 
 /** Agrupa las fallas de un lote por motivo: se repiten mucho. */
-function ResumenFallas({ fallidas, onReintentar }: { fallidas: FallaLote[]; onReintentar?: (ids: number[], idImpresora: number) => void }) {
-  const [idImpresora, setIdImpresora] = useState('')
-  const { tienePermiso } = useAuth()
-  const sinRollo = fallidas.filter((f) => f.sinRollo)
-  // El panel de rollos pide `costeo.rollo.ver`: solo se consulta cuando hace
-  // falta ofrecer otra impresora, y solo si el usuario puede verlo.
-  const { data: panel } = useQuery({
-    queryKey: ['costeo-rollos', 'panel'],
-    queryFn: () => costeoRollosApi.panel(),
-    enabled: !!onReintentar && sinRollo.length > 0 && tienePermiso('costeo.rollo.ver'),
-  })
+function ResumenFallas({ fallidas }: { fallidas: FallaLote[] }) {
   if (fallidas.length === 0) return null
   const grupos = new Map<string, FallaLote[]>()
   for (const f of fallidas) grupos.set(f.motivo, [...(grupos.get(f.motivo) ?? []), f])
-  const conRollo = (panel ?? []).filter((p) => p.montaje)
   return (
     <Alert variant="destructive">
       <AlertDescription className="space-y-2">
@@ -48,26 +39,6 @@ function ResumenFallas({ fallidas, onReintentar }: { fallidas: FallaLote[]; onRe
             </li>
           ))}
         </ul>
-        {sinRollo.length > 0 && onReintentar && (
-          <div className="flex flex-wrap items-center gap-2 rounded-md bg-background/60 p-2 text-ink">
-            <span className="text-xs">Autorizar las {sinRollo.length} sin rollo con otra impresora:</span>
-            <Select value={idImpresora} onValueChange={setIdImpresora}>
-              <SelectTrigger className="h-8 w-40">
-                <SelectValue placeholder="Impresora con rollo" />
-              </SelectTrigger>
-              <SelectContent>
-                {conRollo.map((p) => (
-                  <SelectItem key={p.impresora.idImpresora} value={String(p.impresora.idImpresora)}>
-                    {p.impresora.codigo}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            <Button size="sm" disabled={!idImpresora} onClick={() => onReintentar(sinRollo.map((f) => f.idReposicion), Number(idImpresora))}>
-              Autorizar con esta impresora
-            </Button>
-          </div>
-        )}
       </AlertDescription>
     </Alert>
   )
@@ -86,6 +57,10 @@ export function TabPorValidar({ onVer }: { onVer: (f: FilaSeguimiento) => void }
         paso: p,
         estado: 'en_validacion',
       })),
+      // La cola del equipo de impresión: no es un paso de la secuencia, corre en paralelo.
+      ...(tienePermiso(PERMISO_ASIGNAR_IMPRESORA)
+        ? [{ clave: 'asig', texto: 'Por asignar impresora', estado: 'por_asignar' }]
+        : []),
       ...(tienePermiso('costeo.reposicion.imprimir_requisicion') ? [{ clave: 'imp', texto: '7. Por imprimir', estado: 'por_imprimir' }] : []),
       ...(tienePermiso('costeo.reposicion.despachar')
         ? [
@@ -96,7 +71,10 @@ export function TabPorValidar({ onVer }: { onVer: (f: FilaSeguimiento) => void }
     ],
     [tienePermiso],
   )
-  const [clave, setClave] = useState(colas[0]?.clave ?? '')
+  // `?cola=asig` abre directo la cola de impresión (el aviso del equipo apunta ahí).
+  const [sp] = useSearchParams()
+  const colaPedida = sp.get('cola')
+  const [clave, setClave] = useState(colas.some((c) => c.clave === colaPedida) ? colaPedida! : (colas[0]?.clave ?? ''))
   const cola = colas.find((c) => c.clave === clave) ?? colas[0]
   const [seleccion, setSeleccion] = useState<Set<number>>(new Set())
   const [fallidas, setFallidas] = useState<FallaLote[]>([])
@@ -111,7 +89,18 @@ export function TabPorValidar({ onVer }: { onVer: (f: FilaSeguimiento) => void }
     setFallidas([])
   }, [clave])
 
-  const filtros: FiltrosSeguimiento = { porValidar: true, estado: cola?.estado, paso: cola?.paso, porPagina: 200, pagina: 1 }
+  const esAsignacion = cola?.estado === 'por_asignar'
+  const [idImpresora, setIdImpresora] = useState('')
+  const filtros: FiltrosSeguimiento = esAsignacion
+    ? { porAsignar: true, porPagina: 200, pagina: 1 }
+    : { porValidar: true, estado: cola?.estado, paso: cola?.paso, porPagina: 200, pagina: 1 }
+  // Qué impresoras tienen rollo ahora: es lo que decide si el papel sale en el acto.
+  const { data: panelRollos } = useQuery({
+    queryKey: ['costeo-rollos', 'panel'],
+    queryFn: () => costeoRollosApi.panel(),
+    enabled: esAsignacion && tienePermiso('costeo.rollo.ver'),
+    refetchInterval: 60_000,
+  })
   const { data, isFetching } = useQuery({
     queryKey: ['costeo-reposiciones', 'seguimiento', filtros],
     queryFn: () => costeoReposicionesApi.seguimiento(filtros),
@@ -122,7 +111,9 @@ export function TabPorValidar({ onVer }: { onVer: (f: FilaSeguimiento) => void }
   // Solo lo que de verdad puede mover: las que creó él (o que ya validó en otro
   // paso) aparecen en la cola pero no se pueden marcar.
   const habilitada = (f: FilaSeguimiento) =>
-    cola?.estado === 'por_imprimir'
+    esAsignacion
+      ? f.acciones.asignarImpresora
+      : cola?.estado === 'por_imprimir'
       ? f.acciones.imprimir
       : cola?.estado === 'por_despachar'
         ? f.acciones.preparar
@@ -137,6 +128,7 @@ export function TabPorValidar({ onVer }: { onVer: (f: FilaSeguimiento) => void }
   const conteo = (c: Cola) => {
     const r = data?.resumen
     if (!r) return null
+    if (c.estado === 'por_asignar') return r.porAsignar
     if (c.paso) return r.porPaso.find((p) => p.paso === c.paso)?.cantidad ?? 0
     return c.estado === 'por_imprimir' ? r.porImprimir : c.estado === 'por_despachar' ? r.porDespachar : r.porRecoger
   }
@@ -158,13 +150,30 @@ export function TabPorValidar({ onVer }: { onVer: (f: FilaSeguimiento) => void }
     qc.invalidateQueries({ queryKey: ['costeo-rollos'] })
   }
 
-  async function validar(ids = [...seleccion], idImpresora?: number) {
+  async function validar() {
     if (!cola?.paso) return
     setPendiente(true)
     try {
-      terminar(await costeoReposicionesApi.validar(ids, cola.paso, idImpresora), cola.paso === 6 ? 'autorizada(s)' : 'validada(s)')
+      terminar(await costeoReposicionesApi.validar([...seleccion], cola.paso), cola.paso === 6 ? 'autorizada(s)' : 'validada(s)')
     } catch (e) {
       avisarError(e instanceof ApiError ? e.message : 'No se pudo validar')
+    } finally {
+      setPendiente(false)
+    }
+  }
+
+  // El equipo de impresión asigna la impresora. Si la reposición ya estaba autorizada, el papel
+  // sale del rollo montado en esa impresora en este mismo momento.
+  async function asignar() {
+    if (!idImpresora) return
+    setPendiente(true)
+    try {
+      terminar(
+        await costeoReposicionesApi.asignarImpresora([...seleccion].map((id) => ({ idReposicion: id, idImpresora: Number(idImpresora) }))),
+        'con impresora asignada',
+      )
+    } catch (e) {
+      avisarError(e instanceof ApiError ? e.message : 'No se pudo asignar la impresora')
     } finally {
       setPendiente(false)
     }
@@ -248,8 +257,10 @@ export function TabPorValidar({ onVer }: { onVer: (f: FilaSeguimiento) => void }
       </div>
 
       <p className="text-xs text-ink-faint">
-        {cola?.paso === 6
-          ? 'Al autorizar se descuenta el papel del rollo montado AHORA en la impresora de cada reposición, y se escribe en los Google Sheets.'
+        {esAsignacion
+          ? 'Reposiciones que todavía no tienen impresora (o cuya impresora no tiene rollo). Elegí la impresora y asignala: si la reposición ya está autorizada, el papel sale del rollo montado AHORA en esa impresora y se escribe en los Google Sheets; si no, sale cuando se autorice. Podés asignar aunque la validación no haya terminado.'
+          : cola?.paso === 6
+          ? 'Al autorizar se descuenta el papel del rollo montado ahora en la impresora asignada. Si todavía no tiene impresora, queda autorizada y el papel sale cuando el equipo de impresión la asigne.'
           : cola?.estado === 'por_imprimir'
             ? 'La primera impresión le asigna su número de requisición (RQ) y la deja en bodega. Volver a imprimirla sale como COPIA.'
             : cola?.estado === 'por_despachar'
@@ -261,7 +272,31 @@ export function TabPorValidar({ onVer }: { onVer: (f: FilaSeguimiento) => void }
         {isFetching && ' · actualizando…'}
       </p>
 
-      <ResumenFallas fallidas={fallidas} onReintentar={cola?.paso === 6 ? (ids, imp) => validar(ids, imp) : undefined} />
+      <ResumenFallas fallidas={fallidas} />
+
+      {esAsignacion && (
+        <div className="space-y-2 rounded-md border p-2">
+          <p className="text-xs font-medium text-ink-muted">Impresoras con rollo montado ahora</p>
+          <div className="flex flex-wrap gap-1">
+            {(panelRollos ?? []).map((p) => (
+              <button
+                key={p.impresora.idImpresora}
+                type="button"
+                onClick={() => setIdImpresora(String(p.impresora.idImpresora))}
+                className={cn(
+                  'rounded-md border px-2 py-1 text-xs',
+                  p.montaje ? 'border-emerald-500/50 bg-emerald-500/10' : 'border-border text-ink-faint',
+                  String(p.impresora.idImpresora) === idImpresora && 'ring-2 ring-primary',
+                )}
+              >
+                {p.impresora.codigo}
+                {!p.montaje && ' · sin rollo'}
+              </button>
+            ))}
+            {!panelRollos && <span className="text-xs text-ink-faint">No se pudo cargar el estado de los rollos.</span>}
+          </div>
+        </div>
+      )}
 
       <div
         className={cn(
@@ -272,12 +307,37 @@ export function TabPorValidar({ onVer }: { onVer: (f: FilaSeguimiento) => void }
         <span className="text-sm">{sel} seleccionada(s)</span>
         {cola?.paso && (
           <>
-            <Button size="sm" disabled={sel === 0 || pendiente} onClick={() => validar()}>
+            <Button size="sm" disabled={sel === 0 || pendiente} onClick={validar}>
               {pendiente ? 'Aplicando…' : cola.paso === 6 ? `Autorizar (${sel})` : `Validar (${sel})`}
             </Button>
             <Button size="sm" variant="outline" disabled={sel === 0 || pendiente} onClick={() => setDevolviendo(true)}>
               Devolver ({sel})
             </Button>
+          </>
+        )}
+        {esAsignacion && (
+          <>
+            <Select value={idImpresora} onValueChange={setIdImpresora}>
+              <SelectTrigger className="h-8 w-40">
+                <SelectValue placeholder="Impresora…" />
+              </SelectTrigger>
+              <SelectContent>
+                {(panelRollos ?? []).map((p) => (
+                  <SelectItem key={p.impresora.idImpresora} value={String(p.impresora.idImpresora)}>
+                    {p.impresora.codigo}
+                    {!p.montaje && ' · sin rollo'}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <Button size="sm" disabled={sel === 0 || !idImpresora || pendiente} onClick={asignar}>
+              {pendiente ? 'Aplicando…' : `Asignar impresora (${sel})`}
+            </Button>
+            {idImpresora && panelRollos && !panelRollos.find((p) => String(p.impresora.idImpresora) === idImpresora)?.montaje && (
+              <Badge variant="outline" className="border-amber-500/50 text-amber-700">
+                Sin rollo: las ya autorizadas no se podrán descontar
+              </Badge>
+            )}
           </>
         )}
         {cola?.estado === 'por_imprimir' && (

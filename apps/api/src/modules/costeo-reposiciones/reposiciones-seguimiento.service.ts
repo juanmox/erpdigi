@@ -10,11 +10,13 @@ import { inicioDelDiaGT, rangoDeDiasGT } from '../../common/dia-guatemala';
 import { parsearCodigoOp } from '../../common/op-codigo';
 import { PrismaService } from '../../prisma/prisma.service';
 import {
+  ESTADOS_AUTORIZADOS,
   eventosDelCiclo,
   leerCambiosReposicion,
   motivoNoPuedeValidar,
   NOMBRE_PASO,
   PASOS_VALIDACION,
+  PERMISO_ASIGNAR_IMPRESORA,
   PERMISO_DESPACHAR,
   PERMISO_IMPRIMIR,
   PERMISOS_COPIA_REQUISICION,
@@ -45,6 +47,8 @@ export interface FiltrosSeguimiento {
   paso?: number;
   soloMias: boolean;
   porValidar: boolean;
+  /** La cola del equipo de impresión: reposiciones con el papel todavía sin descontar. */
+  porAsignar?: boolean;
   /** Corte al que quedó asignada: día `aaaa-mm-dd`, y opcionalmente su hora `HH:MM`. */
   corteDia?: string;
   corteHora?: string;
@@ -108,10 +112,25 @@ const INCLUDE_LISTADO = {
     },
     orderBy: { idReposicionInsumo: 'asc' },
   },
+  // Los defectos (1..N): `departamento`/`defecto`/`empleado` de arriba son los del 1°.
+  defectos: {
+    select: {
+      idReposicionDefecto: true,
+      orden: true,
+      yardasPapel: true,
+      yardasTela: true,
+      defecto: { select: { nombre: true } },
+      departamento: { select: { nombre: true } },
+      empleado: { select: { nombres: true } },
+    },
+    orderBy: { orden: 'asc' },
+  },
   prendas: {
     select: {
+      idReposicionDefecto: true,
       cantidad: true,
       producto: { select: { codigo: true } },
+      lineaProduccion: { select: { codigoLine: true } },
       talla: { select: { nombre: true } },
       pieza: { select: { nombre: true } },
     },
@@ -196,6 +215,26 @@ export class ReposicionesSeguimientoService {
       : { idReposicion: { in: [] } };
   }
 
+  /**
+   * Lo que el equipo de impresión tiene que resolver: reposiciones con papel cuyo
+   * descuento del rollo todavía no ocurrió. O bien todavía no están autorizadas y no
+   * tienen impresora (hay que asignarla), o ya están autorizadas con el descuento
+   * pendiente (sin impresora, o con una que no tenía rollo). Si ya hay impresora y
+   * todavía se está validando, no hay nada que hacer hasta que se autorice.
+   */
+  private condicionPorAsignar(): Prisma.ReposicionWhereInput {
+    return {
+      anuladoEn: null,
+      tipo: 'REIMPRESION',
+      yardasPapel: { gt: 0 },
+      idMontajeRollo: null,
+      OR: [
+        { descuentoPendiente: true },
+        { idImpresora: null, estado: { in: ['EN_VALIDACION', 'DEVUELTA'] } },
+      ],
+    };
+  }
+
   private where(
     f: FiltrosSeguimiento,
     u: UsuarioActor,
@@ -216,6 +255,7 @@ export class ReposicionesSeguimientoService {
     // "Por validar" se combina con el estado: así la pantalla arma una cola por
     // paso (estado=en_validacion&paso=3) o la de bodega (estado=por_imprimir).
     if (f.porValidar) y.push(this.condicionPorValidar(u, true, true));
+    if (f.porAsignar) y.push(this.condicionPorAsignar());
 
     // Corte al que quedó asignada: el día completo, o ese corte exacto si se da la hora.
     if (f.corteDia) {
@@ -245,8 +285,10 @@ export class ReposicionesSeguimientoService {
     if (f.paso) y.push({ pasoPendiente: f.paso });
     if (f.soloMias) y.push({ creadoPor: u.sub });
     if (f.idCreador) y.push({ creadoPor: f.idCreador });
-    if (f.idDefecto) y.push({ idDefecto: f.idDefecto });
-    if (f.idDepartamento) y.push({ idDepartamento: f.idDepartamento });
+    // Con varios defectos por reposición se busca en CUALQUIERA de ellos, no solo en el 1°.
+    if (f.idDefecto) y.push({ defectos: { some: { idDefecto: f.idDefecto } } });
+    if (f.idDepartamento)
+      y.push({ defectos: { some: { idDepartamento: f.idDepartamento } } });
     if (f.tipo) y.push({ tipo: f.tipo });
     if (f.idImpresora) y.push({ idImpresora: f.idImpresora });
     if (f.producto)
@@ -265,7 +307,13 @@ export class ReposicionesSeguimientoService {
         OR: [
           { comentario: { contains: t, mode: 'insensitive' } },
           { bodegaSac: { contains: t, mode: 'insensitive' } },
-          { defecto: { nombre: { contains: t, mode: 'insensitive' } } },
+          {
+            defectos: {
+              some: {
+                defecto: { nombre: { contains: t, mode: 'insensitive' } },
+              },
+            },
+          },
           {
             ordenProduccion: {
               cliente: { nombre: { contains: t, mode: 'insensitive' } },
@@ -333,9 +381,22 @@ export class ReposicionesSeguimientoService {
       semaforo,
       anuladoEn: r.anuladoEn,
       motivoAnulacion: r.motivoAnulacion,
+      // El 1° defecto (el "principal"), para quien no sabe de varios.
       departamento: r.departamento.nombre,
       defecto: r.defecto.nombre,
       responsable: r.empleado?.nombres ?? null,
+      defectos: r.defectos.map((d) => ({
+        idReposicionDefecto: d.idReposicionDefecto,
+        orden: d.orden,
+        defecto: d.defecto.nombre,
+        departamento: d.departamento.nombre,
+        responsable: d.empleado?.nombres ?? null,
+        yardasPapel: Number(d.yardasPapel),
+        yardasTela: Number(d.yardasTela),
+      })),
+      // Autorizada pero el papel todavía no salió del rollo (falta impresora o rollo).
+      descuentoPendiente: r.descuentoPendiente,
+      sinImpresora: r.tipo === 'REIMPRESION' && r.idImpresora == null,
       bodegaSac: r.bodegaSac,
       impresora: r.impresora?.codigo ?? null,
       calandra: r.calandra?.codigo ?? null,
@@ -345,6 +406,8 @@ export class ReposicionesSeguimientoService {
       yardasTela: Number(r.yardasTela),
       comentario: r.comentario,
       prendas: r.prendas.map((p) => ({
+        idReposicionDefecto: p.idReposicionDefecto,
+        item: p.lineaProduccion?.codigoLine ?? null,
         producto: p.producto.codigo,
         talla: p.talla.nombre,
         pieza: p.pieza.nombre,
@@ -424,6 +487,16 @@ export class ReposicionesSeguimientoService {
           modoSinValidacion &&
           u.permisos.includes('costeo.reposicion.crear') &&
           r.estado === 'EN_VALIDACION',
+        // El equipo de impresión asigna (o reasigna) la impresora mientras el papel no
+        // haya salido del rollo.
+        asignarImpresora:
+          vivo &&
+          u.permisos.includes(PERMISO_ASIGNAR_IMPRESORA) &&
+          r.tipo === 'REIMPRESION' &&
+          Number(r.yardasPapel) > 0 &&
+          r.idMontajeRollo == null &&
+          (!(ESTADOS_AUTORIZADOS as string[]).includes(r.estado) ||
+            r.descuentoPendiente),
         anular:
           vivo &&
           u.permisos.includes('costeo.reposicion.anular') &&
@@ -475,29 +548,40 @@ export class ReposicionesSeguimientoService {
       anuladoEn: null,
       estado: { not: 'HISTORICA' },
     };
-    const [grupos, porValidar, devueltasMias, creadores] = await Promise.all([
-      this.prisma.reposicion.groupBy({
-        by: ['estado', 'pasoPendiente'],
-        where: base,
-        _count: { _all: true },
-      }),
-      this.prisma.reposicion.count({
-        where: {
-          AND: [
-            { ordenProduccion: { idEmpresa } },
-            this.condicionPorValidar(u),
-          ],
-        },
-      }),
-      this.prisma.reposicion.count({
-        where: { ...base, estado: 'DEVUELTA', creadoPor: u.sub },
-      }),
-      this.prisma.$queryRaw<{ id_usuario: number; nombre: string }[]>`
+    const [grupos, porValidar, devueltasMias, creadores, porAsignar] =
+      await Promise.all([
+        this.prisma.reposicion.groupBy({
+          by: ['estado', 'pasoPendiente'],
+          where: base,
+          _count: { _all: true },
+        }),
+        this.prisma.reposicion.count({
+          where: {
+            AND: [
+              { ordenProduccion: { idEmpresa } },
+              this.condicionPorValidar(u),
+            ],
+          },
+        }),
+        this.prisma.reposicion.count({
+          where: { ...base, estado: 'DEVUELTA', creadoPor: u.sub },
+        }),
+        this.prisma.$queryRaw<{ id_usuario: number; nombre: string }[]>`
         SELECT DISTINCT ON (e.id_usuario) e.id_usuario, e.usuario_nombre AS nombre
         FROM costeo.reposicion_evento e
         WHERE e.id_empresa = ${idEmpresa} AND e.accion = 'CREAR' AND e.id_usuario IS NOT NULL
         ORDER BY e.id_usuario, e.creado_en DESC`,
-    ]);
+        u.permisos.includes(PERMISO_ASIGNAR_IMPRESORA)
+          ? this.prisma.reposicion.count({
+              where: {
+                AND: [
+                  { ordenProduccion: { idEmpresa } },
+                  this.condicionPorAsignar(),
+                ],
+              },
+            })
+          : Promise.resolve(0),
+      ]);
     const cuenta = (estado: string, paso?: number) =>
       grupos
         .filter(
@@ -517,6 +601,8 @@ export class ReposicionesSeguimientoService {
       porRecoger: cuenta('POR_RECOGER'),
       despachadas: cuenta('DESPACHADA'),
       porValidar,
+      porAsignar,
+      puedeAsignarImpresora: u.permisos.includes(PERMISO_ASIGNAR_IMPRESORA),
       devueltasMias,
       pasosQueValido: pasosQueValida(u.permisos),
       puedeImprimir: u.permisos.includes(PERMISO_IMPRIMIR),
@@ -528,14 +614,48 @@ export class ReposicionesSeguimientoService {
   }
 
   /**
+   * Los permisos del usuario que SÍ cuentan para avisarle: los de sus asignaciones
+   * activas en esta empresa, en roles con `recibe_avisos = true`. Se lee de la base y
+   * no del token, para que apagar o prender la casilla en /roles aplique al minuto
+   * sin que nadie tenga que volver a entrar. Se cruza con los permisos del token para
+   * no avisar nunca de algo que el usuario todavía no puede hacer.
+   */
+  private async permisosQueAvisan(
+    u: UsuarioActor,
+    idEmpresa: number,
+  ): Promise<string[]> {
+    const filas = await this.prisma.rolPermiso.findMany({
+      where: {
+        rol: {
+          recibeAvisos: true,
+          usuarioEmpresaRoles: {
+            some: { idUsuario: u.sub, idEmpresa, activo: true },
+          },
+        },
+      },
+      select: { permiso: { select: { codigo: true } } },
+    });
+    const deRolesQueAvisan = new Set(filas.map((f) => f.permiso.codigo));
+    return u.permisos.filter((p) => deRolesQueAvisan.has(p));
+  }
+
+  /**
    * Lo mínimo para avisarle al usuario que tiene trabajo esperando (2026-11-19).
    * Lo consulta el navegador cada minuto, así que son dos consultas agregadas y
    * nada más. `masReciente` es lo que permite avisar de algo NUEVO aunque el
    * total no cambie (validaron 2 y llegaron 2): el navegador compara contra lo
    * último que ya avisó.
    */
-  async avisos(u: UsuarioActor, idEmpresa: number) {
-    const [grupos, devueltas, porRecoger] = await Promise.all([
+  async avisos(usuario: UsuarioActor, idEmpresa: number) {
+    // "Puede hacerlo" no es "le toca hacerlo": el aviso se calcula solo con los
+    // permisos que vienen de roles con la casilla "Recibe avisos" prendida. Un
+    // administrador sigue pudiendo abrir las colas y actuar (eso sigue al permiso),
+    // pero no recibe el aviso de cada paso por el solo hecho de ser administrador.
+    const u: UsuarioActor = {
+      sub: usuario.sub,
+      permisos: await this.permisosQueAvisan(usuario, idEmpresa),
+    };
+    const [grupos, devueltas, porRecoger, porAsignar] = await Promise.all([
       this.prisma.reposicion.groupBy({
         by: ['estado', 'pasoPendiente'],
         where: {
@@ -576,6 +696,21 @@ export class ReposicionesSeguimientoService {
         _count: { _all: true },
         _max: { estadoDesde: true },
       }),
+      // Equipo de impresión: reposiciones esperando que se les asigne impresora (o que
+      // la asignada tenga rollo). `masReciente` es la CREACIÓN: así el aviso sale apenas
+      // se envía una reposición nueva, no cuando termina de validarse.
+      u.permisos.includes(PERMISO_ASIGNAR_IMPRESORA)
+        ? this.prisma.reposicion.aggregate({
+            where: {
+              AND: [
+                { ordenProduccion: { idEmpresa } },
+                this.condicionPorAsignar(),
+              ],
+            },
+            _count: { _all: true },
+            _max: { creadoEn: true },
+          })
+        : Promise.resolve(null),
     ]);
     const etiqueta = (estado: string, paso: number | null) =>
       estado === 'POR_IMPRIMIR'
@@ -611,6 +746,10 @@ export class ReposicionesSeguimientoService {
       porRecoger: {
         cantidad: porRecoger._count._all,
         masReciente: maximo([porRecoger._max.estadoDesde]),
+      },
+      porAsignarImpresora: {
+        cantidad: porAsignar?._count._all ?? 0,
+        masReciente: maximo([porAsignar?._max.creadoEn]),
       },
     };
   }

@@ -17,5 +17,10 @@ export interface Rol {
    * sus usuarios caen al default (15) o a otro de sus roles. 0 = nunca cerrar.
    */
   minutosInactividad: number | null
+  /**
+   * false = los usuarios con este rol pueden actuar en lo que sus permisos permiten,
+   * pero no reciben avisos (toast, contador del menú, notificación de Windows).
+   */
+  recibeAvisos: boolean
   permisos: { permiso: PermisoCatalogo }[]
 }

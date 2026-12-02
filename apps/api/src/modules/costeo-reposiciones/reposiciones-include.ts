@@ -23,9 +23,24 @@ export const INCLUDE_REPOSICION = {
     },
     orderBy: { idReposicionInsumo: 'asc' },
   },
-  // Las prendas repuestas, con producto (y su estilo) y talla resueltos.
+  // Los defectos (1..N) con su departamento y responsable. `departamento`, `defecto` y
+  // `empleado` de arriba son los del defecto 1 ("principal"): los consumidores que no
+  // saben de varios defectos siguen funcionando con esos.
+  defectos: {
+    include: {
+      defecto: true,
+      departamento: true,
+      empleado: true,
+    },
+    orderBy: { orden: 'asc' },
+  },
+  // Las prendas repuestas (de todos los defectos; cada una trae `idReposicionDefecto`),
+  // con ítem, producto (y su estilo) y talla resueltos.
   prendas: {
     include: {
+      lineaProduccion: {
+        select: { idLineaProduccion: true, codigoLine: true },
+      },
       producto: {
         select: {
           idProducto: true,

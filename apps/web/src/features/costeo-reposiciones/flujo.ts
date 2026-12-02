@@ -14,7 +14,12 @@ export const NOMBRE_PASO: Record<number, string> = {
   7: 'Impresión de requisición',
   8: 'Preparación en bodega',
   9: 'Entrega al solicitante',
+  // Paralelo a la secuencia: el equipo de impresión asigna la impresora cuando puede.
+  10: 'Asignación de impresora',
 }
+
+/** Quién puede asignar (o reasignar) la impresora de una reposición. */
+export const PERMISO_ASIGNAR_IMPRESORA = 'costeo.reposicion.asignar_impresora'
 
 export const PASOS_VALIDACION = [2, 3, 4, 5, 6]
 /** Cantidad de pasos del flujo; `pasoEnCurso` devuelve más que esto cuando terminó. */

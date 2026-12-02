@@ -1,6 +1,6 @@
 import { encabezadoMarcaHTML, type MarcaEmpresa } from '@/app/marca-empresa'
 import { esc, imprimirHTML } from '@/lib/imprimir'
-import { resumirPrendas } from '@/lib/prendas'
+import { etiquetaItem, resumirPrendas } from '@/lib/prendas'
 import { fechaHoraGT } from './flujo'
 import type { Reposicion, ReposicionParaImprimir } from './types'
 
@@ -46,7 +46,7 @@ function filasMateriales(r: Reposicion) {
   if (Number(r.yardasPapel) > 0)
     filas.push({
       codigo: '',
-      descripcion: `${r.tipoPapel?.nombre ?? 'Papel'} — cargar a la OP ${r.ordenProduccion.codigo}`,
+      descripcion: `${r.tipoPapel?.nombre ?? (r.impresora ? 'Papel' : 'Papel (impresora pendiente de Diseño)')} — cargar a la OP ${r.ordenProduccion.codigo}`,
       unidad: 'yds.',
       cantidad: Number(r.yardasPapel),
     })
@@ -75,11 +75,36 @@ function hoja(r: Reposicion | ReposicionParaImprimir, nombreSolicitante: string,
   const unidades = new Set(filas.map((x) => x.unidad))
   const unidadComun = unidades.size === 1 ? [...unidades][0] : null
   const totalCantidad = filas.reduce((acc, x) => acc + x.cantidad, 0)
-  const prendasTexto = resumirPrendas(
-    (r.prendas ?? []).map((p) => ({ producto: p.producto.codigo, talla: p.talla.nombre, pieza: p.pieza.nombre, cantidad: p.cantidad })),
-  )
+  // Una reposición puede tener varios defectos, cada uno con su departamento, consumo y
+  // prendas (por ÍTEM de la orden). Sin defectos cargados (datos viejos) cae al principal.
+  const defectos = (r.defectos ?? []).length > 0 ? r.defectos : null
+  const prendasDe = (idDefecto: number | null) =>
+    resumirPrendas(
+      (r.prendas ?? [])
+        .filter((p) => idDefecto == null || p.idReposicionDefecto === idDefecto)
+        .map((p) => ({
+          producto: etiquetaItem(p.producto.codigo, p.lineaProduccion?.codigoLine),
+          talla: p.talla.nombre,
+          pieza: p.pieza.nombre,
+          cantidad: p.cantidad,
+        })),
+    )
+  const prendasTexto = defectos ? '' : prendasDe(null)
+  const conYardas = r.tipo !== 'MATERIALES'
+  const tablaDefectos = defectos
+    ? `<table>
+      <thead><tr><th>Defecto</th><th>Departamento</th><th>Responsable</th>${conYardas ? '<th class="r">Papel yd</th><th class="r">Tela yd</th>' : ''}<th>Prendas</th></tr></thead>
+      <tbody>${defectos
+        .map(
+          (d) => `<tr><td>${esc(d.defecto.nombre)}</td><td>${esc(d.departamento.nombre)}</td><td>${esc(d.empleado?.nombres ?? '')}</td>${
+            conYardas ? `<td class="r">${fmt(Number(d.yardasPapel))}</td><td class="r">${fmt(Number(d.yardasTela))}</td>` : ''
+          }<td>${esc(prendasDe(d.idReposicionDefecto))}</td></tr>`,
+        )
+        .join('')}</tbody>
+    </table>`
+    : ''
   const observaciones = [
-    `Reposición por: ${r.defecto.nombre}.`,
+    `Reposición por: ${defectos ? defectos.map((d) => d.defecto.nombre).join(', ') : r.defecto.nombre}.`,
     r.empleado ? `Responsable: ${r.empleado.nombres}.` : '',
     r.comentario ?? '',
   ]
@@ -113,6 +138,8 @@ function hoja(r: Reposicion | ReposicionParaImprimir, nombreSolicitante: string,
       conFlujo && r.corteEn ? ` &nbsp;·&nbsp; <b>Corte:</b> ${esc(fechaHoraGT(r.corteEn))}` : ''
     }</div>
     ${prendasTexto ? `<div class="campo"><b>Prendas:</b> ${esc(prendasTexto)}</div>` : ''}
+    ${tablaDefectos}
+    ${r.tipo === 'REIMPRESION' ? `<div class="campo"><b>Impresora:</b> ${esc(r.impresora?.codigo ?? 'Pendiente de asignar por Diseño')}</div>` : ''}
 
     <table>
       <thead><tr><th>Código</th><th>Descripción</th><th>Unidad</th><th class="r">Cantidad</th><th>OP</th></tr></thead>

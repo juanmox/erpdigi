@@ -163,16 +163,25 @@ export function ModalDetalleReposicion({ fila, onCerrar }: { fila: FilaSeguimien
               <Dato etiqueta="Fecha" valor={fechaHoraGT(fila.fecha)} />
               <Dato etiqueta="OP" valor={fila.codigoOp} />
               <Dato etiqueta="Tipo" valor={fila.tipo === 'MATERIALES' ? 'Materiales' : 'Reimpresión'} />
-              <Dato etiqueta="Departamento" valor={fila.departamento} />
-              <Dato etiqueta="Defecto" valor={fila.defecto} />
-              <Dato etiqueta="Responsable" valor={fila.responsable} />
               <Dato etiqueta="Bodega SAC" valor={fila.bodegaSac} />
               {fila.tipo === 'REIMPRESION' && (
                 <>
-                  <Dato etiqueta="Impresora" valor={fila.impresora} />
-                  <Dato etiqueta="Papel" valor={`${fila.yardasPapel} yd${fila.tipoPapel ? ` · ${fila.tipoPapel}` : ' · (se resuelve al autorizar)'}`} />
+                  <Dato
+                    etiqueta="Impresora"
+                    valor={fila.impresora ?? 'Pendiente: la asigna el equipo de impresión'}
+                  />
+                  <Dato
+                    etiqueta={fila.defectos.length > 1 ? 'Papel (total)' : 'Papel'}
+                    valor={`${fila.yardasPapel} yd${
+                      fila.tipoPapel
+                        ? ` · ${fila.tipoPapel}`
+                        : fila.descuentoPendiente
+                          ? ' · todavía sin descontar del rollo'
+                          : ' · (se resuelve al descontar)'
+                    }`}
+                  />
                   <Dato etiqueta="Calandra" valor={fila.calandra} />
-                  <Dato etiqueta="Tela" valor={fila.tela ? `${fila.yardasTela} yd · ${fila.tela.codigo} ${fila.tela.descripcion}` : null} />
+                  <Dato etiqueta={fila.defectos.length > 1 ? 'Tela (total)' : 'Tela'} valor={fila.tela ? `${fila.yardasTela} yd · ${fila.tela.codigo} ${fila.tela.descripcion}` : null} />
                 </>
               )}
               {fila.corteEn && <Dato etiqueta="Corte" valor={fechaHoraGT(fila.corteEn)} />}
@@ -180,18 +189,48 @@ export function ModalDetalleReposicion({ fila, onCerrar }: { fila: FilaSeguimien
               {fila.requisicion?.recibidoPor && <Dato etiqueta="Recibido por" valor={fila.requisicion.recibidoPor} />}
             </div>
 
-            {fila.prendas.length > 0 && (
-              <div>
-                <div className="mb-1 text-xs font-medium text-ink-muted">Prendas repuestas</div>
-                <ul className="space-y-0.5 text-sm">
-                  {fila.prendas.map((p, i) => (
-                    <li key={i}>
-                      <span className="font-mono text-xs">{p.producto}</span> · talla {p.talla} · {p.pieza} × {p.cantidad}
-                    </li>
-                  ))}
-                </ul>
+            {/* Cada defecto con su departamento, consumo y las prendas que cubre. */}
+            <div className="space-y-2">
+              <div className="text-xs font-medium text-ink-muted">
+                {fila.defectos.length > 1 ? `Defectos (${fila.defectos.length})` : 'Defecto'}
               </div>
-            )}
+              {fila.defectos.map((d) => {
+                const prendas = fila.prendas.filter((p) => p.idReposicionDefecto === d.idReposicionDefecto)
+                return (
+                  <div key={d.idReposicionDefecto} className="rounded-md border p-2 text-sm">
+                    <div className="flex flex-wrap items-baseline justify-between gap-2">
+                      <span className="font-medium">
+                        {d.orden}. {d.defecto}
+                      </span>
+                      <span className="text-xs text-ink-faint">
+                        {d.departamento}
+                        {d.responsable ? ` · ${d.responsable}` : ''}
+                      </span>
+                    </div>
+                    {fila.tipo === 'REIMPRESION' && (
+                      <div className="text-xs text-ink-muted tabular-nums">
+                        {d.yardasPapel} yd papel · {d.yardasTela} yd tela
+                      </div>
+                    )}
+                    {prendas.length > 0 && (
+                      <ul className="mt-1 space-y-0.5">
+                        {prendas.map((p, i) => (
+                          <li key={i}>
+                            {p.item && <span className="font-mono text-xs">{p.item} · </span>}
+                            <span className="font-mono text-xs">{p.producto}</span> · talla {p.talla} · {p.pieza} × {p.cantidad}
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                )
+              })}
+              {fila.defectos.length === 0 && (
+                <p className="text-sm">
+                  {fila.defecto} · {fila.departamento}
+                </p>
+              )}
+            </div>
             {fila.materiales.length > 0 && (
               <div>
                 <div className="mb-1 text-xs font-medium text-ink-muted">Materiales</div>

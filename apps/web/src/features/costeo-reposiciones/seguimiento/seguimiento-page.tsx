@@ -11,7 +11,7 @@ import { costeoReposicionesApi } from '../api'
 import { ModalAnular } from '../components/modal-anular'
 import { ConfigurarCortes } from '../components/configurar-cortes'
 import { AvisoModoSinValidacion, InterruptorModoSinValidacion } from '../components/modo-sin-validacion'
-import { PERMISO_PASO } from '../flujo'
+import { PERMISO_ASIGNAR_IMPRESORA, PERMISO_PASO } from '../flujo'
 import { imprimirReposicion, imprimirRequisiciones } from '../imprimir'
 import type { FilaSeguimiento, Reposicion } from '../types'
 import { ModalDetalleReposicion } from './modal-detalle'
@@ -36,7 +36,9 @@ export function SeguimientoReposicionesPage() {
   const validaAlgo =
     Object.values(PERMISO_PASO).some(tienePermiso) ||
     tienePermiso('costeo.reposicion.imprimir_requisicion') ||
-    tienePermiso('costeo.reposicion.despachar')
+    tienePermiso('costeo.reposicion.despachar') ||
+    // El equipo de impresión tiene su cola ("Por asignar impresora") en la misma pestaña.
+    tienePermiso(PERMISO_ASIGNAR_IMPRESORA)
   const veMetricas = tienePermiso('costeo.reposicion.metricas')
   const tabs = ['reposiciones', ...(validaAlgo ? ['por-validar'] : []), ...(veMetricas ? ['tiempos'] : [])]
   const pedida = params.get('tab') ?? (validaAlgo && !tienePermiso('costeo.reposicion.crear') ? 'por-validar' : 'reposiciones')

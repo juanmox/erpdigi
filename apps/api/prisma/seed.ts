@@ -112,6 +112,11 @@ const PERMISOS_COSTEO = [
   'costeo.reposicion.despachar',
   'costeo.reposicion.metricas',
   'costeo.reposicion.configurar',
+  // La impresora de una reposición la asigna el EQUIPO DE IMPRESIÓN (2026-11-30), no quien
+  // la crea ni quien valida. Lo reciben ADMIN y ADMIN_IT_COSTEO (actúan, pero esos roles no
+  // reciben avisos) y el rol aditivo REPOSICION_ASIGNA_IMPRESORA, que se asigna por persona
+  // desde /usuarios (Edson y quien los administradores elijan).
+  'costeo.reposicion.asignar_impresora',
   // Mantenimiento del catálogo de piezas de una prenda (cuello, manga…) que se
   // elige en Reposiciones. Lo reciben ADMIN, ADMIN_IT_COSTEO y los roles que
   // listan el permiso abajo; asignable a otro rol desde /roles.
@@ -217,6 +222,9 @@ const ROLES_GRANULARES_COSTEO: Array<[codigo: string, nombre: string, permisos: 
       'costeo.rollo.desmontar',
       'costeo.consumo.ver',
       'costeo.consumo.capturar',
+      // NO asigna la impresora de las reposiciones (2026-12-01): lo hace solo quien los
+      // administradores elijan, con el rol aditivo REPOSICION_ASIGNA_IMPRESORA. Darlo a todo
+      // el rol avisaba a 7 operarios ~90 veces al día de algo que no les corresponde.
     ],
   ],
   [
@@ -248,6 +256,18 @@ const ROLES_GRANULARES_COSTEO: Array<[codigo: string, nombre: string, permisos: 
     'INVENTARIO_COSTOS',
     'Inventario — Costos de insumos',
     permisosInventario(['insumo.ver', 'costo.ver', 'costo.editar']),
+  ],
+  // Solo la asignación de impresora de las reposiciones (2026-11-30), para dársela desde
+  // /usuarios a quien no sea Operador de impresión ni Diseño. Aditivo.
+  [
+    'REPOSICION_ASIGNA_IMPRESORA',
+    'Reposiciones — Asigna la impresora',
+    [
+      'costeo.reposicion.ver',
+      'costeo.reposicion.asignar_impresora',
+      // Para ver qué impresoras tienen rollo montado.
+      'costeo.rollo.ver',
+    ],
   ],
   // Un rol por paso del flujo de validaciones de reposiciones. Cada uno ve el
   // seguimiento y valida (o devuelve) SOLO su paso.
@@ -325,6 +345,8 @@ const ROLES_GRANULARES_COSTEO: Array<[codigo: string, nombre: string, permisos: 
       'costeo.rollo.desmontar',
       'costeo.consumo.ver',
       'costeo.consumo.capturar',
+      // La asignación de impresora de las reposiciones va por el rol aditivo
+      // REPOSICION_ASIGNA_IMPRESORA (Edson y quien se elija desde /usuarios), no por este rol.
     ],
   ],
   [
@@ -821,6 +843,8 @@ const DESCRIPCIONES_PERMISOS: Record<string, string> = {
   'costeo.reposicion.metricas': 'Ver las métricas de tiempo del flujo de reposiciones (por paso y por validador)',
   'costeo.reposicion.configurar':
     'Configurar el flujo de reposiciones: modo transitorio sin validaciones, horarios de corte y minutos del semáforo',
+  'costeo.reposicion.asignar_impresora':
+    'Asignar (o reasignar) la impresora de las reposiciones: es del equipo de impresión. Recibe el aviso de cada reposición nueva. El papel sale del rollo cuando están autorización e impresora; si la reposición ya estaba autorizada, descuenta al asignar',
   'costeo.pieza.administrar':
     'Agregar, renombrar y retirar piezas del catálogo (cuello, manga, frontal…) que se eligen al registrar una reposición',
 
@@ -873,6 +897,10 @@ async function upsertPermiso(codigo: string) {
 
 const rolesPersonalizadosOmitidos: string[] = []
 
+// Roles que actúan en todo pero no participan de nada en particular: pueden hacer, no reciben
+// avisos. ADMIN tiene los permisos de todos los pasos y sin esto recibiría toda la cola.
+const ROLES_SIN_AVISOS = new Set(['ADMIN', 'ADMIN_IT_COSTEO'])
+
 // Reconcilia de verdad: agrega los permisos que falten Y quita los que ya no
 // estén en `codigosPermisos` — antes solo agregaba, así que recortar la
 // lista de un rol acá y correr el seed de nuevo no alcanzaba para quitarle
@@ -886,10 +914,12 @@ async function upsertRolConPermisos(codigo: string, nombre: string, codigosPermi
   const permisos = await Promise.all(codigosPermisos.map(upsertPermiso))
   const idsPermisosDeseados = permisos.map((p) => p.idPermiso)
 
+  // `recibeAvisos` solo se fija al CREAR el rol: después se administra desde /roles y el
+  // seed no lo pisa (mismo criterio que `personalizado` y los minutos de inactividad).
   const rol = await prisma.rol.upsert({
     where: { codigo },
     update: { nombre },
-    create: { codigo, nombre, esRolSistema: true },
+    create: { codigo, nombre, esRolSistema: true, recibeAvisos: !ROLES_SIN_AVISOS.has(codigo) },
   })
 
   // Rol tomado a mano desde la pantalla de Roles: el seed no le toca los

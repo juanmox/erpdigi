@@ -5,7 +5,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { estilosDeOrden } from '../../common/estilos-orden';
-import { resumirPrendas } from '../../common/prendas-texto';
+import { etiquetaItem, resumirPrendas } from '../../common/prendas-texto';
 import { parsearCodigoOp } from '../../common/op-codigo';
 import { mensajeOpNoEncontrada } from '../../common/op-otra-empresa';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -26,19 +26,31 @@ import { INCLUDE_REPOSICION } from './reposiciones-include';
 
 type TxCliente = Parameters<Parameters<PrismaService['$transaction']>[0]>[0];
 
-/** Los datos del formulario ya validados contra la orden y los catálogos. */
-interface DatosValidados {
-  tipo: 'REIMPRESION' | 'MATERIALES';
-  materiales: { idInsumo: number; cantidad: number }[];
+/** Un defecto del formulario ya validado, con sus prendas resueltas a ítem+producto. */
+interface DefectoValidado {
+  idDefecto: number;
+  idDepartamento: number;
+  idEmpleado: number | null;
+  yardasPapel: number;
+  yardasTela: number;
   prendas: {
+    idLineaProduccion: number;
     idProducto: number;
     idTalla: number;
     idPieza: number;
     cantidad: number;
   }[];
+}
+
+/** Los datos del formulario ya validados contra la orden y los catálogos. */
+interface DatosValidados {
+  tipo: 'REIMPRESION' | 'MATERIALES';
+  materiales: { idInsumo: number; cantidad: number }[];
+  defectos: DefectoValidado[];
+  /** SUMA de los defectos: lo que se descuenta. La calcula el servidor. */
   yardasPapel: number;
   yardasTela: number;
-  disponibles: PrendaDisponible[];
+  items: ItemDisponible[];
   piezas: { idPieza: number; nombre: string }[];
 }
 
@@ -46,10 +58,26 @@ type ReposicionCompleta = Awaited<
   ReturnType<CosteoReposicionesService['obtener']>
 >;
 
+const redondear4 = (n: number) => Math.round(n * 10_000) / 10_000;
+
 /** Foto legible de lo editable, para registrar qué cambió al corregir. */
 function fotoParaCambios(r: ReposicionCompleta): Record<string, string | null> {
   const n = (v: string | number | null | undefined) =>
     v == null || v === '' ? null : String(v);
+  const prendasDe = (idDefecto: number) =>
+    resumirPrendas(
+      r.prendas
+        .filter((p) => p.idReposicionDefecto === idDefecto)
+        .map((p) => ({
+          producto: etiquetaItem(
+            p.producto.codigo,
+            p.lineaProduccion?.codigoLine,
+          ),
+          talla: p.talla.nombre,
+          pieza: p.pieza.nombre,
+          cantidad: p.cantidad,
+        })),
+    );
   return {
     Fecha: r.fecha.toLocaleString('es-GT', {
       timeZone: 'America/Guatemala',
@@ -60,26 +88,26 @@ function fotoParaCambios(r: ReposicionCompleta): Record<string, string | null> {
       minute: '2-digit',
     }),
     Tipo: r.tipo,
-    Departamento: n(r.departamento?.nombre),
-    Defecto: n(r.defecto?.nombre),
-    Responsable: n(r.empleado?.nombres),
-    'Bodega SAC': n(r.bodegaSac),
-    Impresora: n(r.impresora?.codigo),
-    Calandra: n(r.calandra?.codigo),
-    'Yardas papel': Number(r.yardasPapel).toString(),
-    Tela: n(r.insumoTela?.codigo),
-    'Yardas tela': Number(r.yardasTela).toString(),
-    Comentario: n(r.comentario),
-    Prendas: n(
-      resumirPrendas(
-        r.prendas.map((p) => ({
-          producto: p.producto.codigo,
-          talla: p.talla.nombre,
-          pieza: p.pieza.nombre,
-          cantidad: p.cantidad,
-        })),
-      ),
+    // Un renglón por defecto, con lo suyo adentro: así el "antes y después" de una
+    // corrección dice QUÉ defecto cambió y no solo que algo cambió.
+    Defectos: n(
+      r.defectos
+        .map(
+          (d) =>
+            `${d.defecto.nombre} (${d.departamento.nombre}${d.empleado ? `, ${d.empleado.nombres}` : ''})` +
+            ` ${Number(d.yardasPapel)} yd papel · ${Number(d.yardasTela)} yd tela` +
+            (prendasDe(d.idReposicionDefecto)
+              ? ` — ${prendasDe(d.idReposicionDefecto)}`
+              : ''),
+        )
+        .join(' | '),
     ),
+    'Bodega SAC': n(r.bodegaSac),
+    Calandra: n(r.calandra?.codigo),
+    'Yardas papel (total)': Number(r.yardasPapel).toString(),
+    Tela: n(r.insumoTela?.codigo),
+    'Yardas tela (total)': Number(r.yardasTela).toString(),
+    Comentario: n(r.comentario),
     Materiales: n(
       r.reposicionInsumos
         .map((m) => `${m.insumo.codigo} × ${Number(m.cantidad)}`)
@@ -88,8 +116,14 @@ function fotoParaCambios(r: ReposicionCompleta): Record<string, string | null> {
   };
 }
 
-/** Un producto de la orden con sus tallas, tal como se ofrece al elegir prendas. */
-export interface PrendaDisponible {
+/**
+ * Un ÍTEM de la orden con su producto y sus tallas, tal como se ofrece al elegir
+ * prendas. Va uno por ítem —NO uno por producto—: el mismo producto aparece en varios
+ * ítems de una orden y lo que el operario ve en la OP impresa es el ítem.
+ */
+export interface ItemDisponible {
+  idLineaProduccion: number;
+  codigoLine: string;
   idProducto: number;
   codigo: string;
   descripcion: string | null;
@@ -170,20 +204,23 @@ export class CosteoReposicionesService {
   }
 
   /**
-   * Los productos de los ÍTEMS de la orden, con sus tallas: es lo único que se
-   * puede elegir como prenda repuesta.
+   * Los ÍTEMS de la orden con su producto y sus tallas: es lo único que se puede
+   * elegir como prenda repuesta.
    *
-   * Agrupa por PRODUCTO y no por ítem: el mismo producto aparece en varios
-   * ítems de una orden (la misma prenda pedida tres veces entra como tres
-   * ítems), y es el producto el que trae estilo, línea, género y deporte. Las
-   * cantidades pedidas se suman por talla entre esos ítems.
+   * Uno por ítem y NO agrupado por producto (antes se unificaban): la misma prenda
+   * pedida dos veces —por ejemplo con otra configuración— entra como dos ítems y
+   * cada uno tiene sus propias cantidades. Sin esto era imposible saber de qué ítem
+   * salió una prenda repuesta.
    */
-  private async prendasDisponiblesDeOrden(
+  private async itemsDisponiblesDeOrden(
     idOrdenProduccion: number,
-  ): Promise<PrendaDisponible[]> {
+  ): Promise<ItemDisponible[]> {
     const lineas = await this.prisma.lineaProduccion.findMany({
       where: { idOrdenProduccion },
+      orderBy: { idLineaProduccion: 'asc' },
       select: {
+        idLineaProduccion: true,
+        codigoLine: true,
         producto: {
           select: {
             idProducto: true,
@@ -200,61 +237,22 @@ export class CosteoReposicionesService {
         },
       },
     });
-    type TallaAcum = {
-      idTalla: number;
-      nombre: string;
-      cantidadPedida: number;
-      orden: number;
-    };
-    const porProducto = new Map<
-      number,
-      {
-        idProducto: number;
-        codigo: string;
-        descripcion: string | null;
-        estilo: string | null;
-        tallas: Map<number, TallaAcum>;
-      }
-    >();
-    for (const l of lineas) {
-      let p = porProducto.get(l.producto.idProducto);
-      if (!p) {
-        p = {
-          idProducto: l.producto.idProducto,
-          codigo: l.producto.codigo,
-          descripcion: l.producto.descripcion ?? null,
-          estilo: l.producto.estilo?.nombre ?? null,
-          tallas: new Map(),
-        };
-        porProducto.set(l.producto.idProducto, p);
-      }
-      for (const t of l.tallas) {
-        const previa = p.tallas.get(t.talla.idTalla);
-        if (previa) previa.cantidadPedida += t.cantidad;
-        else
-          p.tallas.set(t.talla.idTalla, {
-            idTalla: t.talla.idTalla,
-            nombre: t.talla.nombre,
-            cantidadPedida: t.cantidad,
-            orden: t.talla.orden,
-          });
-      }
-    }
-    return [...porProducto.values()]
-      .map((p) => ({
-        idProducto: p.idProducto,
-        codigo: p.codigo,
-        descripcion: p.descripcion,
-        estilo: p.estilo,
-        tallas: [...p.tallas.values()]
-          .sort((x, y) => x.orden - y.orden)
-          .map((t) => ({
-            idTalla: t.idTalla,
-            nombre: t.nombre,
-            cantidadPedida: t.cantidadPedida,
-          })),
-      }))
-      .sort((x, y) => x.codigo.localeCompare(y.codigo));
+    return lineas.map((l) => ({
+      idLineaProduccion: l.idLineaProduccion,
+      codigoLine: l.codigoLine,
+      idProducto: l.producto.idProducto,
+      codigo: l.producto.codigo,
+      descripcion: l.producto.descripcion,
+      estilo: l.producto.estilo?.nombre ?? null,
+      tallas: l.tallas
+        .filter((t) => t.cantidad > 0)
+        .sort((x, y) => x.talla.orden - y.talla.orden)
+        .map((t) => ({
+          idTalla: t.talla.idTalla,
+          nombre: t.talla.nombre,
+          cantidadPedida: t.cantidad,
+        })),
+    }));
   }
 
   async siguienteNumero(
@@ -263,7 +261,7 @@ export class CosteoReposicionesService {
     idUsuario: number,
   ) {
     const orden = await this.resolverOrden(codigoOp, idEmpresa, idUsuario);
-    const prendasDisponibles = await this.prendasDisponiblesDeOrden(
+    const itemsDisponibles = await this.itemsDisponiblesDeOrden(
       orden.idOrdenProduccion,
     );
     const agg = await this.prisma.reposicion.aggregate({
@@ -278,11 +276,11 @@ export class CosteoReposicionesService {
         orden.idOrdenProduccion,
         orden.estilo?.nombre,
       ),
-      // Lo que la pantalla ofrece como prendas. Va acá y no en el endpoint de
-      // órdenes: aquél pide `costeo.orden.ver`, que el operario de
+      // Lo que la pantalla ofrece como prendas, UNO POR ÍTEM. Va acá y no en el
+      // endpoint de órdenes: aquél pide `costeo.orden.ver`, que el operario de
       // reposiciones no necesariamente tiene.
-      tieneItems: prendasDisponibles.length > 0,
-      prendasDisponibles,
+      tieneItems: itemsDisponibles.length > 0,
+      itemsDisponibles,
     };
   }
 
@@ -318,53 +316,75 @@ export class CosteoReposicionesService {
   ): Promise<DatosValidados> {
     const tipo = dto.tipo ?? 'REIMPRESION';
     const materiales = dto.materiales ?? [];
+    const defectos = dto.defectos ?? [];
 
     // ── Coherencia ───────────────────────────────────────────────────
     // Las reglas se verifican contra LO QUE LLEGO, no contra el tipo que
     // manda el cliente: si no, se esquivarian cambiando el tipo. El CHECK de
     // la base las respalda, pero aca el mensaje puede decir que falta.
     //
-    // Por que hacen falta: el formulario dejaba crear reposiciones sin
-    // impresora, sin papel o sin tela, y eso ya produjo datos malos — 17 con
-    // yardas de papel y sin impresora. El legacy si lo exigia.
+    // El total de yardas es la SUMA de los defectos y se calcula acá: no existe un
+    // campo de total que el cliente pueda mandar.
     const faltan: string[] = [];
+    const sumaPapel = redondear4(
+      defectos.reduce((a, d) => a + (d.yardasPapel ?? 0), 0),
+    );
+    const sumaTela = redondear4(
+      defectos.reduce((a, d) => a + (d.yardasTela ?? 0), 0),
+    );
     if (tipo === 'MATERIALES') {
       if (materiales.length === 0)
         faltan.push(
           'una reposición de materiales necesita al menos un material',
         );
-      if (dto.idImpresora != null) faltan.push('no lleva impresora');
-      if ((dto.yardasPapel ?? 0) > 0) faltan.push('no lleva yardas de papel');
+      if (sumaPapel > 0) faltan.push('no lleva yardas de papel');
       if (dto.idInsumoTela != null) faltan.push('no lleva tela');
-      if ((dto.yardasTela ?? 0) > 0) faltan.push('no lleva yardas de tela');
+      if (sumaTela > 0) faltan.push('no lleva yardas de tela');
     } else {
       if (materiales.length > 0)
         faltan.push('una reimpresión no lleva materiales: son excluyentes');
-      if (dto.idImpresora == null) faltan.push('falta la impresora');
-      if ((dto.yardasPapel ?? 0) <= 0)
-        faltan.push('faltan las yardas de papel');
       if (dto.idInsumoTela == null) faltan.push('falta la tela');
-      // A diferencia del papel, 0 es un consumo real y válido de tela (se
-      // usaron retazos) — lo que falta es que no se haya mandado el campo.
-      if (dto.yardasTela == null) faltan.push('faltan las yardas de tela');
+      defectos.forEach((d, i) => {
+        // 0 es un consumo real y válido (se usaron retazos, o este defecto no gastó
+        // papel porque lo cubre otro); lo que falta es que no se haya mandado el campo.
+        if (d.yardasPapel == null)
+          faltan.push(`defecto ${i + 1}: faltan las yardas de papel`);
+        if (d.yardasTela == null)
+          faltan.push(`defecto ${i + 1}: faltan las yardas de tela`);
+      });
+      if (sumaPapel <= 0) faltan.push('faltan las yardas de papel');
     }
     if (faltan.length > 0)
       throw new BadRequestException(
         `No se puede registrar: ${faltan.join('; ')}.`,
       );
 
-    // La impresora se valida acá: el rollo ya NO se resuelve al crear (se
-    // resuelve al autorizar), pero una impresora retirada no tiene sentido.
-    if (dto.idImpresora != null) {
-      const imp = await this.prisma.impresora.findUnique({
-        where: { idImpresora: dto.idImpresora },
-        select: { activo: true },
-      });
-      if (!imp || !imp.activo)
+    // Defectos y departamentos: uno retirado del catálogo no se ofrece, pero lo que
+    // llega pasa por el navegador y puede venir viejo.
+    const idsDefecto = [...new Set(defectos.map((d) => d.idDefecto))];
+    const idsDepto = [...new Set(defectos.map((d) => d.idDepartamento))];
+    const [defectosCat, deptosCat] = await Promise.all([
+      this.prisma.defecto.findMany({
+        where: { idDefecto: { in: idsDefecto } },
+        select: { idDefecto: true, nombre: true, activo: true },
+      }),
+      this.prisma.departamento.findMany({
+        where: { idDepartamento: { in: idsDepto } },
+        select: { idDepartamento: true, nombre: true, activo: true },
+      }),
+    ]);
+    defectos.forEach((d, i) => {
+      const def = defectosCat.find((x) => x.idDefecto === d.idDefecto);
+      if (!def || !def.activo)
         throw new BadRequestException(
-          'Esa impresora no existe o está retirada.',
+          `Defecto ${i + 1}: ese defecto ya no existe o está retirado del catálogo.`,
         );
-    }
+      const dep = deptosCat.find((x) => x.idDepartamento === d.idDepartamento);
+      if (!dep || !dep.activo)
+        throw new BadRequestException(
+          `Defecto ${i + 1}: ese departamento ya no existe o está retirado.`,
+        );
+    });
 
     // Los materiales se resuelven contra el catalogo: un insumo inexistente o
     // inactivo se rechaza aca con un mensaje legible, en vez de dejar que
@@ -393,22 +413,19 @@ export class CosteoReposicionesService {
         );
     }
 
-    // ── Prendas ──────────────────────────────────────────────────────
-    // Qué se repuso: producto + talla + piezas. Obligatorio si la orden tiene
-    // ítems; las órdenes migradas del legacy no los tienen y se registran sin
-    // prendas. Se valida contra los ÍTEMS de la orden —no contra el catálogo—
-    // porque lo que llega pasa por el navegador.
-    const prendas = dto.prendas ?? [];
-    const disponibles = await this.prendasDisponiblesDeOrden(idOrdenProduccion);
-    if (disponibles.length > 0 && prendas.length === 0)
-      throw new BadRequestException(
-        'Indicá qué prendas se repusieron: la orden tiene ítems cargados.',
-      );
-    if (disponibles.length === 0 && prendas.length > 0)
-      throw new BadRequestException(
-        'Esta orden no tiene ítems cargados, así que no se pueden indicar prendas.',
-      );
-    const idsPieza = [...new Set(prendas.map((p) => p.idPieza))];
+    // ── Prendas, por defecto ─────────────────────────────────────────
+    // Qué se repuso: ÍTEM + talla + pieza + cantidad, dentro del defecto que la causó.
+    // En REIMPRESION es obligatorio si la orden tiene ítems; en MATERIALES es
+    // OPCIONAL (reponer una etiqueta no implica reemplazar la prenda). Las órdenes
+    // migradas del legacy no tienen ítems y se registran sin prendas. Se valida
+    // contra los ÍTEMS de la orden —no contra el catálogo— porque lo que llega pasa
+    // por el navegador.
+    const items = await this.itemsDisponiblesDeOrden(idOrdenProduccion);
+    const idsPieza = [
+      ...new Set(
+        defectos.flatMap((d) => (d.prendas ?? []).map((p) => p.idPieza)),
+      ),
+    ];
     const piezas = await this.prisma.pieza.findMany({
       where: { idPieza: { in: idsPieza } },
       select: { idPieza: true, nombre: true, activo: true },
@@ -422,48 +439,87 @@ export class CosteoReposicionesService {
       throw new BadRequestException(
         `Pieza(s) retirada(s) del catálogo: ${retiradas.map((p) => p.nombre).join(', ')}.`,
       );
-    const vistas = new Set<string>();
-    for (const pr of prendas) {
-      const producto = disponibles.find((d) => d.idProducto === pr.idProducto);
-      if (!producto)
+
+    const validados: DefectoValidado[] = defectos.map((d, i) => {
+      const prendas = d.prendas ?? [];
+      if (items.length > 0 && tipo === 'REIMPRESION' && prendas.length === 0)
         throw new BadRequestException(
-          'Una de las prendas es de un producto que no está en esta orden.',
+          `Defecto ${i + 1}: indicá qué prendas se repusieron (ítem, talla y pieza): la orden tiene ítems cargados.`,
         );
-      if (!producto.tallas.some((t) => t.idTalla === pr.idTalla))
+      if (items.length === 0 && prendas.length > 0)
         throw new BadRequestException(
-          `${producto.codigo} no tiene esa talla en esta orden.`,
+          'Esta orden no tiene ítems cargados, así que no se pueden indicar prendas.',
         );
-      const clave = `${pr.idProducto}:${pr.idTalla}:${pr.idPieza}`;
-      if (vistas.has(clave))
-        throw new BadRequestException(
-          'Hay una prenda repetida (mismo producto, talla y pieza): sumá las piezas en una sola línea.',
+      const vistas = new Set<string>();
+      const resueltas = prendas.map((pr) => {
+        const item = items.find(
+          (it) => it.idLineaProduccion === pr.idLineaProduccion,
         );
-      vistas.add(clave);
-    }
+        if (!item)
+          throw new BadRequestException(
+            `Defecto ${i + 1}: uno de los ítems no es de esta orden.`,
+          );
+        if (!item.tallas.some((t) => t.idTalla === pr.idTalla))
+          throw new BadRequestException(
+            `Defecto ${i + 1}: el ítem ${item.codigoLine} no tiene esa talla.`,
+          );
+        // Repetir ítem+talla+pieza DENTRO de un defecto no tiene sentido; entre
+        // defectos distintos sí (la misma talla puede tener dos defectos).
+        const clave = `${pr.idLineaProduccion}:${pr.idTalla}:${pr.idPieza}`;
+        if (vistas.has(clave))
+          throw new BadRequestException(
+            `Defecto ${i + 1}: hay una prenda repetida (mismo ítem, talla y pieza): sumá las piezas en una sola línea.`,
+          );
+        vistas.add(clave);
+        return {
+          idLineaProduccion: pr.idLineaProduccion,
+          idProducto: item.idProducto,
+          idTalla: pr.idTalla,
+          idPieza: pr.idPieza,
+          cantidad: pr.cantidad,
+        };
+      });
+      return {
+        idDefecto: d.idDefecto,
+        idDepartamento: d.idDepartamento,
+        idEmpleado: d.idEmpleado ?? null,
+        yardasPapel: tipo === 'MATERIALES' ? 0 : redondear4(d.yardasPapel ?? 0),
+        yardasTela: tipo === 'MATERIALES' ? 0 : redondear4(d.yardasTela ?? 0),
+        prendas: resueltas,
+      };
+    });
 
     return {
       tipo,
       materiales,
-      prendas,
-      yardasPapel: tipo === 'MATERIALES' ? 0 : (dto.yardasPapel ?? 0),
-      yardasTela: tipo === 'MATERIALES' ? 0 : (dto.yardasTela ?? 0),
-      disponibles,
+      defectos: validados,
+      yardasPapel: tipo === 'MATERIALES' ? 0 : sumaPapel,
+      yardasTela: tipo === 'MATERIALES' ? 0 : sumaTela,
+      items,
       piezas,
     };
   }
 
-  /** Los campos de la reposición que salen del formulario (crear y corregir). */
+  /**
+   * Los campos de la reposición que salen del formulario (crear y corregir). Los datos
+   * del defecto 1 quedan como los "principales" (departamento, responsable, defecto) y
+   * las yardas son la SUMA: así lo que lee el rollo, el reporte y las vistas no cambia.
+   *
+   * ⚠️ NO escribe `idImpresora`: la asigna el equipo de impresión y una corrección no
+   * debe borrarla. Solo se limpia en MATERIALES, que no lleva impresora.
+   */
   private camposFormulario(
     dto: Omit<CrearReposicionDto, 'codigoOp'>,
     v: DatosValidados,
   ) {
+    const principal = v.defectos[0];
     return {
       fecha: new Date(dto.fecha),
-      idDepartamento: dto.idDepartamento,
-      idEmpleado: dto.idEmpleado ?? null,
-      idDefecto: dto.idDefecto,
+      idDepartamento: principal.idDepartamento,
+      idEmpleado: principal.idEmpleado,
+      idDefecto: principal.idDefecto,
       bodegaSac: dto.bodegaSac?.trim() || null,
-      idImpresora: v.tipo === 'MATERIALES' ? null : (dto.idImpresora ?? null),
+      ...(v.tipo === 'MATERIALES' ? { idImpresora: null } : {}),
       idCalandra: v.tipo === 'MATERIALES' ? null : (dto.idCalandra ?? null),
       yardasPapel: v.yardasPapel,
       idInsumoTela: v.tipo === 'MATERIALES' ? null : (dto.idInsumoTela ?? null),
@@ -486,16 +542,31 @@ export class CosteoReposicionesService {
           cantidad: m.cantidad,
         })),
       });
-    if (v.prendas.length > 0)
-      await tx.reposicionPrenda.createMany({
-        data: v.prendas.map((pr) => ({
+    for (const [i, d] of v.defectos.entries()) {
+      const creado = await tx.reposicionDefecto.create({
+        data: {
           idReposicion,
-          idProducto: pr.idProducto,
-          idTalla: pr.idTalla,
-          idPieza: pr.idPieza,
-          cantidad: pr.cantidad,
-        })),
+          orden: i + 1,
+          idDefecto: d.idDefecto,
+          idDepartamento: d.idDepartamento,
+          idEmpleado: d.idEmpleado,
+          yardasPapel: d.yardasPapel,
+          yardasTela: d.yardasTela,
+        },
       });
+      if (d.prendas.length > 0)
+        await tx.reposicionPrenda.createMany({
+          data: d.prendas.map((pr) => ({
+            idReposicion,
+            idReposicionDefecto: creado.idReposicionDefecto,
+            idLineaProduccion: pr.idLineaProduccion,
+            idProducto: pr.idProducto,
+            idTalla: pr.idTalla,
+            idPieza: pr.idPieza,
+            cantidad: pr.cantidad,
+          })),
+        });
+    }
   }
 
   /**
@@ -530,9 +601,6 @@ export class CosteoReposicionesService {
     const sinValidacion =
       permisos.includes(PERMISO_SIN_VALIDACION) ||
       (await this.flujo.modoSinValidacion(idEmpresa));
-    const puedeSinRollo = permisos.includes(
-      'costeo.reposicion.impresora_sin_rollo',
-    );
     const orden = await this.resolverOrden(
       dto.codigoOp,
       idEmpresa,
@@ -544,8 +612,10 @@ export class CosteoReposicionesService {
       idUsuarioActor,
     );
 
-    const directa: { nrollo: string } | null = sinValidacion
-      ? { nrollo: '' }
+    // `nrollo` queda null mientras el papel no haya salido del rollo: sin eso no se
+    // espeja a Sheets (se hace al asignar la impresora).
+    const directa: { nrollo: string | null } | null = sinValidacion
+      ? { nrollo: null }
       : null;
     const idReposicion = await this.prisma.$transaction(async (tx) => {
       // MAX+1 calculado dentro de la misma transacción — el UNIQUE
@@ -589,15 +659,14 @@ export class CosteoReposicionesService {
         },
       ]);
       if (directa) {
+        // Sin impresora todavía (la asigna el equipo de impresión): se autoriza
+        // pero el papel queda pendiente de descontar hasta que se asigne.
         const aut = await this.flujo.autorizarEnTx(tx, reposicion, {
           idUsuario: idUsuarioActor,
-          momento: reposicion.fecha,
           ahora,
           estadoFinal: 'HISTORICA',
-          idImpresoraNueva: null,
-          exigirRolloAhora: !puedeSinRollo,
         });
-        directa.nrollo = aut.nrollo;
+        directa.nrollo = aut.descontada ? aut.nrollo : null;
         await crearEventosReposicion(tx, [
           {
             idEmpresa,
@@ -617,7 +686,7 @@ export class CosteoReposicionesService {
       }
       return reposicion.idReposicion;
     });
-    if (directa)
+    if (directa && directa.nrollo != null)
       void this.flujo.espejar(
         [{ idReposicion, nrollo: directa.nrollo }],
         idEmpresa,
@@ -630,18 +699,20 @@ export class CosteoReposicionesService {
       accion: 'CREATE',
       datosNuevos: {
         codigoOp: dto.codigoOp,
-        idDefecto: dto.idDefecto,
+        defectos: v.defectos.length,
         yardasPapel: v.yardasPapel,
         yardasTela: v.yardasTela,
-        // Resumen legible: "BSN-FB01N M×1 MANGA IZQ".
-        prendas: v.prendas.map((pr) => {
-          const prod = v.disponibles.find(
-            (d) => d.idProducto === pr.idProducto,
-          );
-          const talla = prod?.tallas.find((t) => t.idTalla === pr.idTalla);
-          const pieza = v.piezas.find((x) => x.idPieza === pr.idPieza);
-          return `${prod?.codigo ?? pr.idProducto} ${talla?.nombre ?? pr.idTalla}×${pr.cantidad} ${pieza?.nombre ?? pr.idPieza}`;
-        }),
+        // Resumen legible por defecto: "BSNS-VB-0003W (7013425919-4) S×6 MANGA IZQ".
+        prendas: v.defectos.flatMap((d) =>
+          d.prendas.map((pr) => {
+            const item = v.items.find(
+              (it) => it.idLineaProduccion === pr.idLineaProduccion,
+            );
+            const talla = item?.tallas.find((t) => t.idTalla === pr.idTalla);
+            const pieza = v.piezas.find((x) => x.idPieza === pr.idPieza);
+            return `${item?.codigo ?? pr.idProducto} (${item?.codigoLine ?? '?'}) ${talla?.nombre ?? pr.idTalla}×${pr.cantidad} ${pieza?.nombre ?? pr.idPieza}`;
+          }),
+        ),
       },
     });
 
@@ -751,6 +822,7 @@ export class CosteoReposicionesService {
       });
       await tx.reposicionInsumo.deleteMany({ where: { idReposicion } });
       await tx.reposicionPrenda.deleteMany({ where: { idReposicion } });
+      await tx.reposicionDefecto.deleteMany({ where: { idReposicion } });
       await this.escribirLineas(tx, idReposicion, v);
 
       const despues = await tx.reposicion.findUniqueOrThrow({

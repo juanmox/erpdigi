@@ -12,6 +12,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { nombreParaHistorial } from '../costeo-materiales/materiales-historial';
 import {
+  AsignarImpresoraDto,
   DevolverReposicionesDto,
   EntregarRequisicionesDto,
   ValidarReposicionesDto,
@@ -19,9 +20,11 @@ import {
 import {
   type CambioReposicion,
   crearEventosReposicion,
+  ESTADOS_AUTORIZADOS,
   eventosDelCiclo,
   motivoNoPuedeValidar,
   NOMBRE_PASO,
+  PASO_ASIGNACION,
   PASO_AUTORIZACION,
   PASO_ENTREGA,
   PASO_IMPRESION,
@@ -133,10 +136,6 @@ export class ReposicionesFlujoService {
       throw new ForbiddenException(
         `No tenés permiso para validar el paso ${dto.paso} (${NOMBRE_PASO[dto.paso] ?? ''}).`,
       );
-    if (dto.idImpresora != null && dto.paso !== PASO_AUTORIZACION)
-      throw new ConflictException(
-        'La impresora solo se puede cambiar al autorizar (paso 6).',
-      );
 
     const usuarioNombre = await nombreParaHistorial(this.prisma, usuario.sub);
     const ids = [...new Set(dto.ids)];
@@ -153,7 +152,9 @@ export class ReposicionesFlujoService {
           { timeout: 20_000 },
         );
         hechas.push(id);
-        if (r.autorizada)
+        // Solo se espeja lo que de verdad salió del rollo: una autorizada sin impresora
+        // (o con una sin rollo) se espeja cuando el equipo de impresión la asigne.
+        if (r.autorizada && r.descontada)
           autorizadas.push({ idReposicion: id, nrollo: r.nrollo });
       } catch (e) {
         fallidas.push({
@@ -193,7 +194,7 @@ export class ReposicionesFlujoService {
     usuario: { sub: number; permisos: string[] },
     usuarioNombre: string,
     idEmpresa: number,
-  ): Promise<{ autorizada: boolean; nrollo: string }> {
+  ): Promise<{ autorizada: boolean; nrollo: string; descontada: boolean }> {
     const r = await this.bloquear(tx, id, idEmpresa);
     const motivo = motivoNoPuedeValidar(
       r,
@@ -208,6 +209,7 @@ export class ReposicionesFlujoService {
     const desde = r.estadoDesde ?? r.creadoEn;
     const cambios: CambioReposicion[] = [];
     let nrollo = '';
+    let descontada = false;
 
     if (dto.paso < PASO_AUTORIZACION) {
       await tx.reposicion.update({
@@ -215,16 +217,16 @@ export class ReposicionesFlujoService {
         data: { pasoPendiente: dto.paso + 1, estadoDesde: ahora },
       });
     } else {
-      // ── Paso 6: autorización. Acá sale el papel del rollo. ──
+      // ── Paso 6: autorización. El papel sale del rollo si la impresora ya está
+      // asignada y tiene rollo; si no, queda pendiente y NO frena la autorización:
+      // lo resuelve el equipo de impresión al asignarla. ──
       const aut = await this.autorizarEnTx(tx, r, {
         idUsuario: usuario.sub,
-        momento: ahora,
         ahora,
         estadoFinal: 'POR_IMPRIMIR',
-        idImpresoraNueva: dto.idImpresora ?? null,
-        exigirRolloAhora: false,
       });
       nrollo = aut.nrollo;
+      descontada = aut.descontada;
       cambios.push(...aut.cambios);
     }
 
@@ -241,19 +243,79 @@ export class ReposicionesFlujoService {
         usuarioNombre,
       },
     ]);
-    return { autorizada: dto.paso === PASO_AUTORIZACION, nrollo };
+    return { autorizada: dto.paso === PASO_AUTORIZACION, nrollo, descontada };
   }
 
   /**
-   * Deja una reposición autorizada: resuelve el rollo montado, descuenta el papel
-   * (crea el `consumo_papel`) y la pasa a su estado final. Lo comparten el paso 6
-   * del flujo (estado `POR_IMPRIMIR`) y el modo transitorio sin validaciones
+   * Resuelve el rollo montado AHORA en la impresora y descuenta el papel (crea el
+   * `consumo_papel`). Devuelve `ok: false` si esa impresora no tiene rollo.
+   *
+   * Siempre contra `ahora` y no contra la fecha de la reposición: la impresora la
+   * asigna el equipo de impresión DESPUÉS de crear, y lo que importa es el rollo que
+   * de verdad la va a imprimir.
+   */
+  private async descontarEnTx(
+    tx: TxCliente,
+    r: {
+      idReposicion: number;
+      idOrdenProduccion: number;
+      yardasPapel: Prisma.Decimal | number;
+      idImpresora: number | null;
+    },
+    o: { idUsuario: number; ahora: Date },
+  ): Promise<
+    | { ok: true; nrollo: string; idMontajeRollo: number; idTipoPapel: number }
+    | { ok: false }
+  > {
+    const idImpresora = r.idImpresora!;
+    const res = await tx.$queryRaw<{ id_montaje: number | null }[]>`
+      SELECT costeo.fn_rollo_en(${idImpresora}, ${o.ahora}::timestamptz) AS id_montaje`;
+    const idMontajeRollo = res[0]?.id_montaje ?? null;
+    if (idMontajeRollo == null) return { ok: false };
+    const montaje = await tx.montajeRollo.findUniqueOrThrow({
+      where: { idMontajeRollo },
+      include: { rolloPapel: { include: { facturaPapel: true } } },
+    });
+    await tx.consumoPapel.create({
+      data: {
+        fecha: o.ahora,
+        origen: 'REPOSICION',
+        idOrdenProduccion: r.idOrdenProduccion,
+        idReposicion: r.idReposicion,
+        idImpresora,
+        idMontajeRollo,
+        idTipoPapel: montaje.rolloPapel.idTipoPapel,
+        consumoYd: r.yardasPapel,
+        creadoPor: o.idUsuario,
+      },
+    });
+    return {
+      ok: true,
+      // Mismo formato que costeo.v_rollo_codigo (el NRollo de los Sheets).
+      nrollo: `${montaje.rolloPapel.facturaPapel.numeroFactura}-${montaje.rolloPapel.facturaPapel.totalRollos}-${montaje.rolloPapel.secuencia}`,
+      idMontajeRollo,
+      idTipoPapel: montaje.rolloPapel.idTipoPapel,
+    };
+  }
+
+  private async errorSinRollo(tx: TxCliente, idImpresora: number) {
+    const imp = await tx.impresora.findUnique({ where: { idImpresora } });
+    return new ConflictException({
+      message: `La ${imp?.codigo ?? 'impresora'} no tiene ningún rollo montado ahora: montá uno, o elegí otra impresora que sí lo tenga.`,
+      motivo: 'SIN_ROLLO_MONTADO',
+      idImpresora,
+    });
+  }
+
+  /**
+   * Deja una reposición autorizada y, si ya se puede, descuenta el papel del rollo. Lo
+   * comparten el paso 6 del flujo (estado `POR_IMPRIMIR`) y el modo sin validaciones
    * (estado `HISTORICA`, que se imprime y se anula como siempre).
    *
-   * `momento` es el instante contra el que se resuelve el rollo y se fecha el
-   * consumo. `exigirRolloAhora` replica la regla de antes del flujo: sin el
-   * permiso de excepción la impresora tiene que tener rollo montado AHORA, no solo
-   * en la fecha que se mandó (si no, se esquivaría retrocediendo la fecha).
+   * ⚠️ AUTORIZAR NUNCA FALLA por la impresora: la asigna el equipo de impresión y puede
+   * tardar. Si falta impresora, o la asignada no tiene rollo montado, la reposición se
+   * autoriza igual y queda con `descuentoPendiente`; el papel sale del rollo cuando se
+   * asigne (ver `asignarImpresoraLote`). Es lo que evita que Diseño frene el flujo.
    */
   async autorizarEnTx(
     tx: TxCliente,
@@ -266,85 +328,56 @@ export class ReposicionesFlujoService {
     },
     o: {
       idUsuario: number;
-      momento: Date;
       ahora: Date;
       estadoFinal: 'POR_IMPRIMIR' | 'HISTORICA';
-      idImpresoraNueva: number | null;
-      exigirRolloAhora: boolean;
     },
-  ): Promise<{ nrollo: string; cambios: CambioReposicion[] }> {
+  ): Promise<{
+    nrollo: string;
+    descontada: boolean;
+    cambios: CambioReposicion[];
+  }> {
     const cambios: CambioReposicion[] = [];
     let nrollo = '';
+    let descontada = false;
     const datos: Prisma.ReposicionUncheckedUpdateInput = {
       estado: o.estadoFinal,
       pasoPendiente: null,
       estadoDesde: o.ahora,
     };
     if (r.tipo === 'REIMPRESION' && Number(r.yardasPapel) > 0) {
-      let idImpresora = r.idImpresora!;
-      if (o.idImpresoraNueva != null && o.idImpresoraNueva !== idImpresora) {
-        const [antes, despues] = await Promise.all([
-          tx.impresora.findUnique({ where: { idImpresora } }),
-          tx.impresora.findUnique({
-            where: { idImpresora: o.idImpresoraNueva },
-          }),
-        ]);
-        if (!despues || !despues.activo)
-          throw new ConflictException(
-            'Esa impresora no existe o está retirada.',
-          );
+      if (r.idImpresora == null) {
+        datos.descuentoPendiente = true;
         cambios.push({
-          campo: 'Impresora',
-          antes: antes?.codigo ?? null,
-          despues: despues.codigo,
+          campo: 'Papel',
+          antes: null,
+          despues: 'Pendiente: falta asignar la impresora',
         });
-        idImpresora = o.idImpresoraNueva;
-        datos.idImpresora = idImpresora;
+      } else {
+        const d = await this.descontarEnTx(tx, r, o);
+        if (d.ok) {
+          nrollo = d.nrollo;
+          descontada = true;
+          datos.idMontajeRollo = d.idMontajeRollo;
+          datos.idTipoPapel = d.idTipoPapel;
+          datos.descuentoPendiente = false;
+        } else {
+          datos.descuentoPendiente = true;
+          const imp = await tx.impresora.findUnique({
+            where: { idImpresora: r.idImpresora },
+          });
+          cambios.push({
+            campo: 'Papel',
+            antes: null,
+            despues: `Pendiente: la ${imp?.codigo ?? 'impresora'} no tiene rollo montado`,
+          });
+        }
       }
-      const sinRollo = async () => {
-        const imp = await tx.impresora.findUnique({ where: { idImpresora } });
-        return new ConflictException({
-          message: `La ${imp?.codigo ?? 'impresora'} no tiene ningún rollo montado ahora: montá uno, o elegí otra impresora que sí lo tenga.`,
-          motivo: 'SIN_ROLLO_MONTADO',
-          idImpresora,
-        });
-      };
-      if (o.exigirRolloAhora) {
-        const ahoraRes = await tx.$queryRaw<{ id_montaje: number | null }[]>`
-          SELECT costeo.fn_rollo_en(${idImpresora}, now()) AS id_montaje`;
-        if ((ahoraRes[0]?.id_montaje ?? null) == null) throw await sinRollo();
-      }
-      const res = await tx.$queryRaw<{ id_montaje: number | null }[]>`
-        SELECT costeo.fn_rollo_en(${idImpresora}, ${o.momento}::timestamptz) AS id_montaje`;
-      const idMontajeRollo = res[0]?.id_montaje ?? null;
-      if (idMontajeRollo == null) throw await sinRollo();
-      const montaje = await tx.montajeRollo.findUniqueOrThrow({
-        where: { idMontajeRollo },
-        include: { rolloPapel: { include: { facturaPapel: true } } },
-      });
-      // Mismo formato que costeo.v_rollo_codigo (el NRollo de los Sheets).
-      nrollo = `${montaje.rolloPapel.facturaPapel.numeroFactura}-${montaje.rolloPapel.facturaPapel.totalRollos}-${montaje.rolloPapel.secuencia}`;
-      datos.idMontajeRollo = idMontajeRollo;
-      datos.idTipoPapel = montaje.rolloPapel.idTipoPapel;
-      await tx.consumoPapel.create({
-        data: {
-          fecha: o.momento,
-          origen: 'REPOSICION',
-          idOrdenProduccion: r.idOrdenProduccion,
-          idReposicion: r.idReposicion,
-          idImpresora,
-          idMontajeRollo,
-          idTipoPapel: montaje.rolloPapel.idTipoPapel,
-          consumoYd: r.yardasPapel,
-          creadoPor: o.idUsuario,
-        },
-      });
     }
     await tx.reposicion.update({
       where: { idReposicion: r.idReposicion },
       data: datos,
     });
-    return { nrollo, cambios };
+    return { nrollo, descontada, cambios };
   }
 
   /** ¿La empresa tiene prendido el modo transitorio sin validaciones? */
@@ -372,9 +405,6 @@ export class ReposicionesFlujoService {
         'El modo sin validaciones está apagado: las reposiciones siguen el flujo de validaciones.',
       );
     const usuarioNombre = await nombreParaHistorial(this.prisma, usuario.sub);
-    const puedeSinRollo = usuario.permisos.includes(
-      'costeo.reposicion.impresora_sin_rollo',
-    );
     const unicos = [...new Set(ids)];
     const codigos = await this.codigos(unicos);
     const hechas: number[] = [];
@@ -383,7 +413,7 @@ export class ReposicionesFlujoService {
 
     for (const id of unicos) {
       try {
-        const nrollo = await this.prisma.$transaction(
+        const res = await this.prisma.$transaction(
           async (tx) => {
             const r = await this.bloquear(tx, id, idEmpresa);
             if (r.anuladoEn)
@@ -397,11 +427,8 @@ export class ReposicionesFlujoService {
             const ahora = new Date();
             const aut = await this.autorizarEnTx(tx, r, {
               idUsuario: usuario.sub,
-              momento: r.fecha,
               ahora,
               estadoFinal: 'HISTORICA',
-              idImpresoraNueva: null,
-              exigirRolloAhora: !puedeSinRollo,
             });
             await crearEventosReposicion(tx, [
               {
@@ -417,12 +444,13 @@ export class ReposicionesFlujoService {
                 usuarioNombre,
               },
             ]);
-            return aut.nrollo;
+            return aut;
           },
           { timeout: 20_000 },
         );
         hechas.push(id);
-        autorizadas.push({ idReposicion: id, nrollo });
+        if (res.descontada)
+          autorizadas.push({ idReposicion: id, nrollo: res.nrollo });
       } catch (e) {
         fallidas.push({
           idReposicion: id,
@@ -441,9 +469,155 @@ export class ReposicionesFlujoService {
         accion: 'UPDATE',
         datosNuevos: { autorizadasSinValidacion: hechas.length },
       });
-      void this.espejar(autorizadas, idEmpresa);
+      if (autorizadas.length > 0) void this.espejar(autorizadas, idEmpresa);
     }
     return { hechas: hechas.length, idsHechas: hechas, fallidas };
+  }
+
+  // ── Asignar la impresora (equipo de impresión) ────────────────────────
+
+  /**
+   * Asigna (o reasigna) la impresora de varias reposiciones. La hace el EQUIPO DE
+   * IMPRESIÓN —no quien crea ni quien valida— y vale en cualquier estado salvo anulada,
+   * mientras el papel todavía no haya salido del rollo.
+   *
+   * Si la reposición ya estaba autorizada con el descuento pendiente, descuenta en el
+   * acto contra el rollo montado AHORA en esa impresora y recién ahí se espeja a Sheets.
+   * Si esa impresora no tiene rollo montado se rechaza y NO se asigna: asignar sin poder
+   * descontar dejaría el dato a medias.
+   *
+   * Cambiar la impresora de una reposición ya descontada no se permite: movería el papel
+   * de un rollo a otro, y Sheets quedaría con la fila vieja (el espejo solo agrega).
+   */
+  async asignarImpresoraLote(
+    dto: AsignarImpresoraDto,
+    usuario: { sub: number },
+    idEmpresa: number,
+  ) {
+    const usuarioNombre = await nombreParaHistorial(this.prisma, usuario.sub);
+    // Si una reposición viene dos veces, vale la última.
+    const porId = new Map(
+      dto.items.map((i) => [i.idReposicion, i.idImpresora]),
+    );
+    const ids = [...porId.keys()];
+    const codigos = await this.codigos(ids);
+    const hechas: number[] = [];
+    const espejables: { idReposicion: number; nrollo: string }[] = [];
+    const fallidas: FallaLote[] = [];
+
+    for (const id of ids) {
+      try {
+        const nrollo = await this.prisma.$transaction(
+          (tx) =>
+            this.asignarUna(
+              tx,
+              id,
+              porId.get(id)!,
+              usuario.sub,
+              usuarioNombre,
+              idEmpresa,
+            ),
+          { timeout: 20_000 },
+        );
+        hechas.push(id);
+        if (nrollo != null) espejables.push({ idReposicion: id, nrollo });
+      } catch (e) {
+        fallidas.push({
+          idReposicion: id,
+          codigo: codigos.get(id) ?? null,
+          motivo: mensajeDe(e),
+          ...(esSinRollo(e) ? { sinRollo: true } : {}),
+        });
+      }
+    }
+
+    if (hechas.length > 0)
+      await this.auditoria.registrar({
+        idUsuario: usuario.sub,
+        entidad: 'costeo.reposicion',
+        idEntidad: hechas.join(','),
+        accion: 'UPDATE',
+        datosNuevos: { impresoraAsignada: hechas.length },
+      });
+    if (espejables.length > 0) void this.espejar(espejables, idEmpresa);
+
+    return { hechas: hechas.length, idsHechas: hechas, fallidas };
+  }
+
+  /** Devuelve el NRollo si descontó el papel, o null si solo quedó asignada. */
+  private async asignarUna(
+    tx: TxCliente,
+    id: number,
+    idImpresora: number,
+    idUsuario: number,
+    usuarioNombre: string,
+    idEmpresa: number,
+  ): Promise<string | null> {
+    const r = await this.bloquear(tx, id, idEmpresa);
+    if (r.anuladoEn) throw new ConflictException('La reposición está anulada.');
+    if (r.tipo !== 'REIMPRESION' || Number(r.yardasPapel) <= 0)
+      throw new ConflictException(
+        'Esta reposición no lleva papel: no necesita impresora.',
+      );
+    const autorizada = (ESTADOS_AUTORIZADOS as string[]).includes(r.estado);
+    if (r.idMontajeRollo != null || (autorizada && !r.descuentoPendiente))
+      throw new ConflictException(
+        'El papel de esta reposición ya salió del rollo: para cambiar la impresora hay que anularla y registrarla de nuevo.',
+      );
+    const [antes, despues] = await Promise.all([
+      r.idImpresora != null
+        ? tx.impresora.findUnique({ where: { idImpresora: r.idImpresora } })
+        : null,
+      tx.impresora.findUnique({ where: { idImpresora } }),
+    ]);
+    if (!despues || !despues.activo)
+      throw new ConflictException('Esa impresora no existe o está retirada.');
+    if (r.idImpresora === idImpresora && !r.descuentoPendiente) return null;
+
+    const ahora = new Date();
+    const cambios: CambioReposicion[] = [
+      {
+        campo: 'Impresora',
+        antes: antes?.codigo ?? null,
+        despues: despues.codigo,
+      },
+    ];
+    const datos: Prisma.ReposicionUncheckedUpdateInput = { idImpresora };
+    let nrollo: string | null = null;
+    if (autorizada && r.descuentoPendiente) {
+      const d = await this.descontarEnTx(
+        tx,
+        { ...r, idImpresora },
+        { idUsuario, ahora },
+      );
+      if (!d.ok) throw await this.errorSinRollo(tx, idImpresora);
+      datos.idMontajeRollo = d.idMontajeRollo;
+      datos.idTipoPapel = d.idTipoPapel;
+      datos.descuentoPendiente = false;
+      nrollo = d.nrollo;
+      cambios.push({
+        campo: 'Papel',
+        antes: 'Pendiente de descontar',
+        despues: `Descontado del rollo ${d.nrollo}`,
+      });
+    }
+    await tx.reposicion.update({ where: { idReposicion: id }, data: datos });
+    await crearEventosReposicion(tx, [
+      {
+        idEmpresa,
+        idReposicion: id,
+        accion: 'ASIGNAR_IMPRESORA',
+        paso: PASO_ASIGNACION,
+        // Cuánto tardó el equipo de impresión: desde que se creó. Va en paralelo a la
+        // secuencia, así que no cuenta para el semáforo de los cortes.
+        desde: r.creadoEn,
+        ahora,
+        cambios,
+        idUsuario,
+        usuarioNombre,
+      },
+    ]);
+    return nrollo;
   }
 
   async espejar(

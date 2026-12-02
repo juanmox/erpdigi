@@ -7,6 +7,19 @@ export interface PrendaResumible {
 }
 
 /**
+ * Cómo se nombra una prenda por ÍTEM: `BSNS-VB-0003W (7013425919-4)`. El mismo producto
+ * puede estar en varios ítems de una orden, así que el ítem es lo que las distingue.
+ * Sin ítem (las históricas donde no se pudo determinar) va solo el código del producto.
+ * El equivalente del frontend es `etiquetaItem()` en `apps/web/src/lib/prendas.ts`.
+ */
+export function etiquetaItem(
+  codigoProducto: string,
+  codigoLine?: string | null,
+): string {
+  return codigoLine ? `${codigoProducto} (${codigoLine})` : codigoProducto;
+}
+
+/**
  * `BSN-FB01N M×1 MANGA IZQ, XL×2 CUELLO V · UA-FB02MJ L×3 PRENDA COMPLETA`,
  * agrupado por producto, para una sola celda. El equivalente del frontend es
  * `resumirPrendas()` en `apps/web/src/lib/prendas.ts`: si cambia uno, cambia el

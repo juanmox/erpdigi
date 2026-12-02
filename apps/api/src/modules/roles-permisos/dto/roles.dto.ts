@@ -2,6 +2,7 @@ import { Type } from 'class-transformer';
 import {
   ArrayUnique,
   IsArray,
+  IsBoolean,
   IsInt,
   IsOptional,
   IsString,
@@ -61,4 +62,14 @@ export class ActualizarInactividadRolDto {
   @Min(0)
   @Max(1440)
   minutosInactividad?: number | null;
+}
+
+/**
+ * Si los usuarios con este rol reciben avisos de lo que su rol les permite.
+ * Endpoint propio por la misma razón que la inactividad: no es un permiso, y
+ * cambiarlo no debe marcar el rol como `personalizado`.
+ */
+export class ActualizarAvisosRolDto {
+  @IsBoolean()
+  recibeAvisos!: boolean;
 }

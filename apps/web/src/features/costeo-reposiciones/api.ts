@@ -26,28 +26,34 @@ export interface MaterialBody {
   cantidad: number
 }
 
+/** Una prenda repuesta: ÍTEM de la orden + talla + pieza + cuántas. */
 export interface PrendaBody {
-  idProducto: number
+  idLineaProduccion: number
   idTalla: number
   idPieza: number
   cantidad: number
+}
+
+/** Un defecto con su departamento, responsable, consumo y prendas. El total es la SUMA. */
+export interface DefectoBody {
+  idDefecto: number
+  idDepartamento: number
+  idEmpleado?: number
+  yardasPapel?: number
+  yardasTela?: number
+  prendas?: PrendaBody[]
 }
 
 export interface CrearReposicionBody {
   fecha: string
   codigoOp: string
   tipo?: TipoReposicion
-  idDepartamento: number
-  idEmpleado?: number
-  idDefecto: number
+  defectos: DefectoBody[]
   bodegaSac?: string
-  yardasPapel?: number
-  idImpresora?: number
+  // Sin impresora: la asigna el equipo de impresión después.
   idCalandra?: number
   idInsumoTela?: number
-  yardasTela?: number
   materiales?: MaterialBody[]
-  prendas?: PrendaBody[]
   comentario?: string
 }
 
@@ -86,10 +92,17 @@ export const costeoReposicionesApi = {
   eventos: (idReposicion: number) => apiFetch<EventoReposicion[]>(`/costeo/reposiciones/${idReposicion}/eventos`),
   paraImprimir: (idReposicion: number) =>
     apiFetch<ReposicionParaImprimir>(`/costeo/reposiciones/${idReposicion}/para-imprimir`),
-  validar: (ids: number[], paso: number, idImpresora?: number) =>
+  validar: (ids: number[], paso: number) =>
     apiFetch<ResultadoLote>('/costeo/reposiciones/validar', {
       method: 'POST',
-      body: JSON.stringify({ ids, paso, ...(idImpresora ? { idImpresora } : {}) }),
+      body: JSON.stringify({ ids, paso }),
+    }),
+  // Equipo de impresión: asignar (o reasignar) la impresora. Si la reposición ya estaba
+  // autorizada, descuenta el papel del rollo en el acto.
+  asignarImpresora: (items: { idReposicion: number; idImpresora: number }[]) =>
+    apiFetch<ResultadoLote>('/costeo/reposiciones/asignar-impresora', {
+      method: 'POST',
+      body: JSON.stringify({ items }),
     }),
   // Modo transitorio sin validaciones.
   configuracion: () => apiFetch<ConfiguracionReposiciones>('/costeo/reposiciones/configuracion'),
@@ -146,6 +159,8 @@ export interface FiltrosSeguimiento {
   paso?: number
   soloMias?: boolean
   porValidar?: boolean
+  /** La cola del equipo de impresión: papel todavía sin descontar. */
+  porAsignar?: boolean
   /** Corte asignado: día `aaaa-mm-dd` y, opcionalmente, su hora `HH:MM`. */
   corteDia?: string
   corteHora?: string

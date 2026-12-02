@@ -1206,6 +1206,77 @@ medido "desde el último paso" no servía: con cortes cada 2 h una reposición "
   solo llega con el ERP abierto (no hay push al teléfono); un margen de "cierre X min antes del corte" (una reposición creada a las
   8:58 casi no da tiempo a validar: el semáforo lo va a mostrar); que las reposiciones por excepción también pasen por bodega con corte.
 
+## Reposiciones: varios defectos, prendas por ítem e impresora asignada por el equipo de impresión (2026-11-30, SOLO LOCAL, sin commitear)
+Tres cambios pedidos tras ver la OP `26OP029515` (4 ítems, y el formulario ofrecía 3).
+- **Varios defectos por reposición** (`costeo.reposicion_defecto`, 1..N; el DTO solo pone un tope defensivo de 50, no hay tope de
+  negocio). Cada defecto lleva su departamento, responsable, yardas de papel/tela y **sus propias prendas**. Las columnas de
+  `costeo.reposicion` las escribe el servidor: `yardas_papel`/`yardas_tela` = **suma** de los defectos y `id_defecto`/`id_departamento`/
+  `id_empleado` = los del defecto 1 ("principal"), así el rollo, las vistas y el reporte siguen funcionando sin cambios.
+- **Prendas por ÍTEM, no por producto**: `prendasDisponiblesDeOrden` agrupaba por producto y por eso salían 3 (el mismo producto está
+  en dos ítems: `-2` y `-4`). Ahora `siguienteNumero` devuelve `itemsDisponibles` (uno por línea de producción) y `reposicion_prenda`
+  guarda `id_linea_produccion` + `id_reposicion_defecto`. En MATERIALES las prendas son **opcionales** (reponer una etiqueta no
+  reemplaza la prenda); en REIMPRESION cada defecto exige prendas si la OP tiene ítems. Las prendas históricas cuyo producto está en
+  varios ítems quedan con ítem NULL ("no determinado"): no se inventa cuál.
+- **La impresora la asigna el equipo de impresión, no quien crea** (permiso `costeo.reposicion.asignar_impresora`: ADMIN,
+  ADMIN_IT_COSTEO, OPERADOR_IMPRESION y DISENO de fábrica, más el rol aditivo `REPOSICION_ASIGNA_IMPRESORA`). El flujo de validaciones
+  **nunca los espera**: `autorizarEnTx` autoriza igual y deja `reposicion.descuento_pendiente = true`. El papel sale del rollo cuando
+  hay **autorización E impresora, lo que pase último** (`descontarEnTx`, resuelve `fn_rollo_en(impresora, now())` AHORA; la fecha de la
+  reposición ya no decide el rollo). Asignar sin rollo montado da 409 (`SIN_ROLLO_MONTADO`) y no asigna; reasignar es posible mientras
+  no se haya descontado (después hay que anular). El Sheets "Registro" se escribe **al descontar**, una fila por defecto (mismo No.
+  REPO, su depto/responsable/defecto/yardas; comentario solo en la primera) y "Datos" una fila con el total.
+- Cola "Por asignar impresora" (`GET seguimiento?porAsignar=true`, que **ignora el filtro de estado por defecto** porque incluye HISTORICA
+  del modo sin validaciones con el papel pendiente): reposiciones REIMPRESION con papel, sin montaje y con `descuento_pendiente` o sin
+  impresora y todavía en validación. `POST asignar-impresora` recibe un lote `[{idReposicion, idImpresora}]`. Evento `ASIGNAR_IMPRESORA`,
+  **paso 10** (paralelo a la secuencia, no entra al semáforo). Aviso al equipo: canal `porAsignarImpresora` en `seguimiento/avisos`
+  (toast + contador SR + notificación de Windows, mismo mecanismo).
+- ⚠️ Bug que encontré solo con el navegador: la pestaña "Por validar" no aparecía para el equipo de impresión porque `validaAlgo` no
+  contaba su permiso (y `use-avisos` tampoco: no consultaba los avisos).
+- Migración `20261130120000_reposicion_defectos_items_impresion` (+ rollback): backfill de un defecto por reposición existente
+  (sin UPDATE sobre `reposicion`: `ck_reposicion_tipo_regla` es `NOT VALID` y lo reevaluaría), `ck_reposicion_tipo_regla` relajado
+  (impresora/tipo de papel solo se exigen cuando ya hay montaje), CHECK de paso 1..10, vistas `analitica.v_reposicion_prendas` (gana `item`)
+  y nueva `analitica.v_reposicion_defectos`. Probada en una base desechable (aplicar, sondas, rollback, reaplicar).
+- Reporte de costeo y Excel: hoja "Defectos de reposiciones" (una fila por defecto, suma igual al total), "Prendas repuestas" con Item
+  y defecto/departamento propios, detalle con defectos juntos. El Consolidado no cambia (repetir por defecto duplicaría yardas).
+- **Verificado**: 43 pruebas de API + 10 de la ruta sin validación/reporte/Excel con usuarios desechables (instancia aislada, puerto 4055
+  con ids de Sheets falsos); Excel leído de vuelta; formulario a 1500/820/390 px (4 ítems, sin selector de impresora, cero desborde) y cola
+  de impresión a los tres anchos. Datos y usuarios de prueba borrados por id.
+- ⚠️ **Al desplegar**: respaldo de `costeo`, `core` y `analitica`; `deploy.sh`; seed por separado (permisos y roles nuevos); todos vuelven a entrar.
+  **Quién asigna la impresora (decisión 2026-12-01)**: ya NO se le da a OPERADOR_IMPRESION ni a DISENO (medido en producción: no son
+  `personalizado`, así que el seed les habría dado el permiso y los avisos habrían llegado a los 7 operarios y a Lissette ~90 veces al día).
+  El permiso queda solo en ADMIN/ADMIN_IT (actúan, sin avisos) y en el rol aditivo `REPOSICION_ASIGNA_IMPRESORA`: **asignárselo desde
+  /usuarios a `edson` y a una persona de respaldo** (los administradores pueden sumar o quitar gente después). `edson` ya existe en
+  producción con OPERADOR_IMPRESION en las dos empresas. Si nadie lo tiene, el papel de las reposiciones no se descuenta ni se espeja a Sheets.
+  Los gráficos de Superset "por defecto" hay que pasarlos a mano a `v_reposicion_defectos`
+  (`construir-tableros` no toca tableros existentes). Si algún gráfico de Data Studio **cuenta filas** de "Registro" como número de
+  reposiciones, va a contar defectos: usar distintos No. REPO + ORDEN. Mientras el modo "sin validaciones" siga prendido, el papel y la fila
+  en Sheets esperan a que el equipo asigne la impresora. En producción sigue trabada `26OP035797-R01` (gabriela, paso 3, desde el 23/11): se
+  libera con "Autorizar sin validación".
+
+### Avisos solo para quien participa: casilla "Recibe avisos" por rol (2026-12-01, SOLO LOCAL, sin commitear)
+El aviso de reposiciones (toast sin vencimiento, contador SR del menú, notificación de Windows) seguía al PERMISO: ADMIN tiene los permisos de
+todos los pasos, así que cualquier administrador recibía la cola entera (caso real: Lissette, ADMIN + `REPOSICION_AUTORIZACION`, veía los pasos 2 a 9).
+Se separa **"puede hacerlo" (permiso, sin cambios) de "le toca hacerlo" (aviso)**.
+- Columna `core.roles.recibe_avisos` (default `true`; migración `20261201120000_rol_recibe_avisos` + rollback; ADMIN y ADMIN_IT_COSTEO quedan en
+  `false`). `PATCH /roles/:id/avisos` (`plataforma.roles.administrar`), guarda al instante desde la casilla de /roles; **no marca el rol como
+  `personalizado`** y se puede editar también en ADMIN (mismo criterio que los minutos de inactividad).
+- `reposiciones-seguimiento.service.ts:avisos()` calcula el aviso solo con los permisos de **asignaciones activas en esa empresa, de roles con
+  `recibe_avisos = true`** (`permisosQueAvisan()`), leídos de la base y cruzados con los del token. Por eso apagar o prender la casilla **aplica
+  al minuto, sin volver a entrar**. `devueltas` y `porRecoger` no cambian (son por participación). **Lo que cada uno puede hacer no cambia**:
+  el listado, "Por validar" y los botones siguen al permiso; un ADMIN sin avisos igual abre las colas y actúa.
+- Una persona con ADMIN + un rol de proceso recibe solo los avisos de ese rol de proceso. El control es por rol, no por persona: para silenciar a
+  una sola persona se le quita el rol.
+- Seed: `ROLES_SIN_AVISOS` fija el valor solo al CREAR el rol (después manda /roles). Se quitó `asignar_impresora` (y `reposicion.ver`, que el
+  cambio sin commitear les había agregado) de OPERADOR_IMPRESION y DISENO.
+- Defecto previo corregido de paso en `/roles` a 390 px: la columna del grid era implícita (`auto`) y nombres largos como "Reposiciones —
+  Auditoría (paso 4) e impresión de requisiciones" (457 px) la ensanchaban a 498 px sin que `truncate` pudiera recortar; ahora `grid-cols-1`.
+- **Verificado**: migración y rollback en una base desechable (aplicar, rollback, reaplicar); con 5 usuarios desechables (borrados por id) — ADMIN
+  puro: avisos en 0 y la cola visible con 2 filas y permiso para asignar; ADMIN + responsable: solo el paso 2 (no el 3); responsable: paso 2;
+  OPERADOR_IMPRESION solo: 403 en avisos, seguimiento y asignar; con el rol aditivo: aviso de asignar impresora; prender la casilla de ADMIN
+  y consultar sin re-login mostró p2+p3 y apagarla volvió a 0; PATCH sin token 401, valor no booleano 400, rol inexistente 404, sin permiso 403.
+  Navegador a 1500/820/390 px con consola limpia y sin desborde. 53 pruebas unitarias.
+- **Lo que queda abierto**: los avisos de **otros** flujos futuros (Inventario, Compras) deberán usar el mismo criterio (`recibe_avisos`);
+  hoy solo reposiciones tiene avisos.
+
 ## Insumos pasan a Inventario, con el costo aparte (2026-11-26, SOLO LOCAL, sin commitear)
 Un bodeguero quería dar de alta 4 insumos y para eso había que darle acceso a Recetas, donde hay costos y
 recetas confidenciales. El catálogo de insumos salió de "Gestión de datos" y vive en el módulo **Inventario**

@@ -134,6 +134,25 @@ export function RolesPage() {
       }),
   })
 
+  // Un solo valor, así que guarda al instante (sin botón). No toca los permisos del rol.
+  const guardarAvisos = useMutation({
+    mutationFn: (recibeAvisos: boolean) => rolesApi.actualizarAvisos(rol!.idRol, recibeAvisos),
+    onSuccess: async (actualizado) => {
+      setMensaje({
+        tipo: 'ok',
+        texto: actualizado.recibeAvisos
+          ? `Los usuarios con el rol "${actualizado.nombre}" ahora reciben avisos.`
+          : `Los usuarios con el rol "${actualizado.nombre}" ya no reciben avisos (siguen pudiendo actuar).`,
+      })
+      await queryClient.invalidateQueries({ queryKey: ['roles'] })
+    },
+    onError: (e) =>
+      setMensaje({
+        tipo: 'error',
+        texto: e instanceof ApiError ? e.message : 'No se pudo guardar la preferencia de avisos',
+      }),
+  })
+
   const crear = useMutation({
     mutationFn: () => rolesApi.crear({ codigo: nuevo.codigo.trim(), nombre: nuevo.nombre.trim() }),
     onSuccess: async (creado) => {
@@ -212,7 +231,10 @@ export function RolesPage() {
         </Alert>
       )}
 
-      <div className="grid gap-4 lg:grid-cols-[260px_1fr]">
+      {/* `grid-cols-1` (= minmax(0,1fr)) y no la columna implícita `auto`: con un nombre de rol
+          largo ("Reposiciones — Auditoría (paso 4) e impresión de requisiciones") la columna
+          crecía hasta 498 px en el teléfono y `truncate` no podía recortarlo. */}
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-[260px_1fr]">
         <ul className="flex flex-col gap-1 self-start">
           {roles?.map((r) => (
             <li key={r.idRol}>
@@ -230,7 +252,14 @@ export function RolesPage() {
                   <span className="truncate text-sm font-medium">{r.nombre}</span>
                   <span className="text-muted-foreground shrink-0 text-xs">{r.permisos.length}</span>
                 </div>
-                <div className="text-muted-foreground truncate font-mono text-[11px]">{r.codigo}</div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-muted-foreground truncate font-mono text-[11px]">{r.codigo}</span>
+                  {!r.recibeAvisos && (
+                    <span className="text-muted-foreground shrink-0 text-[10px] font-medium uppercase">
+                      Sin avisos
+                    </span>
+                  )}
+                </div>
               </button>
             </li>
           ))}
@@ -310,6 +339,26 @@ export function RolesPage() {
                   )}
                 </p>
               </div>
+
+              {/* Como el tiempo de inactividad, también se edita en ADMIN: no es un permiso
+                  y el seed no lo reconcilia. */}
+              <label className="flex cursor-pointer items-start gap-2 rounded-md border border-border p-3">
+                <Checkbox
+                  className="mt-0.5"
+                  disabled={guardarAvisos.isPending}
+                  checked={rol.recibeAvisos}
+                  onCheckedChange={(v) => guardarAvisos.mutate(v === true)}
+                />
+                <span className="min-w-0">
+                  <span className="block text-sm font-medium">Recibe avisos</span>
+                  <span className="text-muted-foreground block text-[11px]">
+                    Los usuarios con este rol reciben avisos (mensaje en pantalla, contador del menú y
+                    notificación de Windows) de las tareas que el rol les permite hacer. Apagado, siguen
+                    pudiendo actuar, pero no se les avisa: es lo habitual para Administrador. Si una
+                    persona tiene además otro rol con avisos, recibe los de ese otro rol.
+                  </span>
+                </span>
+              </label>
 
               <div className="flex flex-wrap items-center gap-2">
                 <Input

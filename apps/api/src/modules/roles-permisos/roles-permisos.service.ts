@@ -7,6 +7,7 @@ import {
 import { PrismaService } from '../../prisma/prisma.service';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import {
+  ActualizarAvisosRolDto,
   ActualizarInactividadRolDto,
   ActualizarPermisosRolDto,
   CrearRolDto,
@@ -77,6 +78,41 @@ export class RolesPermisosService {
       accion: 'UPDATE',
       datosAnteriores: { minutosInactividad: rol.minutosInactividad },
       datosNuevos: { minutosInactividad: actualizado.minutosInactividad },
+    });
+
+    return actualizado;
+  }
+
+  /**
+   * Si el rol recibe avisos (toast, contador del menú, notificación de Windows).
+   *
+   * Separa "puede hacerlo" de "le toca hacerlo": apagarlo NO quita ningún permiso,
+   * solo deja de avisar. Igual que la inactividad, no marca el rol como
+   * `personalizado` (congelaría sus permisos ante el seed sin que nadie lo pida) y
+   * se puede editar también en ADMIN. Lo lee el servidor de la base en cada consulta
+   * de avisos, así que aplica al minuto, sin que el usuario vuelva a entrar.
+   */
+  async actualizarAvisosRol(
+    idRol: number,
+    dto: ActualizarAvisosRolDto,
+    idUsuarioActor: number,
+  ) {
+    const rol = await this.prisma.rol.findUnique({ where: { idRol } });
+    if (!rol) throw new NotFoundException('Rol no encontrado');
+    if (rol.recibeAvisos === dto.recibeAvisos) return rol;
+
+    const actualizado = await this.prisma.rol.update({
+      where: { idRol },
+      data: { recibeAvisos: dto.recibeAvisos },
+    });
+
+    await this.auditoria.registrar({
+      idUsuario: idUsuarioActor,
+      entidad: 'roles',
+      idEntidad: String(idRol),
+      accion: 'UPDATE',
+      datosAnteriores: { recibeAvisos: rol.recibeAvisos },
+      datosNuevos: { recibeAvisos: actualizado.recibeAvisos },
     });
 
     return actualizado;

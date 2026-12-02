@@ -14,7 +14,9 @@ import type { PrismaService } from '../../prisma/prisma.service';
  *   8 preparación en bodega: "lista" (costeo.reposicion.despachar)
  *   9 entrega al solicitante         (costeo.reposicion.despachar)
  *
- * El papel se descuenta del rollo al validar el paso 6 (autorización), no al crear.
+ * El papel se descuenta del rollo cuando están AUTORIZACIÓN (paso 6) E IMPRESORA con rollo
+ * montado, lo que pase último. La impresora la asigna el equipo de impresión (permiso
+ * `asignar_impresora`) en un paso 10 PARALELO a la secuencia: nunca frena el flujo.
  *
  * El semáforo corre desde la hora del CORTE hasta el paso 8 ("lista"): de ahí a la
  * entrega (paso 9) la demora es de quien debe recoger, no de bodega.
@@ -89,6 +91,9 @@ export const PASO_IMPRESION = 7;
 export const PASO_PREPARACION = 8;
 /** El solicitante recoge y bodega marca la entrega (estado DESPACHADA). */
 export const PASO_ENTREGA = 9;
+/** Asignación de impresora (equipo de impresión): paralelo a la secuencia, no la frena. */
+export const PASO_ASIGNACION = 10;
+export const PERMISO_ASIGNAR_IMPRESORA = 'costeo.reposicion.asignar_impresora';
 export const PERMISO_IMPRIMIR = 'costeo.reposicion.imprimir_requisicion';
 /** Quién puede sacar copias de una requisición ya numerada. */
 export const PERMISOS_COPIA_REQUISICION = [
@@ -111,6 +116,7 @@ export const NOMBRE_PASO: Record<number, string> = {
   7: 'Impresión de requisición',
   8: 'Preparación en bodega',
   9: 'Entrega al solicitante',
+  10: 'Asignación de impresora',
 };
 
 export const permisoDelPaso = (paso: number) =>
@@ -149,7 +155,8 @@ export type AccionEvento =
   | 'PREPARAR'
   | 'DESPACHAR'
   | 'ANULAR'
-  | 'SIN_VALIDACION';
+  | 'SIN_VALIDACION'
+  | 'ASIGNAR_IMPRESORA';
 
 export interface CambioReposicion {
   campo: string;

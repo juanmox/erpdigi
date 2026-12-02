@@ -34,17 +34,17 @@ export class MaterialReposicionDto {
 }
 
 /**
- * Una PRENDA repuesta: producto + talla + pieza + cuántas ("de la talla L del
- * producto X, 3 mangas"). Una reposición puede
- * cubrir varias (el comentario legacy decía cosas como "M= 1 BK  XL= 1 FT").
+ * Una PRENDA repuesta: ÍTEM de la orden + talla + pieza + cuántas ("de la talla L del
+ * ítem 7013425919-2, 3 mangas"). Va dentro del defecto que la causó.
  *
- * El servidor verifica que el producto y la talla existan en los ÍTEMS de la
- * orden: no se acepta cualquier combinación del catálogo.
+ * Se elige por ÍTEM y no por producto: el mismo producto aparece en varios ítems de
+ * una orden, y el ítem es lo que el operario ve en la OP impresa. El servidor verifica
+ * que el ítem sea de esa orden y que la talla exista en ese ítem.
  */
 export class PrendaReposicionDto {
   @Type(() => Number)
   @IsInt()
-  idProducto!: number;
+  idLineaProduccion!: number;
 
   @Type(() => Number)
   @IsInt()
@@ -59,6 +59,50 @@ export class PrendaReposicionDto {
   @IsInt()
   @Min(1)
   cantidad!: number;
+}
+
+/**
+ * Un DEFECTO de la reposición, con su departamento, responsable, consumo y prendas.
+ * Una reposición puede tener varios: el total a descontar es la SUMA de sus defectos
+ * (la calcula el servidor, no se acepta del cliente).
+ *
+ * En una reposición de MATERIALES el defecto va sin yardas (el consumo son los
+ * materiales) y las prendas son OPCIONALES: reponer una etiqueta no implica reemplazar
+ * la prenda. En REIMPRESION, si la orden tiene ítems, cada defecto exige prendas.
+ */
+export class DefectoReposicionDto {
+  @Type(() => Number)
+  @IsInt()
+  idDefecto!: number;
+
+  @Type(() => Number)
+  @IsInt()
+  idDepartamento!: number;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  idEmpleado?: number;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber()
+  @Min(0)
+  yardasPapel?: number;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber()
+  @Min(0)
+  yardasTela?: number;
+
+  /** Tope de 50, defensivo: una requisición real lleva unas pocas. */
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(50)
+  @ValidateNested({ each: true })
+  @Type(() => PrendaReposicionDto)
+  prendas?: PrendaReposicionDto[];
 }
 
 export class CrearReposicionDto {
@@ -84,35 +128,24 @@ export class CrearReposicionDto {
   @IsIn(TIPOS_REPOSICION)
   tipo?: TipoReposicion;
 
-  @Type(() => Number)
-  @IsInt()
-  idDepartamento!: number;
-
-  @IsOptional()
-  @Type(() => Number)
-  @IsInt()
-  idEmpleado?: number;
-
-  @Type(() => Number)
-  @IsInt()
-  idDefecto!: number;
+  /**
+   * Los defectos (1..N). El departamento y el responsable del defecto 1 quedan como los
+   * "principales" de la reposición. Tope de 50, defensivo (no hay tope de negocio).
+   */
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(50)
+  @ValidateNested({ each: true })
+  @Type(() => DefectoReposicionDto)
+  defectos!: DefectoReposicionDto[];
 
   @IsOptional()
   @IsString()
   bodegaSac?: string;
 
-  @IsOptional()
-  @Type(() => Number)
-  @IsNumber()
-  @Min(0)
-  yardasPapel?: number;
-
-  // Si se envía, el tipo de papel NO se acepta del cliente — se deriva del
-  // rollo montado en esa impresora en ese momento (§6.1 corrección #2).
-  @IsOptional()
-  @Type(() => Number)
-  @IsInt()
-  idImpresora?: number;
+  // ⚠️ NO hay `idImpresora`: la asigna el equipo de impresión después
+  // (POST asignar-impresora), no quien crea. El rollo y el tipo de papel se resuelven
+  // cuando están autorización e impresora.
 
   @IsOptional()
   @Type(() => Number)
@@ -123,12 +156,6 @@ export class CrearReposicionDto {
   @Type(() => Number)
   @IsInt()
   idInsumoTela?: number;
-
-  @IsOptional()
-  @Type(() => Number)
-  @IsNumber()
-  @Min(0)
-  yardasTela?: number;
 
   /**
    * Las líneas de una reposición MATERIALES. El tope de 50 es defensivo: una
@@ -142,20 +169,6 @@ export class CrearReposicionDto {
   @ValidateNested({ each: true })
   @Type(() => MaterialReposicionDto)
   materiales?: MaterialReposicionDto[];
-
-  /**
-   * Las prendas que cubre la reposición. Obligatorias cuando la orden tiene
-   * ítems cargados (lo verifica el servicio, que es quien conoce la orden);
-   * una orden sin ítems —las migradas del legacy— se registra sin prendas.
-   * Aplica a REIMPRESION y a MATERIALES. Tope de 50, mismo criterio defensivo
-   * que `materiales`.
-   */
-  @IsOptional()
-  @IsArray()
-  @ArrayMaxSize(50)
-  @ValidateNested({ each: true })
-  @Type(() => PrendaReposicionDto)
-  prendas?: PrendaReposicionDto[];
 
   @IsOptional()
   @IsString()

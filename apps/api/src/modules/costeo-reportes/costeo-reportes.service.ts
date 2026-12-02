@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { ESTADOS_AUTORIZADOS } from '../costeo-reposiciones/flujo';
 import * as ExcelJS from 'exceljs';
-import { resumirPrendas } from '../../common/prendas-texto';
+import { etiquetaItem, resumirPrendas } from '../../common/prendas-texto';
 import { PrismaService } from '../../prisma/prisma.service';
 
 export interface FiltrosConsumo {
@@ -352,6 +352,19 @@ export class CosteoReportesService {
           ordenProduccion: { select: { codigo: true } },
           departamento: { select: { nombre: true } },
           defecto: { select: { nombre: true } },
+          // Los defectos (1..N): lo de arriba es el del 1° ("principal").
+          defectos: {
+            select: {
+              idReposicionDefecto: true,
+              orden: true,
+              yardasPapel: true,
+              yardasTela: true,
+              defecto: { select: { nombre: true } },
+              departamento: { select: { nombre: true } },
+              empleado: { select: { nombres: true } },
+            },
+            orderBy: { orden: 'asc' },
+          },
           impresora: { select: { codigo: true } },
           tipoPapel: { select: { nombre: true } },
           insumoTela: { select: { codigo: true, descripcion: true } },
@@ -374,6 +387,7 @@ export class CosteoReportesService {
           // las traen: la lista viene vacía, no es un error.
           prendas: {
             include: {
+              lineaProduccion: { select: { codigoLine: true } },
               producto: {
                 select: { codigo: true, estilo: { select: { nombre: true } } },
               },
@@ -721,8 +735,20 @@ export class CosteoReportesService {
       orden: rp.ordenProduccion.codigo,
       codigoRepo: rp.codigoRepo,
       tipo: rp.tipo,
-      departamento: rp.departamento.nombre,
-      defecto: rp.defecto.nombre,
+      // Con varios defectos van todos juntos: la reposición sigue siendo UNA fila (sus
+      // yardas son el total). El detalle por defecto está en `defectos`.
+      departamento: [
+        ...new Set(rp.defectos.map((d) => d.departamento.nombre)),
+      ].join(' | '),
+      defecto: rp.defectos.map((d) => d.defecto.nombre).join(' | '),
+      defectos: rp.defectos.map((d) => ({
+        orden: d.orden,
+        defecto: d.defecto.nombre,
+        departamento: d.departamento.nombre,
+        responsable: d.empleado?.nombres ?? null,
+        yardasPapel: Number(d.yardasPapel),
+        yardasTela: Number(d.yardasTela),
+      })),
       impresora: rp.impresora?.codigo ?? null,
       tipoPapel: rp.tipoPapel?.nombre ?? null,
       rollo: rolloDe(rp.idMontajeRollo),
@@ -752,13 +778,27 @@ export class CosteoReportesService {
        * yardas, y no repite la reposición una vez por prenda (duplicaría las
        * yardas en cualquier suma).
        */
-      prendas: rp.prendas.map((p) => ({
-        producto: p.producto.codigo,
-        estilo: p.producto.estilo?.nombre ?? null,
-        talla: p.talla.nombre,
-        pieza: p.pieza.nombre,
-        cantidad: p.cantidad,
-      })),
+      prendas: rp.prendas.map((p) => {
+        // El defecto al que pertenece ESTA prenda (no el principal de la reposición).
+        const df = rp.defectos.find(
+          (d) => d.idReposicionDefecto === p.idReposicionDefecto,
+        );
+        return {
+          // Por ÍTEM: "BSNS-VB-0003W (7013425919-4)". El mismo producto puede estar
+          // en varios ítems de la orden.
+          producto: etiquetaItem(
+            p.producto.codigo,
+            p.lineaProduccion?.codigoLine,
+          ),
+          item: p.lineaProduccion?.codigoLine ?? null,
+          estilo: p.producto.estilo?.nombre ?? null,
+          talla: p.talla.nombre,
+          pieza: p.pieza.nombre,
+          cantidad: p.cantidad,
+          defecto: df?.defecto.nombre ?? rp.defecto.nombre,
+          departamento: df?.departamento.nombre ?? rp.departamento.nombre,
+        };
+      }),
     }));
 
     const detalleMateriales = materiales.map((m) => ({
@@ -1210,6 +1250,43 @@ export class CosteoReportesService {
         (c.width = i === 5 || i === 9 || i === 11 || i === 12 ? 26 : 14),
     );
 
+    // Una fila por DEFECTO de cada reposición, con su propio consumo: las yardas de
+    // estas filas SUMAN el total de la reposición, que sigue en UNA fila en "Detalle
+    // reposiciones". Es la hoja pensada para agrupar por defecto o departamento.
+    const defs = wb.addWorksheet('Defectos de reposiciones');
+    const encDef = defs.addRow([
+      'Fecha',
+      'OP',
+      'Cliente',
+      'No. repo',
+      'Nº',
+      'Departamento',
+      'Defecto',
+      'Responsable',
+      'Yardas papel',
+      'Yardas tela',
+    ]);
+    encDef.eachCell((c) => Object.assign(c, negrita));
+    for (const x of d.detalleReposiciones)
+      for (const df of x.defectos)
+        defs.addRow([
+          fecha(x.fecha),
+          x.orden,
+          clientePorOp.get(x.orden) ?? '',
+          x.codigoRepo ?? '',
+          df.orden,
+          df.departamento,
+          df.defecto,
+          df.responsable ?? '',
+          df.yardasPapel,
+          df.yardasTela,
+        ]);
+    defs.views = [{ state: 'frozen', ySplit: 1 }];
+    defs.autoFilter = { from: 'A1', to: 'J1' };
+    defs.columns.forEach(
+      (c, i) => (c.width = i === 2 || i === 5 || i === 6 || i === 7 ? 24 : 14),
+    );
+
     // Una fila por PRENDA repuesta: es la hoja pensada para agrupar por
     // producto, estilo o talla. Sin yardas a propósito: las yardas son de la
     // reposición entera y repetirlas en cada prenda las sumaría de más.
@@ -1226,6 +1303,8 @@ export class CosteoReportesService {
       'Cantidad',
       'Departamento',
       'Defecto',
+      // Al final, para no correr ninguna columna de un archivo ya armado.
+      'Item',
     ]);
     encPre.eachCell((c) => Object.assign(c, negrita));
     for (const x of d.detalleReposiciones)
@@ -1235,16 +1314,17 @@ export class CosteoReportesService {
           x.orden,
           clientePorOp.get(x.orden) ?? '',
           x.codigoRepo ?? '',
-          p.producto,
+          p.producto.replace(/ \([^)]*\)$/, ''),
           p.estilo ?? '',
           p.talla,
           p.pieza,
           p.cantidad,
-          x.departamento,
-          x.defecto,
+          p.departamento,
+          p.defecto,
+          p.item ?? '',
         ]);
     pre.views = [{ state: 'frozen', ySplit: 1 }];
-    pre.autoFilter = { from: 'A1', to: 'K1' };
+    pre.autoFilter = { from: 'A1', to: 'L1' };
     pre.columns.forEach(
       (c, i) => (c.width = i === 2 || i === 4 || i === 6 || i === 10 ? 24 : 14),
     );

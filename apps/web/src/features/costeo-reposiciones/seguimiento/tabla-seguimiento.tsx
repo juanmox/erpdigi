@@ -17,14 +17,26 @@ import {
 import type { FilaSeguimiento } from '../types'
 import { PasosMini } from './pasos-mini'
 
+/** `(7013425919-2) BSNS-VB-0003W M×3 MANGA`: la prenda lleva su ÍTEM de la orden. */
 const resumenPrendas = (f: FilaSeguimiento) =>
-  f.prendas.map((p) => `${p.producto} ${p.talla}×${p.cantidad} ${p.pieza}`).join(', ')
+  f.prendas.map((p) => `${p.item ? `(${p.item}) ` : ''}${p.producto} ${p.talla}×${p.cantidad} ${p.pieza}`).join(', ')
+
+/** El defecto principal y cuántos más lleva ("Costura +2"). */
+const textoDefecto = (f: FilaSeguimiento) =>
+  f.defectos.length > 1 ? `${f.defecto} +${f.defectos.length - 1}` : f.defecto
+
+/** Todos los defectos del 1° al último, para el tooltip. */
+const titleDefectos = (f: FilaSeguimiento) =>
+  f.defectos.length > 1 ? f.defectos.map((d) => `${d.defecto} (${d.departamento})`).join('\n') : undefined
+
+const textoImpresora = (f: FilaSeguimiento) =>
+  f.impresora ? ` (${f.impresora})` : f.sinImpresora ? ' (impresora pendiente)' : ''
 
 const resumenMaterial = (f: FilaSeguimiento) =>
   f.tipo === 'MATERIALES'
     ? f.materiales.map((m) => `${m.codigo} × ${m.cantidad} ${m.unidad.toLowerCase()}`).join(' · ')
     : [
-        f.yardasPapel ? `${f.yardasPapel} yd papel${f.impresora ? ` (${f.impresora})` : ''}` : null,
+        f.yardasPapel ? `${f.yardasPapel} yd papel${textoImpresora(f)}${f.descuentoPendiente && f.impresora ? ' · sin rollo' : ''}` : null,
         f.tela ? `${f.yardasTela} yd ${f.tela.codigo}` : null,
       ]
         .filter(Boolean)
@@ -140,8 +152,8 @@ export function TablaSeguimiento({
                   {f.requisicion && <div className="text-[11px] text-ink-muted">RQ-{String(f.requisicion.numero).padStart(6, '0')}</div>}
                 </TableCell>
                 <TableCell className="text-xs whitespace-nowrap">{fechaHoraGT(f.fecha)}</TableCell>
-                <TableCell className="max-w-[180px] text-xs whitespace-normal">
-                  {f.defecto}
+                <TableCell className="max-w-[180px] text-xs whitespace-normal" title={titleDefectos(f)}>
+                  {textoDefecto(f)}
                   <div className="text-[11px] text-ink-faint">{f.departamento}</div>
                 </TableCell>
                 <TableCell className="max-w-[220px] text-xs whitespace-normal">{resumenPrendas(f) || '—'}</TableCell>
@@ -213,7 +225,7 @@ export function TablaSeguimiento({
                 </div>
                 {bloqueo?.(f) && <div className="text-[11px] text-ink-faint">{bloqueo(f)}</div>}
                 <div className="mt-1 text-xs">
-                  <span className="font-medium">{f.defecto}</span> · {f.departamento}
+                  <span className="font-medium" title={titleDefectos(f)}>{textoDefecto(f)}</span> · {f.departamento}
                 </div>
                 {resumenPrendas(f) && <div className="mt-1 text-xs break-words">{resumenPrendas(f)}</div>}
                 <div className="mt-1 text-xs break-words text-ink-muted">{resumenMaterial(f)}</div>
