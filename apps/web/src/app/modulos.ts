@@ -1,5 +1,5 @@
 /**
- * Metadata de los 8 módulos del roadmap del ERP — fuente única compartida por el
+ * Metadata de los módulos del roadmap del ERP — fuente única compartida por el
  * sidebar de navegación y el mosaico del panel de inicio, para que ambos queden
  * siempre en sincronía.
  */
@@ -66,6 +66,18 @@ export const MODULOS: ModuloInfo[] = [
     codigo: 'RP',
     nombre: 'Reportes',
     descripcion: 'Indicadores consolidados de todos los módulos.',
+    activo: false,
+  },
+  {
+    codigo: 'MT',
+    nombre: 'Mantenimiento',
+    descripcion: 'Equipos, órdenes de trabajo y mantenimiento preventivo.',
+    activo: false,
+  },
+  {
+    codigo: 'HD',
+    nombre: 'Helpdesk',
+    descripcion: 'Solicitudes de soporte y seguimiento de tickets.',
     activo: false,
   },
 ]
