@@ -81,6 +81,12 @@ const PERMISOS_COSTEO = [
   // abrirlo después basta agregarlo a un rol desde /usuarios, sin tocar código.
   'costeo.rollo.historial',
   'costeo.rollo.marcar_consumido_fuera',
+  // Exportar a Excel el informe de consumo de papel (montajes, rollos, tipos de
+  // papel, impresoras, operarios y detalle). Mismo criterio que `historial`:
+  // vive solo acá, así que lo reciben ADMIN y ADMIN_IT_COSTEO; para abrirlo a
+  // otra persona se agrega a un rol desde /roles, sin tocar código. El dinero
+  // del informe va aparte, detrás de `costeo.dashboard.ver_financiero`.
+  'costeo.rollo.exportar',
   'costeo.orden.ver',
   'costeo.orden.importar',
   // Editar/eliminar una OP o un ítem ya cargado desde la pantalla de Órdenes
@@ -818,6 +824,8 @@ const DESCRIPCIONES_PERMISOS: Record<string, string> = {
     'Importar órdenes de producción por plantilla y dar de alta líneas de producto',
   'costeo.orden.editar':
     'Editar o eliminar una orden de producción o un ítem ya cargado, para corregir una carga mal hecha',
+  'costeo.rollo.exportar':
+    'Exportar a Excel el informe de consumo de papel por montaje, rollo, tipo de papel, impresora y operario',
 
   // ── Costeo: reposiciones ──
   'costeo.reposicion.ver': 'Ver las reposiciones y su seguimiento',

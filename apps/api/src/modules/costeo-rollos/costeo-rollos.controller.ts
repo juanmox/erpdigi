@@ -15,6 +15,9 @@ import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { RequirePermissions } from '../auth/decorators/permissions.decorator';
 import type { JwtPayload } from '../auth/types/jwt-payload.type';
 import { CosteoRollosService } from './costeo-rollos.service';
+import { ConsumoRollosReporteService } from './consumo-rollos-reporte.service';
+import { ExportarConsumoRollosDto } from './dto/exportar-consumo-rollos.dto';
+import { EmpresaActual } from '../auth/decorators/empresa-actual.decorator';
 import { AplicarImportarIngresosDto } from './dto/aplicar-importar-ingresos.dto';
 import { AsignarUbicacionDto } from './dto/asignar-ubicacion.dto';
 import { DesmontarMontajeDto } from './dto/desmontar-montaje.dto';
@@ -27,7 +30,10 @@ import { MontarRolloDto } from './dto/montar-rollo.dto';
 
 @Controller('costeo/rollos')
 export class CosteoRollosController {
-  constructor(private readonly service: CosteoRollosService) {}
+  constructor(
+    private readonly service: CosteoRollosService,
+    private readonly informeConsumo: ConsumoRollosReporteService,
+  ) {}
 
   @RequirePermissions('costeo.rollo.ver')
   @Get('impresoras')
@@ -81,6 +87,49 @@ export class CosteoRollosController {
     @CurrentUser() usuario: JwtPayload,
   ) {
     return this.service.aplicarImportarIngresos(dto.filas, usuario.sub);
+  }
+
+  /**
+   * Opciones de los filtros del informe de consumo. Las trae el propio informe y
+   * no los catálogos de otros módulos: quien exporta puede no tener `/usuarios`
+   * ni `costeo.rollo.ver`. Antes de @Get(':id'), como el resto.
+   */
+  @RequirePermissions('costeo.rollo.exportar')
+  @Get('exportar-consumo/opciones')
+  opcionesExportarConsumo() {
+    return this.informeConsumo.opciones();
+  }
+
+  /**
+   * Informe de consumo de papel en Excel (montajes, rollos, tipos de papel,
+   * impresoras, operarios, días y detalle). `costeo.rollo.exportar` lo reciben
+   * ADMIN y ADMIN_IT_COSTEO; se abre a otra persona desde /roles.
+   *
+   * El DINERO es aparte: `costeo.dashboard.ver_financiero` resuelto acá como
+   * permiso **opcional** (`@RequirePermissions` exige TODOS los que lista). Sin
+   * él el libro sale completo pero sin ninguna columna de costos ni valores.
+   */
+  @RequirePermissions('costeo.rollo.exportar')
+  @Get('exportar-consumo')
+  async exportarConsumo(
+    @Query() filtro: ExportarConsumoRollosDto,
+    @EmpresaActual() idEmpresa: number,
+    @CurrentUser() usuario: JwtPayload,
+    @Res() res: Response,
+  ) {
+    const { buffer, nombre } = await this.informeConsumo.exportar(filtro, {
+      idEmpresa,
+      idUsuario: usuario.sub,
+      incluyeCostos: usuario.permisos.includes(
+        'costeo.dashboard.ver_financiero',
+      ),
+    });
+    res.setHeader(
+      'Content-Type',
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    );
+    res.setHeader('Content-Disposition', `attachment; filename="${nombre}"`);
+    res.send(buffer);
   }
 
   // Antes de @Get(':id'), como el resto: si no, 'montajes' entraría por el

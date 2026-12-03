@@ -264,3 +264,27 @@ export interface Inventario {
     consumidoFuera: { rollos: number; yardas: number }
   }
 }
+
+/** Opciones de los selectores del informe de consumo (las devuelve el propio informe). */
+export interface OpcionesExportarConsumo {
+  tiposPapel: { idTipoPapel: number; codigo: string; nombre: string; activo: boolean }[]
+  impresoras: { idImpresora: number; codigo: string; activo: boolean }[]
+  /** Quienes han montado o desmontado alguna vez. */
+  usuarios: { idUsuario: number; nombre: string }[]
+}
+
+/** Todo opcional: sin filtros exporta todo lo registrado. Los ids viajan como texto (query string). */
+export interface FiltrosExportarConsumo {
+  /** aaaa-mm-dd, en hora de Guatemala */
+  desde?: string
+  hasta?: string
+  idTipoPapel?: string
+  idImpresora?: string
+  montadoPor?: string
+  desmontadoPor?: string
+  estadoMontaje?: 'todos' | 'abiertos' | 'cerrados'
+  estadoRollo?: string
+  soloCambioTurno?: boolean
+  origen?: string
+  incluirAnulados?: boolean
+}
