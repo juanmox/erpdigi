@@ -14,6 +14,7 @@ import { ApiError } from '@/lib/api'
 import { costeoRollosApi } from '../api'
 import { imprimirInventarioRollos } from '../imprimir'
 import type { RolloInventario } from '../types'
+import { ModalExportarConsumo } from './modal-exportar-consumo'
 
 const yd = (n: number | null) =>
   n == null
@@ -54,8 +55,13 @@ function Dato({
 
 export function TabInventario() {
   const marca = useMarcaEmpresa()
-  const { usuario } = useAuth()
+  const { usuario, tienePermiso } = useAuth()
   const [texto, setTexto] = useState('')
+  const [exportarAbierto, setExportarAbierto] = useState(false)
+  // El informe de consumo es de quien tenga `costeo.rollo.exportar` (ADMIN y
+  // ADMIN_IT por defecto; /roles lo abre a quien haga falta). El servidor lo
+  // exige igual: ocultar el botón no es el control.
+  const puedeExportar = tienePermiso('costeo.rollo.exportar')
 
   const { data, isLoading, error } = useQuery({
     queryKey: ['costeo-rollos', 'inventario'],
@@ -112,6 +118,11 @@ export function TabInventario() {
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
+          {puedeExportar && (
+            <Button size="sm" variant="secondary" onClick={() => setExportarAbierto(true)}>
+              Exportar consumo a Excel
+            </Button>
+          )}
           <Button
             size="sm"
             onClick={() => imprimirInventarioRollos(data, marca, nombre, true)}
@@ -483,6 +494,10 @@ export function TabInventario() {
           ))}
         </CardContent>
       </Card>
+
+      {puedeExportar && (
+        <ModalExportarConsumo open={exportarAbierto} onOpenChange={setExportarAbierto} />
+      )}
     </div>
   )
 }

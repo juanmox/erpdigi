@@ -1206,6 +1206,44 @@ medido "desde el último paso" no servía: con cortes cada 2 h una reposición "
   solo llega con el ERP abierto (no hay push al teléfono); un margen de "cierre X min antes del corte" (una reposición creada a las
   8:58 casi no da tiempo a validar: el semáforo lo va a mostrar); que las reposiciones por excepción también pasen por bodega con corte.
 
+### Informe de consumo de papel en Excel, desde Inventario de rollos (2026-12-03, desplegado SIN reposiciones)
+Botón **"Exportar consumo a Excel"** en la pestaña Inventario de Gestión de Rollos: modal de filtros y descarga de un libro de 8
+hojas. Permiso nuevo **`costeo.rollo.exportar`** (en `PERMISOS_COSTEO`: lo reciben ADMIN y ADMIN_IT_COSTEO; a cualquier otra persona o rol
+se le abre desde /roles). El botón también pide `costeo.rollo.ver` (vive en esa pestaña). ⚠️ Correr el seed y que vuelvan a entrar.
+- **Rutas** (antes de `@Get(':id')`): `GET /costeo/rollos/exportar-consumo` y `.../opciones` (tipos de papel, impresoras y quienes han
+  montado/desmontado: las trae el propio informe porque quien exporta puede no tener `/usuarios`). Código en `costeo-rollos/`:
+  `consumo-rollos-reporte.service.ts` (consultas), `consumo-rollos-calculo.ts` (+ spec, reglas puras), `consumo-rollos-excel.ts` (hojas) y
+  `common/excel-hojas.ts` (helpers compartidos nuevos; los Excel de materiales y reposiciones siguen con su propia copia).
+- **Hojas**: Resumen · Por montaje · Por rollo · Por tipo de papel · Por impresora · Por día · Por operario · Detalle de consumo.
+  **Filtros**: fechas (de impresión), tipo de papel, impresora, tipo de consumo, quién montó, quién desmontó, abierto/cerrado, estado del
+  rollo hoy, solo cambios de turno, incluir anulados en el detalle.
+- **Dos clases de filtro**: los del CONSUMO (fechas, impresora, tipo, origen) y los del MONTAJE (quién montó/desmontó, situación, estado del
+  rollo, cambio de turno; al usar uno, el consumo exportado es solo el de esos montajes). Con rango, un montaje entra si **estuvo en la
+  impresora** en algún momento de él; sus columnas de consumo son de **toda su vida** y "Consumo dentro del rango" separa lo del período.
+- **Yardas = los cuatro conceptos** (impresión, enguiamiento, papel en blanco, reposiciones), la misma suma de `consumoPorMontajeIds()`:
+  verificado que Σ del informe == `inventario.resumen.yardasConsumidas`. Lo anulado nunca suma.
+- **"Yd al montar"** = iniciales − consumo de los montajes ANTERIORES del mismo rollo, en orden cronológico (`detalleMontaje()` resta el de
+  TODOS los demás, incluso los posteriores: subestima para rollos montados varias veces; no se tocó). **Diferencia montado vs desmontado** =
+  `yd al montar − yd finales guardadas`; la columna "Diferencia: cierre vs consumo registrado hoy" es la de auditoría. ⚠️ **No es cero en los
+  montajes anteriores al 06/10/2026** (las yardas finales se digitaban a mano) **ni** cuando se anuló consumo después de cerrar: la alerta
+  dice las dos causas porque desde afuera no se distinguen (en local salen 4 montajes marcados).
+- **Dinero** (costo Q/yd y valores) solo con `costeo.dashboard.ver_financiero`; sin él las columnas **ni existen**. Verificado que sin el
+  permiso no queda ningún encabezado con "Costo" o "Valor" y que las yardas son idénticas.
+- **Planta compartida**: el papel de un rollo cuenta completo sea de la empresa que sea, pero el detalle de la OP (código, cliente,
+  producto, talla) solo se muestra para las OP de la empresa en la que se generó; las de la otra salen con la empresa y esos campos vacíos.
+- **Topes**: detalle 50,000 filas (el Resumen avisa y los resúmenes siguen contando todo); 400,000 registros por informe (400 si se pasa).
+  Local, historial completo (33,674 registros): 4.1 s y 2.7 MB.
+- **Verificado**: 11 pruebas unitarias del cálculo; 39 comprobaciones por API con 3 usuarios desechables (401/403, los 8 libros leídos de
+  vuelta, cuadres contra el inventario, cada filtro, 400 por validaciones, sin dinero); navegador a 1500/820/390 px con descarga real y
+  consola limpia; BODEGUERO no ve el botón. Usuarios y rol de prueba borrados por id.
+- **Cómo se desplegó (rama aparte, porque `master` ya trae `032afe7` de reposiciones sin desplegar)**: rama `despliegue/rollos` creada
+  desde `0ddf31a` con solo las tarjetas de Inicio y este informe. **El servidor quedó en esa rama**, no en `master`. ⚠️ **Antes del
+  despliegue completo de reposiciones hay que volver a `master` en el servidor** (`git checkout master && git pull`) y recién ahí correr
+  `scripts/deploy.sh`; si no, el `git pull` solo traería esta rama. Los commits de la rama también están en `master`, así que no hay conflicto.
+  Se corrió el seed por separado (permiso nuevo) con respaldo previo de `core`; los administradores deben volver a entrar para ver el botón.
+- **Pendiente / no incluido**: el informe no se escribe en la bitácora (una exportación no es un cambio); los 33 mil registros históricos
+  migrados no tienen montaje, así que no tienen rollo ni costo (salen en el Detalle y en los resúmenes por día/tipo/impresora).
+
 ## Insumos pasan a Inventario, con el costo aparte (2026-11-26, SOLO LOCAL, sin commitear)
 Un bodeguero quería dar de alta 4 insumos y para eso había que darle acceso a Recetas, donde hay costos y
 recetas confidenciales. El catálogo de insumos salió de "Gestión de datos" y vive en el módulo **Inventario**

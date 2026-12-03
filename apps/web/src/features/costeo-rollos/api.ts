@@ -2,7 +2,9 @@ import { apiFetch, descargarArchivo } from '@/lib/api'
 import type {
   EstadoRollo,
   FacturaConRollos,
+  FiltrosExportarConsumo,
   HistorialIngresos,
+  OpcionesExportarConsumo,
   Inventario,
   FilaPreviewIngresoRollo,
   Impresora,
@@ -121,4 +123,21 @@ export const costeoRollosApi = {
       method: 'POST',
       body: JSON.stringify({ filas }),
     }),
+
+  /** Opciones de los filtros del informe de consumo. */
+  opcionesExportarConsumo: () =>
+    apiFetch<OpcionesExportarConsumo>('/costeo/rollos/exportar-consumo/opciones'),
+
+  /** Descarga el informe de consumo de papel en Excel con los filtros dados. */
+  exportarConsumo: (f: FiltrosExportarConsumo) => {
+    const p = new URLSearchParams()
+    for (const [k, v] of Object.entries(f)) if (v !== undefined && v !== '' && v !== false) p.set(k, String(v))
+    const hoy = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Guatemala' })
+    // Mismo nombre que arma el servidor en su cabecera Content-Disposition.
+    const nombre =
+      f.desde || f.hasta
+        ? `consumo_papel_${f.desde ?? 'inicio'}_a_${f.hasta ?? hoy}.xlsx`
+        : `consumo_papel_${hoy}.xlsx`
+    return descargarArchivo(`/costeo/rollos/exportar-consumo?${p.toString()}`, nombre)
+  },
 }
