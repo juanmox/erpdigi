@@ -60,6 +60,47 @@ de acá (de ahí este archivo) — dos tareas de UI aprobadas conceptualmente:
    real contra el backend (usuario admin del seed) llega al panel de inicio sin errores nuevos en
    consola, y el layout responsive (imagen oculta, solo formulario) se probó en viewport móvil.
 
+## Por retomar (decididos, sin fecha — no son prioridad todavía)
+Cosas que el usuario pidió o aprobó y dejó para después a propósito. Al retomar una, releer su detalle antes de estimar: lo de abajo es el resumen.
+
+- **Canal de anuncios por el ERP** (decidido el 2026-12-03, "es mucho tiempo para esto, no es una prioridad; pero lo haremos en algún momento").
+  Motivo: tras el despliegue de reposiciones nadie avisó a los usuarios de que recargaran y volvieran a entrar, y hoy eso se resuelve por llamada o
+  WhatsApp. **Idea**: avisar por el propio ERP a quien lo tenga abierto, reusando los avisos de reposiciones (consulta cada minuto aunque la pestaña
+  esté en segundo plano, `features/costeo-reposiciones/use-avisos.ts` + `avisos.tsx`, toast sin vencimiento, contador del menú y notificación de
+  Windows). **Estimado: 3 a 4 h la versión básica**, 4 a 5 h con el detector de versión (hecho a partir de las notas, sin releer el código).
+  - *Básica*: tabla `core.anuncio` (título, mensaje, tipo informativo/acción/urgente, empresa, vigencia, creado por) y una de lecturas por usuario
+    para que un anuncio cerrado no vuelva; endpoints para consultar los vigentes no leídos y para publicar/retirar con un permiso nuevo
+    (`plataforma.anuncios.administrar`, solo ADMIN, que exige correr el seed y volver a entrar); pantalla de administración en el menú del avatar
+    junto a Usuarios/Roles/Bitácora; toast con "Entendido" y, en los de acción, botón "Recargar ahora"; todo en la bitácora.
+  - *Detector de versión nueva* (la parte más útil, ~1 h): el navegador compara la versión cargada con la del servidor y muestra solo "Hay una
+    versión nueva, recargar", sin que nadie escriba nada. Habría evitado el problema del 2026-12-03.
+  - *Opcional, +1 a 2 h*: destinatarios por rol o por persona en vez de toda la empresa (hay que decidir quién ve qué).
+  - ⚠️ **Límites conocidos**: no llega a quien tenga el ERP cerrado (no hay push al teléfono ni al escritorio, igual que los avisos actuales), y
+    **el primer despliegue que lo traiga no alcanza a las pestañas abiertas con la versión anterior** hasta que recarguen: ese primero sigue
+    necesitando el aviso manual.
+  - Recomendación de entonces: básica + detector, y dejar los destinatarios por rol hasta que haya un caso real.
+- **Avisos fuera del navegador: Web Push, WhatsApp y correo desde el ERP** (pedido el 2026-12-03, como complemento del canal de anuncios; sin diseñar
+  ni estimar). Cubriría lo que el canal de anuncios no puede: avisar a quien **no tiene el ERP abierto** (hoy los avisos de reposiciones solo llegan con
+  la pestaña abierta). Cosas ya sabidas que condicionan el diseño, anotadas para no redescubrirlas:
+  - **Web Push** necesita contexto seguro, service worker y claves VAPID. Hoy el ERP por `http://192.168.2.13` **no** es contexto seguro (por eso la
+    notificación de Windows ya se ofrece solo en `localhost` y `https://erp.lan.digitexsa.com`), y el acceso por IP se quedó como respaldo permanente
+    (no hay corte a HTTPS, ver "Reposiciones: seguimiento y flujo de validaciones"). Quien entre por IP no podría suscribirse; el push serviría solo por
+    el nombre HTTPS. Además cada navegador/equipo se suscribe por separado y la suscripción puede vencer.
+  - **WhatsApp**: exige un proveedor (API oficial de Meta u otro) con número de empresa verificado y **plantillas de mensaje aprobadas** para escribir
+    primero a alguien; tiene costo por conversación y los teléfonos de los usuarios hoy **no existen** en `core.usuarios`.
+  - **Correo**: `core.usuarios.email` es **opcional** (login por `username`) y muchos usuarios no lo tendrán; hace falta un servidor SMTP o proveedor y
+    cuidar el SPF/DKIM de `digitexsa.com` para que no caiga en spam.
+  - ⚠️ **Privacidad**: los tres envían contenido a un servicio externo (Meta, el proveedor de correo, los servidores de push del navegador). Decidir
+    qué texto se permite viajar (mensajes genéricos tipo "tenés 3 reposiciones por validar", nunca datos de clientes, costos ni OP) antes de construir.
+  - Conviene que sea un **canal más del mismo mecanismo de avisos** (cada aviso se publica una vez y cada canal decide cómo entregarlo, respetando la
+    casilla "Recibe avisos" por rol), no tres integraciones sueltas.
+- **Superset tras el despliegue de reposiciones** (la hace el usuario "cuando me dedique solo a ver dashboards"): refrescar los datasets
+  (`PUT /api/v1/dataset/<id>/refresh`, para ver la columna `area` y la vista nueva `v_reposicion_defectos`) y pasar a mano los gráficos "por defecto"
+  a `v_reposicion_defectos` (`construir-tableros` no toca tableros ya existentes). Mientras tanto los tableros existentes siguen funcionando.
+- **Receta por talla, escalado sugerido, precio preparado y papel desde la receta**: plan completo en
+  `C:\Users\PETER\.claude\plans\serene-popping-lemur.md` (4 fases desplegables por separado, con interruptor por empresa para la fuente del consumo
+  de papel). Pensado para un fin de semana; no ejecutar sin pedirlo.
+
 ## Costeo Real — módulo nuevo en construcción (Fase 3 adelantada)
 Especificación completa en `PROMPT_CLAUDE_CODE.md` (830+ líneas, no se repite aquí), con hallazgos
 forenses del sistema legacy en `ANEXO_A_Hallazgos.md` y catálogos semilla en `ANEXO_B_Catalogos.md`
@@ -1206,7 +1247,7 @@ medido "desde el último paso" no servía: con cortes cada 2 h una reposición "
   solo llega con el ERP abierto (no hay push al teléfono); un margen de "cierre X min antes del corte" (una reposición creada a las
   8:58 casi no da tiempo a validar: el semáforo lo va a mostrar); que las reposiciones por excepción también pasen por bodega con corte.
 
-## Reposiciones: varios defectos, prendas por ítem e impresora asignada por el equipo de impresión (2026-11-30, SOLO LOCAL, sin commitear)
+## Reposiciones: varios defectos, prendas por ítem e impresora asignada por el equipo de impresión (2026-11-30, desplegado el 2026-12-03)
 Tres cambios pedidos tras ver la OP `26OP029515` (4 ítems, y el formulario ofrecía 3).
 - **Varios defectos por reposición** (`costeo.reposicion_defecto`, 1..N; el DTO solo pone un tope defensivo de 50, no hay tope de
   negocio). Cada defecto lleva su departamento, responsable, yardas de papel/tela y **sus propias prendas**. Las columnas de
@@ -1252,7 +1293,7 @@ Tres cambios pedidos tras ver la OP `26OP029515` (4 ítems, y el formulario ofre
   en Sheets esperan a que el equipo asigne la impresora. En producción sigue trabada `26OP035797-R01` (gabriela, paso 3, desde el 23/11): se
   libera con "Autorizar sin validación".
 
-### Avisos solo para quien participa: casilla "Recibe avisos" por rol (2026-12-01, SOLO LOCAL, sin commitear)
+### Avisos solo para quien participa: casilla "Recibe avisos" por rol (2026-12-01, desplegado el 2026-12-03)
 El aviso de reposiciones (toast sin vencimiento, contador SR del menú, notificación de Windows) seguía al PERMISO: ADMIN tiene los permisos de
 todos los pasos, así que cualquier administrador recibía la cola entera (caso real: Lissette, ADMIN + `REPOSICION_AUTORIZACION`, veía los pasos 2 a 9).
 Se separa **"puede hacerlo" (permiso, sin cambios) de "le toca hacerlo" (aviso)**.
@@ -1277,7 +1318,7 @@ Se separa **"puede hacerlo" (permiso, sin cambios) de "le toca hacerlo" (aviso)*
 - **Lo que queda abierto**: los avisos de **otros** flujos futuros (Inventario, Compras) deberán usar el mismo criterio (`recibe_avisos`);
   hoy solo reposiciones tiene avisos.
 
-### Planta de origen de la reposición: DT1 / DT2 (2026-12-02, SOLO LOCAL, sin commitear)
+### Planta de origen de la reposición: DT1 / DT2 (2026-12-02, desplegado el 2026-12-03)
 Las reposiciones salen de **dos plantas/edificios** (Digitexsa 1 y Digitexsa 2) y hace falta registrar de cuál. Decisiones del usuario: son
 lugares físicos, **una reposición es de UNA sola** (campo en la cabecera, no por defecto) y las anteriores quedan **"Sin área"**.
 - ⚠️ **No es el departamento.** `departamento` responde "en qué proceso se originó el defecto" (Transferencia, Confección, Corte Láser…); el área
@@ -1313,9 +1354,21 @@ lugares físicos, **una reposición es de UNA sola** (campo en la cabecera, no p
   ignora). Retirar DT2 la quita de la lista y la rechaza; un área en uso no se borra; las vistas la exponen. 3 pruebas nuevas del espejo (columna Q,
   repetida por defecto, vacía sin área). Navegador a 1500/820/390 px: botones, validación visual, precarga al corregir, filtro e insignia, sin desborde
   y consola limpia. Datos y usuarios de prueba borrados por id.
-- ⚠️ **Al desplegar**: respaldo de `costeo` y `analitica`; `deploy.sh` (migración aditiva); **no hace falta correr el seed ni volver a entrar** (no hay
-  permisos nuevos); poner el encabezado "AREA" en la columna Q de "Registro"; refrescar los datasets de Superset. Sale **junto con** `032afe7` (varios
-  defectos y avisos por rol), que ya está en GitHub y sigue sin desplegar: comparten formulario, DTO y espejo.
+- ✅ **Desplegado en producción el 2026-12-03 (~21:45, `1938daa`), junto con `032afe7`** (varios defectos, prendas por ítem, impresora asignada y avisos
+  por rol): comparten formulario, DTO y espejo, así que salieron en un solo despliegue. Se hizo de noche, sin nadie registrando (0 reposiciones y 0
+  sesiones nuevas en los 30 min previos) y con la instrucción a planta de no crear reposiciones durante la ventana. Respaldo previo de `core`, `costeo` y
+  `analitica` en `~/backups/reposiciones-antes-DT-20261203-214104.sql` (34 MB). Las 3 migraciones (`20261130…`, `20261201…`, `20261202…`) corrieron en
+  segundos y el seed se corrió aparte: ADMIN y ADMIN_IT_COSTEO ganaron `asignar_impresora` (+1 cada uno), nació el rol `REPOSICION_ASIGNA_IMPRESORA`
+  (3 permisos) y ningún otro rol cambió de permisos. Verificado en la base: 8,870 reposiciones = 8,870 defectos (uno por reposición, backfill sin
+  pérdidas), 5,857 prendas intactas (1,971 históricas sin ítem, por ambigüedad), todas siguen `HISTORICA`, 0 con descuento pendiente, áreas DT1/DT2
+  creadas en Digitexsa, y `bi_lector` con acceso a las 4 vistas de reposiciones (con la columna `area`). La API arrancó con 183 rutas, todas declarando su
+  acceso.
+  **Pendiente tras el despliegue (de personas, no de código)**: poner el encabezado "AREA" en la columna Q de "Registro"; asignar el rol
+  `REPOSICION_ASIGNA_IMPRESORA` a `edson` y a una persona de respaldo desde /usuarios (**mientras nadie lo tenga, el papel de las reposiciones nuevas no se
+  descuenta del rollo ni llega a Sheets**); refrescar los datasets de Superset y pasar a mano los gráficos "por defecto" a `v_reposicion_defectos`; que
+  quien tenga el formulario abierto lo recargue (el contrato cambió: lista de defectos y prendas por ítem, una pestaña vieja recibe 400 al registrar); y
+  que todos cierren sesión y vuelvan a entrar para recibir los permisos nuevos. El papel sale del rollo montado **al asignar**, no en la fecha de la
+  reposición: conviene asignar dentro del mismo turno.
 
 ### Informe de consumo de papel en Excel, desde Inventario de rollos (2026-12-03, desplegado SIN reposiciones)
 Botón **"Exportar consumo a Excel"** en la pestaña Inventario de Gestión de Rollos: modal de filtros y descarga de un libro de 8
@@ -1347,10 +1400,10 @@ se le abre desde /roles). El botón también pide `costeo.rollo.ver` (vive en es
 - **Verificado**: 11 pruebas unitarias del cálculo; 39 comprobaciones por API con 3 usuarios desechables (401/403, los 8 libros leídos de
   vuelta, cuadres contra el inventario, cada filtro, 400 por validaciones, sin dinero); navegador a 1500/820/390 px con descarga real y
   consola limpia; BODEGUERO no ve el botón. Usuarios y rol de prueba borrados por id.
-- **Cómo se desplegó (rama aparte, porque `master` ya trae `032afe7` de reposiciones sin desplegar)**: rama `despliegue/rollos` creada
-  desde `0ddf31a` con solo las tarjetas de Inicio y este informe. **El servidor quedó en esa rama**, no en `master`. ⚠️ **Antes del
-  despliegue completo de reposiciones hay que volver a `master` en el servidor** (`git checkout master && git pull`) y recién ahí correr
-  `scripts/deploy.sh`; si no, el `git pull` solo traería esta rama. Los commits de la rama también están en `master`, así que no hay conflicto.
+- **Cómo se desplegó (rama aparte, porque `master` ya traía `032afe7` de reposiciones sin desplegar)**: rama `despliegue/rollos` creada
+  desde `0ddf31a` con solo las tarjetas de Inicio y este informe. El servidor estuvo en esa rama hasta el 2026-12-03 por la noche, cuando volvió a `master`
+  (`git checkout master && git pull --ff-only`) para el despliegue completo de reposiciones; **hoy el servidor está en `master`**. La rama
+  `despliegue/rollos` ya no hace falta (sus commits están en `master`) y puede borrarse del remoto.
   Se corrió el seed por separado (permiso nuevo) con respaldo previo de `core`; los administradores deben volver a entrar para ver el botón.
 - **Pendiente / no incluido**: el informe no se escribe en la bitácora (una exportación no es un cambio); los 33 mil registros históricos
   migrados no tienen montaje, así que no tienen rollo ni costo (salen en el Detalle y en los resúmenes por día/tipo/impresora).
