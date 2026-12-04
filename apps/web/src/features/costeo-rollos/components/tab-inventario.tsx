@@ -62,6 +62,9 @@ export function TabInventario() {
   // ADMIN_IT por defecto; /roles lo abre a quien haga falta). El servidor lo
   // exige igual: ocultar el botón no es el control.
   const puedeExportar = tienePermiso('costeo.rollo.exportar')
+  // El reporte «Consumos» (solo yardas) es de quien los administradores elijan.
+  const puedeVerConsumos = tienePermiso('costeo.rollo.exportar_consumos')
+  const [consumosAbierto, setConsumosAbierto] = useState(false)
 
   const { data, isLoading, error } = useQuery({
     queryKey: ['costeo-rollos', 'inventario'],
@@ -118,6 +121,11 @@ export function TabInventario() {
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
+          {puedeVerConsumos && (
+            <Button size="sm" variant="secondary" onClick={() => setConsumosAbierto(true)}>
+              Consumos
+            </Button>
+          )}
           {puedeExportar && (
             <Button size="sm" variant="secondary" onClick={() => setExportarAbierto(true)}>
               Exportar consumo a Excel
@@ -497,6 +505,9 @@ export function TabInventario() {
 
       {puedeExportar && (
         <ModalExportarConsumo open={exportarAbierto} onOpenChange={setExportarAbierto} />
+      )}
+      {puedeVerConsumos && (
+        <ModalExportarConsumo variante="consumos" open={consumosAbierto} onOpenChange={setConsumosAbierto} />
       )}
     </div>
   )

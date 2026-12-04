@@ -140,4 +140,20 @@ export const costeoRollosApi = {
         : `consumo_papel_${hoy}.xlsx`
     return descargarArchivo(`/costeo/rollos/exportar-consumo?${p.toString()}`, nombre)
   },
+
+  /** Opciones de los filtros del reporte «Consumos». */
+  opcionesConsumos: () =>
+    apiFetch<Pick<OpcionesExportarConsumo, 'tiposPapel' | 'impresoras'>>('/costeo/rollos/consumos/opciones'),
+
+  /** Descarga el reporte «Consumos» (solo yardas) con los filtros dados. */
+  exportarConsumos: (f: FiltrosExportarConsumo) => {
+    const p = new URLSearchParams()
+    for (const [k, v] of Object.entries(f)) if (v !== undefined && v !== '' && v !== false) p.set(k, String(v))
+    const hoy = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Guatemala' })
+    const nombre =
+      f.desde || f.hasta
+        ? `consumos_${f.desde ?? 'inicio'}_a_${f.hasta ?? hoy}.xlsx`
+        : `consumos_${hoy}.xlsx`
+    return descargarArchivo(`/costeo/rollos/consumos?${p.toString()}`, nombre)
+  },
 }

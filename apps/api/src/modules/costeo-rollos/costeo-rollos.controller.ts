@@ -17,6 +17,8 @@ import type { JwtPayload } from '../auth/types/jwt-payload.type';
 import { CosteoRollosService } from './costeo-rollos.service';
 import { ConsumoRollosReporteService } from './consumo-rollos-reporte.service';
 import { ExportarConsumoRollosDto } from './dto/exportar-consumo-rollos.dto';
+import { ConsumosReporteService } from './consumos-reporte.service';
+import { ExportarConsumosDto } from './dto/exportar-consumos.dto';
 import { EmpresaActual } from '../auth/decorators/empresa-actual.decorator';
 import { AplicarImportarIngresosDto } from './dto/aplicar-importar-ingresos.dto';
 import { AsignarUbicacionDto } from './dto/asignar-ubicacion.dto';
@@ -33,6 +35,7 @@ export class CosteoRollosController {
   constructor(
     private readonly service: CosteoRollosService,
     private readonly informeConsumo: ConsumoRollosReporteService,
+    private readonly informeSoloConsumos: ConsumosReporteService,
   ) {}
 
   @RequirePermissions('costeo.rollo.ver')
@@ -123,6 +126,38 @@ export class CosteoRollosController {
       incluyeCostos: usuario.permisos.includes(
         'costeo.dashboard.ver_financiero',
       ),
+    });
+    res.setHeader(
+      'Content-Type',
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    );
+    res.setHeader('Content-Disposition', `attachment; filename="${nombre}"`);
+    res.send(buffer);
+  }
+
+  /** Opciones de los filtros del reporte «Consumos». Antes de @Get(':id'). */
+  @RequirePermissions('costeo.rollo.exportar_consumos')
+  @Get('consumos/opciones')
+  opcionesConsumos() {
+    return this.informeSoloConsumos.opciones();
+  }
+
+  /**
+   * Reporte «Consumos» en Excel: solo yardas de papel (por impresora, por día,
+   * detalle y resumen). No lee ningún costo, tenga quien lo pida el permiso
+   * financiero o no. Se asigna por persona con el rol `ROLLOS_CONSUMOS`.
+   */
+  @RequirePermissions('costeo.rollo.exportar_consumos')
+  @Get('consumos')
+  async exportarConsumos(
+    @Query() filtro: ExportarConsumosDto,
+    @EmpresaActual() idEmpresa: number,
+    @CurrentUser() usuario: JwtPayload,
+    @Res() res: Response,
+  ) {
+    const { buffer, nombre } = await this.informeSoloConsumos.exportar(filtro, {
+      idEmpresa,
+      idUsuario: usuario.sub,
     });
     res.setHeader(
       'Content-Type',

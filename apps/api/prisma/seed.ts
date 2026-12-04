@@ -87,6 +87,9 @@ const PERMISOS_COSTEO = [
   // otra persona se agrega a un rol desde /roles, sin tocar código. El dinero
   // del informe va aparte, detrás de `costeo.dashboard.ver_financiero`.
   'costeo.rollo.exportar',
+  // El reporte «Consumos»: solo yardas de papel, sin costos ni montajes. A otras
+  // personas se les da con el rol aditivo ROLLOS_CONSUMOS desde /usuarios.
+  'costeo.rollo.exportar_consumos',
   'costeo.orden.ver',
   'costeo.orden.importar',
   // Editar/eliminar una OP o un ítem ya cargado desde la pantalla de Órdenes
@@ -263,6 +266,15 @@ const ROLES_GRANULARES_COSTEO: Array<[codigo: string, nombre: string, permisos: 
     'INVENTARIO_COSTOS',
     'Inventario — Costos de insumos',
     permisosInventario(['insumo.ver', 'costo.ver', 'costo.editar']),
+  ],
+  // El reporte «Consumos» de Inventario de rollos, para quien los administradores
+  // elijan desde /usuarios. Aditivo. Incluye `rollo.ver` porque el botón vive en
+  // esa pestaña. NO abre el informe completo (`rollo.exportar`), que es de
+  // administradores.
+  [
+    'ROLLOS_CONSUMOS',
+    'Inventario de rollos — Reporte de consumos',
+    ['costeo.rollo.ver', 'costeo.rollo.exportar_consumos'],
   ],
   // Solo la asignación de impresora de las reposiciones (2026-11-30), para dársela desde
   // /usuarios a quien no sea Operador de impresión ni Diseño. Aditivo.
@@ -826,7 +838,9 @@ const DESCRIPCIONES_PERMISOS: Record<string, string> = {
     'Ingresar facturas de papel a bodega, corregirlas e importarlas por plantilla',
   'costeo.rollo.historial': 'Ver el historial de montajes: quién montó y quién desmontó cada rollo',
   'costeo.rollo.exportar':
-    'Exportar a Excel el informe de consumo de papel por montaje, rollo, tipo de papel, impresora y operario',
+    'Informe COMPLETO de consumo de papel en Excel (montajes, rollos, operarios y detalle). Pensado para administradores',
+  'costeo.rollo.exportar_consumos':
+    'Reporte «Consumos» en Excel: yardas de papel por impresora, por día y detalle, sin costos',
   'costeo.rollo.marcar_consumido_fuera':
     'Sacar de circulación rollos que ya se gastaron fuera de este ERP (por ejemplo antes de arrancarlo), para que no se monten por error',
 

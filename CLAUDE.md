@@ -1408,6 +1408,20 @@ se le abre desde /roles). El botón también pide `costeo.rollo.ver` (vive en es
 - **Pendiente / no incluido**: el informe no se escribe en la bitácora (una exportación no es un cambio); los 33 mil registros históricos
   migrados no tienen montaje, así que no tienen rollo ni costo (salen en el Detalle y en los resúmenes por día/tipo/impresora).
 
+### Reporte «Consumos»: solo yardas, para quien los administradores elijan (2026-12-04)
+Botón **"Consumos"** en Inventario de rollos, aparte del informe completo ("Exportar consumo a Excel"), que
+sigue siendo de administradores (`costeo.rollo.exportar`: en producción solo lo tienen ADMIN y ADMIN_IT_COSTEO).
+- Permiso nuevo **`costeo.rollo.exportar_consumos`** (ADMIN y ADMIN_IT_COSTEO) y rol aditivo **`ROLLOS_CONSUMOS`**
+  (`rollo.ver` + ese permiso), que se asigna por persona desde /usuarios. Correr el seed y volver a entrar.
+- `GET /costeo/rollos/consumos` (+ `/opciones`): `consumos-reporte.service.ts` y `consumos-excel.ts` (+ spec).
+  Hojas, en el orden pedido: **Por impresora · Por día · Detalle de consumo · Resumen**. El servicio no lee ningún
+  costo. El Resumen es mínimo (período, filtros, yardas por concepto, registros y OP), sin avisos ni notas.
+- **El detalle va completo, sin el recorte de 50,000 del informe completo** (producción ya tiene más de 84 mil
+  registros): por eso el libro se escribe en flujo y la lectura va por tandas. Tope de 400,000 (400, nunca recorta).
+  Medido: 85 mil filas ≈ 5 s de armado, 7.5 MB, 350 MB de memoria; 300 mil ≈ 19 s y 750 MB.
+- En su detalle las reposiciones van en la columna "Reposiciones (yd)"; en el informe completo caen en "Impresión (yd)".
+- El modal es el mismo componente con `variante="consumos"`: sin los filtros de montaje.
+
 ### Reposiciones que "no aparecen" en el turno nocturno, y edición de datos (2026-12-04)
 Reporte: lo que Marjorie registró de noche no salía en Seguimiento ni en Sheets. **No se perdió nada**: con el
 modo sin validaciones nacen `HISTORICA` con `descuento_pendiente`, el filtro por defecto ("En curso") excluía
@@ -1442,6 +1456,13 @@ empresa y se perdía el formulario. Se volvió visible desde que el refresh func
   a nadie ni borra lo que está llenando.
 - ⚠️ Una **recarga real** de la página conserva empresa y pantalla, pero lo escrito en un formulario sin guardar se
   pierde: no hay borradores.
+
+- ✅ **Desplegado el 2026-12-04 11:52 (`2daf597`), sin MES** (rama aparte subida a `master`; los commits de MES quedaron
+  locales encima). Respaldo `~/backups/sesion-repos-antes-20261204-115201.sql`. Para no interrumpir se hicieron a mano
+  los pasos de `deploy.sh`, compilando la web en `dist.nuevo` y cambiándola con dos `mv`: **la API no respondió ~1.5 s**
+  y la web no falló. Seed: solo ADMIN y ADMIN_IT_COSTEO ganaron `costeo.reposicion.editar`.
+- Visto en los logs: algunas escrituras a Google Sheets fallan (11 entre el 15/10 y el 03/12, casi todas en "Datos") y
+  **no se reintentan**: pendiente de decidir un reintento.
 
 ## Insumos pasan a Inventario, con el costo aparte (2026-11-26, SOLO LOCAL, sin commitear)
 Un bodeguero quería dar de alta 4 insumos y para eso había que darle acceso a Recetas, donde hay costos y
