@@ -197,8 +197,24 @@ export function AvisosReposiciones() {
     ruta: `${RUTA}?tab=por-validar&cola=asig`,
   })
 
+  // Administradores: algo lleva horas sin impresora. Es la red para cuando quien asigna
+  // no está.
+  const atrasadas = data?.sinImpresoraAtrasada?.cantidad ?? 0
+  const horas = data?.sinImpresoraAtrasada?.horas ?? 0
+  const textoAtraso = 'El papel no sale del rollo ni llega a los reportes hasta que se les asigne. Revisá quién puede hacerlo.'
+  useCanal({
+    id: 'avisos-reposiciones-sin-impresora',
+    cantidad: atrasadas,
+    masReciente: data?.sinImpresoraAtrasada?.masReciente ?? null,
+    titulo: `${plural(atrasadas, 'reposición lleva', 'reposiciones llevan')} más de ${horas} h esperando impresora`,
+    cuerpo: textoAtraso,
+    texto: textoAtraso,
+    etiquetaIr: 'Ver cuáles',
+    ruta: `${RUTA}?tab=reposiciones&estado=esperan_impresora`,
+  })
+
   // El número en la pestaña: se ve aunque el ERP esté detrás de otras pestañas.
-  const pendientes = total + devueltas + porRecoger + porAsignar
+  const pendientes = total + devueltas + porRecoger + porAsignar + atrasadas
   useEffect(() => {
     document.title = pendientes > 0 ? `(${pendientes}) ${TITULO_BASE}` : TITULO_BASE
     return () => {

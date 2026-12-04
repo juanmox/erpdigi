@@ -280,6 +280,10 @@ export interface FilaSeguimiento {
   creadoPor: number
   creadoPorNombre: string | null
   esMia: boolean
+  /** El papel no salió del rollo porque falta la impresora (o la asignada no tenía rollo). */
+  esperaImpresora: boolean
+  /** El papel ya salió del rollo (y la fila ya se envió a los Sheets). */
+  papelDescontado: boolean
   /** Autorizada en el modo transitorio sin validaciones. */
   sinValidacion: boolean
   validaciones: ValidacionHecha[]
@@ -299,6 +303,8 @@ export interface FilaSeguimiento {
     /** El equipo de impresión puede asignar (o reasignar) la impresora. */
     asignarImpresora: boolean
     anular: boolean
+    /** Corregir datos que no mueven papel (administradores). */
+    editar: boolean
   }
 }
 
@@ -333,6 +339,8 @@ export interface ResumenSeguimiento {
   porRecoger: number
   despachadas: number
   porValidar: number
+  /** Las que esperan impresora, para cualquiera que vea el seguimiento. */
+  esperanImpresora: number
   /** Reposiciones esperando que el equipo de impresión asigne impresora (si el usuario puede). */
   porAsignar: number
   puedeAsignarImpresora: boolean
@@ -356,6 +364,8 @@ export interface AvisosReposiciones {
   porRecoger: { cantidad: number; masReciente: string | null }
   /** Equipo de impresión: reposiciones esperando impresora. `masReciente` = la CREACIÓN más nueva. */
   porAsignarImpresora: { cantidad: number; masReciente: string | null }
+  /** Administradores: autorizadas que llevan horas sin que el papel salga del rollo. */
+  sinImpresoraAtrasada: { cantidad: number; masReciente: string | null; horas: number }
 }
 
 export interface PaginaSeguimiento {

@@ -91,6 +91,7 @@ const ETIQUETA_ACCION: Record<string, string> = {
   SIN_VALIDACION: 'Registró sin validaciones',
   ANULAR: 'Anuló',
   ASIGNAR_IMPRESORA: 'Asignó la impresora',
+  EDITAR: 'Editó los datos',
 };
 
 /** Valores distintos en el orden en que aparecen, para una sola celda. */

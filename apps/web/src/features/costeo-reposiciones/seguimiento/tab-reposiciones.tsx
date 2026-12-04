@@ -20,13 +20,14 @@ const TODOS = '__todos__'
 
 const ESTADOS: [string, string][] = [
   ['en_curso', 'En curso (todo lo pendiente)'],
+  ['esperan_impresora', 'Esperando impresora'],
   ['en_validacion', 'En validación'],
   ['devueltas', 'Devueltas'],
   ['por_imprimir', 'Por imprimir'],
   ['por_despachar', 'En bodega (por dejar lista)'],
   ['por_recoger', 'Por recoger (lista, falta el solicitante)'],
   ['despachadas', 'Entregadas'],
-  ['historicas', 'Históricas (antes del flujo)'],
+  ['historicas', 'Sin validaciones y anteriores'],
   ['anuladas', 'Anuladas'],
   ['todas', 'Todas'],
 ]
@@ -64,8 +65,12 @@ export function TabReposiciones({
 }) {
   const { tienePermiso, idEmpresa } = useAuth()
   const creaReposiciones = tienePermiso('costeo.reposicion.crear')
+  // Los administradores también pueden crear, pero entran a revisar lo de todos.
+  const abreLasSuyas = creaReposiciones && !tienePermiso('costeo.reposicion.editar')
   const inicial = (): Borrador => ({
-    estado: estadoInicial ?? 'en_curso',
+    // Quien registra abre viendo TODO lo suyo, lo más nuevo primero: si abriera "en
+    // curso", lo que nace ya autorizado no aparecería y parecería perdido.
+    estado: estadoInicial ?? (creaReposiciones ? 'todas' : 'en_curso'),
     paso: '',
     codigoOp: '',
     idCreador: '',
@@ -80,7 +85,9 @@ export function TabReposiciones({
     hasta: '',
     // Quien carga reposiciones abre viendo las suyas (decisión del usuario); puede
     // quitar el filtro y ver las del equipo.
-    soloMias: creaReposiciones,
+    // El enlace de "mis devueltas" es personal; el de las que esperan impresora, de todos.
+    soloMias:
+      estadoInicial === 'esperan_impresora' ? false : estadoInicial === 'devueltas' ? creaReposiciones : abreLasSuyas,
     corteDia: '',
     corteHora: '',
     ruta: '',
@@ -149,16 +156,18 @@ export function TabReposiciones({
     setPagina(1)
   }
   /** Un chip del resumen aplica ese estado/paso de inmediato. */
-  function filtrarRapido(estado: string, paso = '') {
-    const x = { ...b, estado, paso }
+  function filtrarRapido(estado: string, paso = '', soloMias = b.soloMias) {
+    const x = { ...b, estado, paso, soloMias }
     setB(x)
     setAplicados(x)
     setPagina(1)
   }
 
   const r = data?.resumen
-  const chips: { texto: string; n: number; estado: string; paso?: string; activo: boolean }[] = r
+  const chips: { texto: string; n: number; estado: string; paso?: string; soloMias?: boolean; activo: boolean }[] = r
     ? [
+        // De todo el equipo: el contador y lo que se abre tienen que coincidir.
+        { texto: 'Esperan impresora', n: r.esperanImpresora, estado: 'esperan_impresora', soloMias: false, activo: aplicados.estado === 'esperan_impresora' },
         ...r.porPaso.map((p) => ({
           texto: `${p.paso}. ${p.nombre}`,
           n: p.cantidad,
@@ -189,7 +198,7 @@ export function TabReposiciones({
             <span>
               Tenés <b>{r.devueltasMias}</b> reposición(es) devuelta(s) esperando tu corrección.
             </span>
-            <Button size="sm" variant="outline" onClick={() => filtrarRapido('devueltas')}>
+            <Button size="sm" variant="outline" onClick={() => filtrarRapido('devueltas', '', true)}>
               Ver mis devueltas
             </Button>
           </AlertDescription>
@@ -201,7 +210,7 @@ export function TabReposiciones({
           <button
             key={c.texto}
             type="button"
-            onClick={() => filtrarRapido(c.estado, c.paso)}
+            onClick={() => filtrarRapido(c.estado, c.paso, c.soloMias)}
             className={cn(
               'rounded-full border px-2.5 py-1 text-xs transition-colors',
               c.activo ? 'border-accent-brand bg-accent-brand-soft text-accent-brand-strong' : 'border-border text-ink-muted hover:bg-muted',

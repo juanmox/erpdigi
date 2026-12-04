@@ -85,6 +85,18 @@ export const costeoReposicionesApi = {
       body: JSON.stringify({ motivo }),
     }),
 
+  editarDatos: (
+    idReposicion: number,
+    body: {
+      motivo: string
+      idArea?: number
+      idCalandra?: number
+      bodegaSac?: string
+      comentario?: string
+      defectos: { idReposicionDefecto: number; idDefecto: number; idDepartamento: number }[]
+    },
+  ) => apiFetch<Reposicion>(`/costeo/reposiciones/${idReposicion}/datos`, { method: 'PATCH', body: JSON.stringify(body) }),
+
   // ── Flujo de validaciones ──
   obtener: (idReposicion: number) => apiFetch<Reposicion>(`/costeo/reposiciones/${idReposicion}`),
   corregir: (idReposicion: number, body: Omit<CrearReposicionBody, 'codigoOp'> & { nota?: string }) =>

@@ -17,7 +17,11 @@ import {
   NOMBRE_PASO,
   PASOS_VALIDACION,
   PERMISO_ASIGNAR_IMPRESORA,
+  esperaImpresora,
+  HORAS_AVISO_SIN_IMPRESORA,
+  PERMISO_CONFIGURAR,
   PERMISO_DESPACHAR,
+  PERMISO_EDITAR,
   PERMISO_IMPRIMIR,
   PERMISOS_COPIA_REQUISICION,
   pasosQueValida,
@@ -38,6 +42,7 @@ export const ESTADOS_FILTRO = [
   'despachadas',
   'historicas',
   'anuladas',
+  'esperan_impresora',
   'todas',
 ] as const;
 export type EstadoFiltro = (typeof ESTADOS_FILTRO)[number];
@@ -284,6 +289,18 @@ export class ReposicionesSeguimientoService {
         eventos: { none: { accion: 'SIN_VALIDACION' } },
       });
     if (f.estado === 'anuladas') y.push({ anuladoEn: { not: null } });
+    else if (f.estado === 'esperan_impresora')
+      y.push(this.condicionPorAsignar());
+    else if (f.estado === 'en_curso')
+      // Lo autorizado sin validaciones queda HISTORICA, pero mientras el papel no
+      // salga del rollo sigue pendiente: esconderlo hace creer que se perdió.
+      y.push({
+        anuladoEn: null,
+        OR: [
+          { estado: { in: ESTADO_DE_FILTRO.en_curso } },
+          { descuentoPendiente: true },
+        ],
+      });
     else if (f.estado !== 'todas')
       y.push({ anuladoEn: null, estado: { in: ESTADO_DE_FILTRO[f.estado] } });
 
@@ -432,6 +449,8 @@ export class ReposicionesSeguimientoService {
       creadoPor: r.creadoPor,
       creadoPorNombre: crear?.usuarioNombre ?? null,
       esMia: r.creadoPor === u.sub,
+      esperaImpresora: esperaImpresora(r),
+      papelDescontado: r.idMontajeRollo != null,
       // Autorizada en el modo transitorio sin validaciones (quedó HISTORICA).
       sinValidacion: r.eventos.some((e) => e.accion === 'SIN_VALIDACION'),
       validaciones: ciclo
@@ -511,6 +530,7 @@ export class ReposicionesSeguimientoService {
           vivo &&
           u.permisos.includes('costeo.reposicion.anular') &&
           r.estado !== 'DESPACHADA',
+        editar: vivo && u.permisos.includes(PERMISO_EDITAR),
       },
     };
   }
@@ -558,7 +578,7 @@ export class ReposicionesSeguimientoService {
       anuladoEn: null,
       estado: { not: 'HISTORICA' },
     };
-    const [grupos, porValidar, devueltasMias, creadores, porAsignar] =
+    const [grupos, porValidar, devueltasMias, creadores, esperanImpresora] =
       await Promise.all([
         this.prisma.reposicion.groupBy({
           by: ['estado', 'pasoPendiente'],
@@ -581,17 +601,17 @@ export class ReposicionesSeguimientoService {
         FROM costeo.reposicion_evento e
         WHERE e.id_empresa = ${idEmpresa} AND e.accion = 'CREAR' AND e.id_usuario IS NOT NULL
         ORDER BY e.id_usuario, e.creado_en DESC`,
-        u.permisos.includes(PERMISO_ASIGNAR_IMPRESORA)
-          ? this.prisma.reposicion.count({
-              where: {
-                AND: [
-                  { ordenProduccion: { idEmpresa } },
-                  this.condicionPorAsignar(),
-                ],
-              },
-            })
-          : Promise.resolve(0),
+        // La ven todos (quien registra necesita saber por qué algo no avanza).
+        this.prisma.reposicion.count({
+          where: {
+            AND: [
+              { ordenProduccion: { idEmpresa } },
+              this.condicionPorAsignar(),
+            ],
+          },
+        }),
       ]);
+    const puedeAsignar = u.permisos.includes(PERMISO_ASIGNAR_IMPRESORA);
     const cuenta = (estado: string, paso?: number) =>
       grupos
         .filter(
@@ -611,8 +631,9 @@ export class ReposicionesSeguimientoService {
       porRecoger: cuenta('POR_RECOGER'),
       despachadas: cuenta('DESPACHADA'),
       porValidar,
-      porAsignar,
-      puedeAsignarImpresora: u.permisos.includes(PERMISO_ASIGNAR_IMPRESORA),
+      esperanImpresora,
+      porAsignar: puedeAsignar ? esperanImpresora : 0,
+      puedeAsignarImpresora: puedeAsignar,
       devueltasMias,
       pasosQueValido: pasosQueValida(u.permisos),
       puedeImprimir: u.permisos.includes(PERMISO_IMPRIMIR),
@@ -665,6 +686,22 @@ export class ReposicionesSeguimientoService {
       sub: usuario.sub,
       permisos: await this.permisosQueAvisan(usuario, idEmpresa),
     };
+    // El atraso avisa a los administradores aunque su rol tenga los avisos apagados:
+    // es la red para cuando quien asigna no está.
+    const atrasadas = usuario.permisos.includes(PERMISO_CONFIGURAR)
+      ? await this.prisma.reposicion.aggregate({
+          where: {
+            ordenProduccion: { idEmpresa },
+            anuladoEn: null,
+            descuentoPendiente: true,
+            creadoEn: {
+              lt: new Date(Date.now() - HORAS_AVISO_SIN_IMPRESORA * 3_600_000),
+            },
+          },
+          _count: { _all: true },
+          _max: { creadoEn: true },
+        })
+      : null;
     const [grupos, devueltas, porRecoger, porAsignar] = await Promise.all([
       this.prisma.reposicion.groupBy({
         by: ['estado', 'pasoPendiente'],
@@ -760,6 +797,11 @@ export class ReposicionesSeguimientoService {
       porAsignarImpresora: {
         cantidad: porAsignar?._count._all ?? 0,
         masReciente: maximo([porAsignar?._max.creadoEn]),
+      },
+      sinImpresoraAtrasada: {
+        cantidad: atrasadas?._count._all ?? 0,
+        masReciente: maximo([atrasadas?._max.creadoEn]),
+        horas: HORAS_AVISO_SIN_IMPRESORA,
       },
     };
   }

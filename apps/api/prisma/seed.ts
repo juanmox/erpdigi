@@ -118,6 +118,7 @@ const PERMISOS_COSTEO = [
   'costeo.reposicion.despachar',
   'costeo.reposicion.metricas',
   'costeo.reposicion.configurar',
+  'costeo.reposicion.editar',
   // La impresora de una reposición la asigna el EQUIPO DE IMPRESIÓN (2026-11-30), no quien
   // la crea ni quien valida. Lo reciben ADMIN y ADMIN_IT_COSTEO (actúan, pero esos roles no
   // reciben avisos) y el rol aditivo REPOSICION_ASIGNA_IMPRESORA, que se asigna por persona
@@ -858,6 +859,8 @@ const DESCRIPCIONES_PERMISOS: Record<string, string> = {
   'costeo.reposicion.sin_validacion':
     'EXCEPCIÓN: registrar reposiciones que se autorizan en el acto, sin pasar por las validaciones. Esas reposiciones no tienen corte ni semáforo. Se asigna con el rol REPOSICION_SIN_VALIDACION',
   'costeo.reposicion.metricas': 'Ver las métricas de tiempo del flujo de reposiciones (por paso y por validador)',
+  'costeo.reposicion.editar':
+    'Corregir datos de una reposición ya registrada (planta, calandra, bodega SAC, comentario, defecto y departamento)',
   'costeo.reposicion.configurar':
     'Configurar el flujo de reposiciones: modo transitorio sin validaciones, horarios de corte y minutos del semáforo',
   'costeo.reposicion.asignar_impresora':

@@ -247,12 +247,14 @@ export class ReposicionesFlujoService {
   }
 
   /**
-   * Resuelve el rollo montado AHORA en la impresora y descuenta el papel (crea el
+   * Resuelve el rollo montado en la impresora y descuenta el papel (crea el
    * `consumo_papel`). Devuelve `ok: false` si esa impresora no tiene rollo.
    *
-   * Siempre contra `ahora` y no contra la fecha de la reposición: la impresora la
-   * asigna el equipo de impresión DESPUÉS de crear, y lo que importa es el rollo que
-   * de verdad la va a imprimir.
+   * Nunca contra la fecha que se tecleó en la reposición. En el flujo se usa `ahora`:
+   * se reimprime después de autorizar. En las que se autorizaron AL REGISTRAR (sin
+   * validaciones) viene `registradaEn`: la asignación puede llegar horas más tarde, y
+   * para entonces el rollo puede ser otro. Si en ese momento la impresora no tenía
+   * ninguno, se usa el de ahora.
    */
   private async descontarEnTx(
     tx: TxCliente,
@@ -262,15 +264,29 @@ export class ReposicionesFlujoService {
       yardasPapel: Prisma.Decimal | number;
       idImpresora: number | null;
     },
-    o: { idUsuario: number; ahora: Date },
+    o: { idUsuario: number; ahora: Date; registradaEn?: Date },
   ): Promise<
-    | { ok: true; nrollo: string; idMontajeRollo: number; idTipoPapel: number }
+    | {
+        ok: true;
+        nrollo: string;
+        idMontajeRollo: number;
+        idTipoPapel: number;
+        alRegistrar: boolean;
+      }
     | { ok: false }
   > {
     const idImpresora = r.idImpresora!;
-    const res = await tx.$queryRaw<{ id_montaje: number | null }[]>`
-      SELECT costeo.fn_rollo_en(${idImpresora}, ${o.ahora}::timestamptz) AS id_montaje`;
-    const idMontajeRollo = res[0]?.id_montaje ?? null;
+    const montadoEn = async (momento: Date) => {
+      const res = await tx.$queryRaw<{ id_montaje: number | null }[]>`
+        SELECT costeo.fn_rollo_en(${idImpresora}, ${momento}::timestamptz) AS id_montaje`;
+      return res[0]?.id_montaje ?? null;
+    };
+    let momento = o.registradaEn ?? o.ahora;
+    let idMontajeRollo = await montadoEn(momento);
+    if (idMontajeRollo == null && o.registradaEn) {
+      momento = o.ahora;
+      idMontajeRollo = await montadoEn(momento);
+    }
     if (idMontajeRollo == null) return { ok: false };
     const montaje = await tx.montajeRollo.findUniqueOrThrow({
       where: { idMontajeRollo },
@@ -278,7 +294,7 @@ export class ReposicionesFlujoService {
     });
     await tx.consumoPapel.create({
       data: {
-        fecha: o.ahora,
+        fecha: momento,
         origen: 'REPOSICION',
         idOrdenProduccion: r.idOrdenProduccion,
         idReposicion: r.idReposicion,
@@ -295,6 +311,7 @@ export class ReposicionesFlujoService {
       nrollo: `${montaje.rolloPapel.facturaPapel.numeroFactura}-${montaje.rolloPapel.facturaPapel.totalRollos}-${montaje.rolloPapel.secuencia}`,
       idMontajeRollo,
       idTipoPapel: montaje.rolloPapel.idTipoPapel,
+      alRegistrar: momento !== o.ahora,
     };
   }
 
@@ -482,7 +499,7 @@ export class ReposicionesFlujoService {
    * mientras el papel todavía no haya salido del rollo.
    *
    * Si la reposición ya estaba autorizada con el descuento pendiente, descuenta en el
-   * acto contra el rollo montado AHORA en esa impresora y recién ahí se espeja a Sheets.
+   * acto (contra qué rollo: ver `descontarEnTx`) y recién ahí se espeja a Sheets.
    * Si esa impresora no tiene rollo montado se rechaza y NO se asigna: asignar sin poder
    * descontar dejaría el dato a medias.
    *
@@ -585,10 +602,15 @@ export class ReposicionesFlujoService {
     const datos: Prisma.ReposicionUncheckedUpdateInput = { idImpresora };
     let nrollo: string | null = null;
     if (autorizada && r.descuentoPendiente) {
+      const alRegistrar = await tx.reposicionEvento.findFirst({
+        where: { idReposicion: id, accion: 'SIN_VALIDACION' },
+        orderBy: { creadoEn: 'desc' },
+        select: { creadoEn: true },
+      });
       const d = await this.descontarEnTx(
         tx,
         { ...r, idImpresora },
-        { idUsuario, ahora },
+        { idUsuario, ahora, registradaEn: alRegistrar?.creadoEn },
       );
       if (!d.ok) throw await this.errorSinRollo(tx, idImpresora);
       datos.idMontajeRollo = d.idMontajeRollo;
@@ -598,7 +620,7 @@ export class ReposicionesFlujoService {
       cambios.push({
         campo: 'Papel',
         antes: 'Pendiente de descontar',
-        despues: `Descontado del rollo ${d.nrollo}`,
+        despues: `Descontado del rollo ${d.nrollo}${d.alRegistrar ? ' (el montado cuando se registró)' : ''}`,
       });
     }
     await tx.reposicion.update({ where: { idReposicion: id }, data: datos });

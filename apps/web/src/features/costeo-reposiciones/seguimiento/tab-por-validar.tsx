@@ -258,7 +258,7 @@ export function TabPorValidar({ onVer }: { onVer: (f: FilaSeguimiento) => void }
 
       <p className="text-xs text-ink-faint">
         {esAsignacion
-          ? 'Reposiciones que todavía no tienen impresora (o cuya impresora no tiene rollo). Elegí la impresora y asignala: si la reposición ya está autorizada, el papel sale del rollo montado AHORA en esa impresora y se escribe en los Google Sheets; si no, sale cuando se autorice. Podés asignar aunque la validación no haya terminado.'
+          ? 'Reposiciones que todavía no tienen impresora (o cuya impresora no tiene rollo). Elegí la impresora y asignala: si la reposición ya está autorizada, el papel sale del rollo y se escribe en los Google Sheets; si no, sale cuando se autorice. En las registradas sin validaciones se usa el rollo que estaba montado cuando se registraron; en las demás, el montado ahora.'
           : cola?.paso === 6
           ? 'Al autorizar se descuenta el papel del rollo montado ahora en la impresora asignada. Si todavía no tiene impresora, queda autorizada y el papel sale cuando el equipo de impresión la asigne.'
           : cola?.estado === 'por_imprimir'
@@ -335,7 +335,7 @@ export function TabPorValidar({ onVer }: { onVer: (f: FilaSeguimiento) => void }
             </Button>
             {idImpresora && panelRollos && !panelRollos.find((p) => String(p.impresora.idImpresora) === idImpresora)?.montaje && (
               <Badge variant="outline" className="border-amber-500/50 text-amber-700">
-                Sin rollo: las ya autorizadas no se podrán descontar
+                Sin rollo ahora: solo saldrán las que lo tenían al registrarse
               </Badge>
             )}
           </>

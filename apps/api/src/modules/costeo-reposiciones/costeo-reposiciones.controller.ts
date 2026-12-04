@@ -20,6 +20,7 @@ import { CosteoReposicionesService } from './costeo-reposiciones.service';
 import { AnularReposicionDto } from './dto/anular-reposicion.dto';
 import { GuardarCortesDto, SemaforoDto } from './dto/configuracion-cortes.dto';
 import { CrearReposicionDto } from './dto/crear-reposicion.dto';
+import { EditarDatosReposicionDto } from './dto/editar-datos-reposicion.dto';
 import {
   AsignarImpresoraDto,
   AutorizarDirectoDto,
@@ -411,6 +412,17 @@ export class CosteoReposicionesController {
     @EmpresaActual() idEmpresa: number,
   ) {
     return this.service.corregir(id, dto, usuario.sub, idEmpresa);
+  }
+
+  @RequirePermissions('costeo.reposicion.editar')
+  @Patch(':id/datos')
+  editarDatos(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() dto: EditarDatosReposicionDto,
+    @CurrentUser() usuario: JwtPayload,
+    @EmpresaActual() idEmpresa: number,
+  ) {
+    return this.service.editarDatos(id, dto, usuario.sub, idEmpresa);
   }
 
   @RequirePermissions('costeo.reposicion.anular')

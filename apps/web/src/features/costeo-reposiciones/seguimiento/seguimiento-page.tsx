@@ -9,6 +9,7 @@ import { ApiError } from '@/lib/api'
 import { avisarError, avisarExito } from '@/lib/avisos'
 import { costeoReposicionesApi } from '../api'
 import { ModalAnular } from '../components/modal-anular'
+import { ModalEditarDatos } from '../components/modal-editar-datos'
 import { ConfigurarCortes } from '../components/configurar-cortes'
 import { AvisoModoSinValidacion, InterruptorModoSinValidacion } from '../components/modo-sin-validacion'
 import { PERMISO_ASIGNAR_IMPRESORA, PERMISO_PASO } from '../flujo'
@@ -32,6 +33,7 @@ export function SeguimientoReposicionesPage() {
   const [params, setParams] = useSearchParams()
   const [detalle, setDetalle] = useState<FilaSeguimiento | null>(null)
   const [anular, setAnular] = useState<FilaSeguimiento | null>(null)
+  const [editar, setEditar] = useState<FilaSeguimiento | null>(null)
 
   const validaAlgo =
     Object.values(PERMISO_PASO).some(tienePermiso) ||
@@ -90,6 +92,11 @@ export function SeguimientoReposicionesPage() {
           {f.estado === 'HISTORICA' ? 'Imprimir' : 'Reimprimir'}
         </Button>
       ) : null}
+      {f.acciones.editar && (
+        <Button size="sm" variant="ghost" onClick={() => setEditar(f)}>
+          Editar
+        </Button>
+      )}
       {f.acciones.anular && (
         <Button size="sm" variant="ghost" onClick={() => setAnular(f)}>
           Anular
@@ -132,6 +139,7 @@ export function SeguimientoReposicionesPage() {
       </Tabs>
 
       <ModalDetalleReposicion fila={detalle} onCerrar={() => setDetalle(null)} />
+      <ModalEditarDatos fila={editar} onCerrar={() => setEditar(null)} onGuardada={() => qc.invalidateQueries({ queryKey: ['costeo-reposiciones'] })} />
       <ModalAnular
         // El modal solo usa el id y el código.
         reposicion={anular ? ({ idReposicion: anular.idReposicion, codigoRepo: anular.codigo } as Reposicion) : null}

@@ -29,14 +29,13 @@ const textoDefecto = (f: FilaSeguimiento) =>
 const titleDefectos = (f: FilaSeguimiento) =>
   f.defectos.length > 1 ? f.defectos.map((d) => `${d.defecto} (${d.departamento})`).join('\n') : undefined
 
-const textoImpresora = (f: FilaSeguimiento) =>
-  f.impresora ? ` (${f.impresora})` : f.sinImpresora ? ' (impresora pendiente)' : ''
+const textoImpresora = (f: FilaSeguimiento) => (f.impresora ? ` (${f.impresora})` : '')
 
 const resumenMaterial = (f: FilaSeguimiento) =>
   f.tipo === 'MATERIALES'
     ? f.materiales.map((m) => `${m.codigo} × ${m.cantidad} ${m.unidad.toLowerCase()}`).join(' · ')
     : [
-        f.yardasPapel ? `${f.yardasPapel} yd papel${textoImpresora(f)}${f.descuentoPendiente && f.impresora ? ' · sin rollo' : ''}` : null,
+        f.yardasPapel ? `${f.yardasPapel} yd papel${textoImpresora(f)}` : null,
         f.tela ? `${f.yardasTela} yd ${f.tela.codigo}` : null,
       ]
         .filter(Boolean)
@@ -76,6 +75,22 @@ export function ChipEstado({ f }: { f: Pick<FilaSeguimiento, 'estado' | 'pasoPen
     </Badge>
   )
 }
+
+/** Por qué el papel todavía no salió del rollo. */
+function Falta({ f }: { f: FilaSeguimiento }) {
+  if (!f.esperaImpresora) return null
+  return (
+    <Badge variant="outline" className="border-amber-500/50 bg-amber-500/10 whitespace-nowrap text-amber-700 dark:text-amber-400">
+      {f.impresora ? 'Esperando rollo' : 'Esperando impresora'}
+    </Badge>
+  )
+}
+
+/**
+ * La columna de acciones queda FIJA a la derecha: la tabla no entra en un monitor común
+ * y los botones (Editar, Anular…) quedaban fuera de la vista, como si no existieran.
+ */
+const COLUMNA_ACCIONES = 'sticky right-0 border-l bg-background text-right'
 
 /**
  * Tabla de reposiciones del seguimiento (y de la cola de validación, con
@@ -127,12 +142,14 @@ export function TablaSeguimiento({
               <TableHead>Creada por</TableHead>
               <TableHead>Estado</TableHead>
               <TableHead>Pasos</TableHead>
-              <TableHead className="text-right">Acciones</TableHead>
+              <TableHead className={COLUMNA_ACCIONES}>Acciones</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
             {filas.map((f) => (
-              <TableRow key={f.idReposicion} className={cn(f.anuladoEn && 'opacity-60')}>
+              /* La atenuación va celda por celda: sobre la fila entera, la columna fija
+                 quedaría traslúcida y se leería lo que pasa por debajo. */
+              <TableRow key={f.idReposicion} className={cn(f.anuladoEn && '[&>td:not(:last-child)]:opacity-60')}>
                 {conSel && (
                   <TableCell>
                     <Checkbox
@@ -171,6 +188,9 @@ export function TablaSeguimiento({
                 <TableCell>
                   <ChipEstado f={f} />
                   <div>
+                    <Falta f={f} />
+                  </div>
+                  <div>
                     <Espera f={f} />
                   </div>
                   {bloqueo?.(f) && <div className="max-w-[200px] text-[11px] whitespace-normal text-ink-faint">{bloqueo(f)}</div>}
@@ -183,8 +203,8 @@ export function TablaSeguimiento({
                 <TableCell>
                   <PasosMini fila={f} />
                 </TableCell>
-                <TableCell className="text-right">
-                  <div className="flex justify-end gap-1">
+                <TableCell className={COLUMNA_ACCIONES}>
+                  <div className="ml-auto flex w-48 flex-wrap justify-end gap-1">
                     <Button variant="ghost" size="sm" onClick={() => onVer(f)}>
                       Ver
                     </Button>
@@ -224,7 +244,10 @@ export function TablaSeguimiento({
                   <button type="button" className="font-mono text-xs font-semibold text-ink" onClick={() => onVer(f)}>
                     {f.codigo}
                   </button>
-                  <ChipEstado f={f} />
+                  <div className="flex flex-wrap items-center gap-1">
+                    <Falta f={f} />
+                    <ChipEstado f={f} />
+                  </div>
                 </div>
                 <div className="text-xs text-ink-faint">
                   {f.cliente ?? '—'} · {f.area ? `${f.area} · ` : ''}{fechaHoraGT(f.fecha)} · {f.creadoPorNombre ?? '—'}

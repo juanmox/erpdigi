@@ -13,6 +13,7 @@ import { AuditoriaService } from '../auditoria/auditoria.service';
 import { nombreParaHistorial } from '../costeo-materiales/materiales-historial';
 import { AnularReposicionDto } from './dto/anular-reposicion.dto';
 import { CrearReposicionDto } from './dto/crear-reposicion.dto';
+import { EditarDatosReposicionDto } from './dto/editar-datos-reposicion.dto';
 import { CorregirReposicionDto } from './dto/flujo-reposicion.dto';
 import { ReposicionesConfigService } from './reposiciones-config.service';
 import { ReposicionesFlujoService } from './reposiciones-flujo.service';
@@ -907,6 +908,155 @@ export class CosteoReposicionesService {
       idEntidad: String(idReposicion),
       accion: 'UPDATE',
       datosNuevos: { corregida: true, reenviadaAlPaso: 2 },
+    });
+
+    return this.obtener(idReposicion, idEmpresa);
+  }
+
+  /**
+   * Corrige datos de una reposición ya registrada sin mover papel ni tela: planta,
+   * calandra, bodega SAC, comentario y el defecto/departamento de cada defecto. No
+   * cambia el estado ni reinicia validaciones. ⚠️ Los Google Sheets solo agregan
+   * filas: lo que ya se haya enviado allá no cambia.
+   */
+  async editarDatos(
+    idReposicion: number,
+    dto: EditarDatosReposicionDto,
+    idUsuarioActor: number,
+    idEmpresa: number,
+  ) {
+    const actual = await this.obtener(idReposicion, idEmpresa);
+    if (actual.anuladoEn)
+      throw new ConflictException('La reposición está anulada.');
+    // Una anterior al campo puede seguir sin planta si solo se corrige otra cosa.
+    const idArea =
+      dto.idArea == null && actual.area == null
+        ? null
+        : await this.resolverArea(dto.idArea, idEmpresa);
+
+    const propios = new Set(actual.defectos.map((d) => d.idReposicionDefecto));
+    const pedidos = new Set(dto.defectos.map((d) => d.idReposicionDefecto));
+    if (
+      dto.defectos.length !== propios.size ||
+      pedidos.size !== propios.size ||
+      [...pedidos].some((id) => !propios.has(id))
+    )
+      throw new BadRequestException(
+        'Los defectos no coinciden con los de la reposición: recargá y volvé a intentar.',
+      );
+
+    const idCalandra =
+      actual.tipo === 'MATERIALES' ? null : (dto.idCalandra ?? null);
+    const [defectos, departamentos, calandra] = await Promise.all([
+      this.prisma.defecto.findMany({
+        where: { idDefecto: { in: dto.defectos.map((d) => d.idDefecto) } },
+        select: { idDefecto: true },
+      }),
+      this.prisma.departamento.findMany({
+        where: {
+          idDepartamento: { in: dto.defectos.map((d) => d.idDepartamento) },
+        },
+        select: { idDepartamento: true },
+      }),
+      idCalandra == null
+        ? null
+        : this.prisma.calandra.findUnique({ where: { idCalandra } }),
+    ]);
+    if (
+      dto.defectos.some(
+        (d) => !defectos.some((x) => x.idDefecto === d.idDefecto),
+      )
+    )
+      throw new BadRequestException('Uno de los defectos no existe.');
+    if (
+      dto.defectos.some(
+        (d) =>
+          !departamentos.some((x) => x.idDepartamento === d.idDepartamento),
+      )
+    )
+      throw new BadRequestException('Uno de los departamentos no existe.');
+    if (idCalandra != null && !calandra)
+      throw new BadRequestException('Esa calandra no existe.');
+
+    const usuarioNombre = await nombreParaHistorial(
+      this.prisma,
+      idUsuarioActor,
+    );
+    const cambios = await this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT 1 FROM costeo.reposicion WHERE id_reposicion = ${idReposicion} FOR UPDATE`;
+      const fila = await tx.reposicion.findUniqueOrThrow({
+        where: { idReposicion },
+        include: INCLUDE_REPOSICION,
+      });
+      if (fila.anuladoEn)
+        throw new ConflictException('La reposición está anulada.');
+
+      for (const d of dto.defectos)
+        await tx.reposicionDefecto.update({
+          where: { idReposicionDefecto: d.idReposicionDefecto },
+          data: { idDefecto: d.idDefecto, idDepartamento: d.idDepartamento },
+        });
+      // La cabecera repite el defecto principal (el primero).
+      const principal = dto.defectos.find(
+        (d) => d.idReposicionDefecto === fila.defectos[0]?.idReposicionDefecto,
+      );
+      await tx.reposicion.update({
+        where: { idReposicion },
+        data: {
+          idArea,
+          idCalandra,
+          bodegaSac: dto.bodegaSac?.trim() || null,
+          comentario: dto.comentario?.trim() || null,
+          ...(principal
+            ? {
+                idDefecto: principal.idDefecto,
+                idDepartamento: principal.idDepartamento,
+              }
+            : {}),
+        },
+      });
+
+      const despues = await tx.reposicion.findUniqueOrThrow({
+        where: { idReposicion },
+        include: INCLUDE_REPOSICION,
+      });
+      const a = fotoParaCambios(fila);
+      const d = fotoParaCambios(despues);
+      const lista: CambioReposicion[] = Object.keys(d)
+        .filter((k) => a[k] !== d[k])
+        .map((k) => ({ campo: k, antes: a[k], despues: d[k] }));
+      if (lista.length === 0)
+        throw new BadRequestException('No cambiaste ningún dato.');
+
+      const ahora = new Date();
+      await crearEventosReposicion(tx, [
+        {
+          idEmpresa,
+          idReposicion,
+          accion: 'EDITAR',
+          paso: pasoActual(fila.estado, fila.pasoPendiente),
+          desde: ahora,
+          ahora,
+          motivo: dto.motivo,
+          cambios: lista,
+          idUsuario: idUsuarioActor,
+          usuarioNombre,
+        },
+      ]);
+      return lista;
+    });
+
+    await this.auditoria.registrar({
+      idUsuario: idUsuarioActor,
+      entidad: 'costeo.reposicion',
+      idEntidad: String(idReposicion),
+      accion: 'UPDATE',
+      datosNuevos: {
+        motivo: dto.motivo,
+        cambios: cambios
+          .map((c) => `${c.campo}: ${c.antes ?? '—'} → ${c.despues ?? '—'}`)
+          .join(' · '),
+      },
     });
 
     return this.obtener(idReposicion, idEmpresa);

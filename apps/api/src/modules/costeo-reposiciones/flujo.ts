@@ -109,6 +109,36 @@ export const PERMISO_DESPACHAR = 'costeo.reposicion.despachar';
  * TODOS los que lista: se resuelve en el controlador desde `usuario.permisos`.
  */
 export const PERMISO_SIN_VALIDACION = 'costeo.reposicion.sin_validacion';
+/** Corregir datos de una reposición ya registrada (los que no mueven papel). */
+export const PERMISO_EDITAR = 'costeo.reposicion.editar';
+/** Quien configura reposiciones (administradores): recibe el aviso de atraso. */
+export const PERMISO_CONFIGURAR = 'costeo.reposicion.configurar';
+/** Pasado esto sin que el papel salga del rollo, se avisa a los administradores. */
+export const HORAS_AVISO_SIN_IMPRESORA = 2;
+
+/**
+ * El papel todavía no salió del rollo porque falta la impresora (o la asignada no
+ * tenía rollo). Misma regla que la cola "Por asignar impresora" del equipo.
+ */
+export function esperaImpresora(r: {
+  anuladoEn: Date | null;
+  tipo: string;
+  yardasPapel: unknown;
+  idMontajeRollo: number | null;
+  descuentoPendiente: boolean;
+  idImpresora: number | null;
+  estado: string;
+}) {
+  return (
+    !r.anuladoEn &&
+    r.tipo === 'REIMPRESION' &&
+    Number(r.yardasPapel) > 0 &&
+    r.idMontajeRollo == null &&
+    (r.descuentoPendiente ||
+      (r.idImpresora == null &&
+        (r.estado === 'EN_VALIDACION' || r.estado === 'DEVUELTA')))
+  );
+}
 
 export const NOMBRE_PASO: Record<number, string> = {
   1: 'Creación',
@@ -156,7 +186,8 @@ export type AccionEvento =
   | 'DESPACHAR'
   | 'ANULAR'
   | 'SIN_VALIDACION'
-  | 'ASIGNAR_IMPRESORA';
+  | 'ASIGNAR_IMPRESORA'
+  | 'EDITAR';
 
 export interface CambioReposicion {
   campo: string;

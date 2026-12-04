@@ -27,6 +27,8 @@ const ACCION: Record<string, { texto: string; clase: string }> = {
   DESPACHAR: { texto: 'Entregó al solicitante', clase: 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400' },
   ANULAR: { texto: 'Anuló', clase: 'border-destructive/40 bg-destructive/10 text-destructive' },
   SIN_VALIDACION: { texto: 'Autorizó sin validaciones', clase: 'border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-400' },
+  ASIGNAR_IMPRESORA: { texto: 'Asignó la impresora', clase: 'border-teal-500/40 bg-teal-500/10 text-teal-700 dark:text-teal-400' },
+  EDITAR: { texto: 'Editó los datos', clase: 'border-sky-500/40 bg-sky-500/10 text-sky-700 dark:text-sky-400' },
 }
 
 function Dato({ etiqueta, valor }: { etiqueta: string; valor: React.ReactNode }) {
@@ -264,7 +266,7 @@ export function ModalDetalleReposicion({ fila, onCerrar }: { fila: FilaSeguimien
                 <ol className="relative ml-2 space-y-3 border-l border-border pl-5">
                   {eventos.map((e) => {
                     const a = ACCION[e.accion] ?? { texto: e.accion, clase: '' }
-                    const mostrarTiempo = e.accion !== 'CREAR' && e.accion !== 'REIMPRIMIR'
+                    const mostrarTiempo = e.accion !== 'CREAR' && e.accion !== 'REIMPRIMIR' && e.accion !== 'EDITAR'
                     return (
                       <li key={e.idEvento} className="relative">
                         <span className="absolute top-1.5 -left-[1.6rem] size-2.5 rounded-full bg-primary" />
