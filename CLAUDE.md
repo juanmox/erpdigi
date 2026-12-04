@@ -1408,6 +1408,41 @@ se le abre desde /roles). El botón también pide `costeo.rollo.ver` (vive en es
 - **Pendiente / no incluido**: el informe no se escribe en la bitácora (una exportación no es un cambio); los 33 mil registros históricos
   migrados no tienen montaje, así que no tienen rollo ni costo (salen en el Detalle y en los resúmenes por día/tipo/impresora).
 
+### Reposiciones que "no aparecen" en el turno nocturno, y edición de datos (2026-12-04)
+Reporte: lo que Marjorie registró de noche no salía en Seguimiento ni en Sheets. **No se perdió nada**: con el
+modo sin validaciones nacen `HISTORICA` con `descuento_pendiente`, el filtro por defecto ("En curso") excluía
+`HISTORICA`, y Sheets se escribe recién al asignar impresora. Quien tenía el rol de asignar aún no había vuelto a
+entrar, así que no veía el permiso.
+- "En curso" incluye todo lo que tiene el papel pendiente; quien registra abre Seguimiento en "Todas" con "Solo las
+  mías"; "Históricas (antes del flujo)" pasa a **"Sin validaciones y anteriores"**.
+- Filtro y contador **"Esperan impresora"** para todos, y marca **"Esperando impresora"** (o "Esperando rollo" si ya
+  tiene impresora) en cada fila. El texto no menciona Sheets, a pedido del usuario.
+- Aviso a quien tenga `costeo.reposicion.configurar` cuando alguna lleva más de `HORAS_AVISO_SIN_IMPRESORA` (2 h),
+  **sin depender de la casilla "Recibe avisos"**.
+- ⚠️ **El rollo de una reposición sin validaciones es el montado cuando se REGISTRÓ** (evento `SIN_VALIDACION`), no
+  el de cuando se asigna la impresora; si entonces no había, el actual. En el flujo con validaciones sigue siendo
+  "ahora", porque la reimpresión ocurre después de autorizar.
+- **Editar datos** (`PATCH /costeo/reposiciones/:id/datos`, permiso nuevo `costeo.reposicion.editar`: ADMIN y
+  ADMIN_IT_COSTEO): planta, defecto y departamento de cada defecto, calandra, bodega SAC y comentario, con motivo
+  obligatorio y evento `EDITAR`. **No toca yardas, prendas, impresora ni consumo**, y no cambia el estado.
+  ⚠️ Lo ya escrito en Google Sheets **no se corrige solo** (la pantalla lo avisa).
+- La columna de acciones de la tabla de seguimiento quedó **fija a la derecha**: no entraba en ningún monitor de
+  1280 a 1920 y "Editar"/"Anular" quedaban fuera de la vista.
+- **Al desplegar**: respaldo de `costeo` y `core`, migración `20261204100000_reposicion_edicion` (agrega `EDITAR` al
+  CHECK de eventos) y correr el seed; el permiso llega solo en la siguiente renovación de sesión (≤15 min).
+
+### La sesión saltaba a "Elegí una empresa" en medio del trabajo (corregido el 2026-12-04)
+Reportado llenando una reposición. `POST /auth/refresh` devolvía `idEmpresa: null` a todo usuario con **más de una
+empresa** (10 en producción), así que al vencer el access token (cada 15 min) la pantalla saltaba a la selección de
+empresa y se perdía el formulario. Se volvió visible desde que el refresh funciona (arreglo de `COOKIE_SECURE`).
+- La empresa la dice **la pestaña**: cuerpo `{idEmpresa}` (guardado en `sessionStorage`) o, en pestañas con la versión
+  anterior, el access token que está venciendo. El servidor verifica el acceso. **No se guarda en el refresh token a
+  propósito**: dos pestañas pueden estar en empresas distintas y ninguna debe cambiar por lo que hizo la otra.
+- El navegador **solo cierra la sesión si el refresh responde 401**; un corte de red o un 502 (despliegue) ya no bota
+  a nadie ni borra lo que está llenando.
+- ⚠️ Una **recarga real** de la página conserva empresa y pantalla, pero lo escrito en un formulario sin guardar se
+  pierde: no hay borradores.
+
 ## Insumos pasan a Inventario, con el costo aparte (2026-11-26, SOLO LOCAL, sin commitear)
 Un bodeguero quería dar de alta 4 insumos y para eso había que darle acceso a Recetas, donde hay costos y
 recetas confidenciales. El catálogo de insumos salió de "Gestión de datos" y vive en el módulo **Inventario**

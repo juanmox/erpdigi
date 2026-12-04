@@ -279,7 +279,38 @@ export class AuthService {
     );
   }
 
-  async refrescar(rawToken: string): Promise<SesionEmitida> {
+  /** La empresa del access token que está venciendo, si de verdad es de ese usuario. */
+  private async empresaDelTokenAnterior(
+    token: string | undefined,
+    idUsuario: number,
+  ): Promise<number | null> {
+    if (!token) return null;
+    try {
+      const previo = await this.jwt.verifyAsync<JwtPayload>(token, {
+        ignoreExpiration: true,
+      });
+      return previo.sub === idUsuario ? previo.idEmpresa : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Renueva la sesión SIN cambiar de empresa.
+   *
+   * ⚠️ Antes devolvía `idEmpresa: null` a todo usuario con más de una empresa, así
+   * que cada 15 minutos (al vencer el access token) la pantalla saltaba a "Elegí una
+   * empresa" y se perdía lo que estuviera llenando.
+   *
+   * La empresa la dice la propia pestaña (`idEmpresaPedida`, o el token que está
+   * venciendo) y no un dato guardado en el servidor: dos pestañas pueden estar en
+   * empresas distintas, y ninguna debe cambiar de empresa por lo que hizo la otra.
+   */
+  async refrescar(
+    rawToken: string,
+    idEmpresaPedida?: number,
+    tokenAnterior?: string,
+  ): Promise<SesionEmitida> {
     const tokenHash = hashToken(rawToken);
     const registro = await this.prisma.refreshToken.findUnique({
       where: { tokenHash },
@@ -315,8 +346,13 @@ export class AuthService {
     }
 
     const empresasDisponibles = await this.empresasActivasDe(usuario.idUsuario);
-    const idEmpresa =
-      empresasDisponibles.length === 1
+    const pedida =
+      idEmpresaPedida ??
+      (await this.empresaDelTokenAnterior(tokenAnterior, usuario.idUsuario));
+    // Solo si todavía tiene acceso: un rol quitado no se conserva por la pista.
+    const idEmpresa = empresasDisponibles.some((e) => e.idEmpresa === pedida)
+      ? pedida
+      : empresasDisponibles.length === 1
         ? empresasDisponibles[0].idEmpresa
         : null;
     return this.emitirSesion(

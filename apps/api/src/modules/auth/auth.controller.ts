@@ -15,6 +15,7 @@ import { CurrentUser } from './decorators/current-user.decorator';
 import { Public } from './decorators/public.decorator';
 import { SoloAutenticado } from './decorators/solo-autenticado.decorator';
 import { LoginDto } from './dto/login.dto';
+import { RefrescarDto } from './dto/refrescar.dto';
 import { SeleccionarEmpresaDto } from './dto/seleccionar-empresa.dto';
 import type { JwtPayload } from './types/jwt-payload.type';
 
@@ -84,6 +85,7 @@ export class AuthController {
   @Post('refresh')
   @HttpCode(200)
   async refrescar(
+    @Body() dto: RefrescarDto,
     @Req() req: Request,
     @Res({ passthrough: true }) res: Response,
   ) {
@@ -91,7 +93,11 @@ export class AuthController {
     if (!rawToken) {
       throw new UnauthorizedException('No hay sesión activa');
     }
-    const sesion = await this.authService.refrescar(rawToken);
+    const sesion = await this.authService.refrescar(
+      rawToken,
+      dto?.idEmpresa,
+      req.headers.authorization?.replace(/^Bearer /, ''),
+    );
     this.setRefreshCookie(res, sesion.refreshToken);
     return this.respuesta(sesion);
   }

@@ -66,6 +66,30 @@ const ESTADO_VACIO: AuthState = {
 
 const AuthContext = createContext<AuthContextValue | null>(null)
 
+/**
+ * La empresa en la que está ESTA pestaña. En `sessionStorage` a propósito: sobrevive a
+ * una recarga (o a que el teléfono descarte la pestaña) y no se comparte entre pestañas,
+ * que pueden estar en empresas distintas.
+ */
+const CLAVE_EMPRESA = 'digitexsa.empresa'
+
+function recordarEmpresa(idEmpresa: number | null) {
+  try {
+    if (idEmpresa == null) sessionStorage.removeItem(CLAVE_EMPRESA)
+    else sessionStorage.setItem(CLAVE_EMPRESA, String(idEmpresa))
+  } catch {
+    // Sin almacenamiento solo se pierde la empresa al recargar.
+  }
+}
+
+function empresaRecordada(): number | undefined {
+  try {
+    return Number(sessionStorage.getItem(CLAVE_EMPRESA)) || undefined
+  } catch {
+    return undefined
+  }
+}
+
 function estadoDesdeSesion(sesion: SesionRespuesta): AuthState {
   const claims = decodeJwt(sesion.accessToken)
   return {
@@ -86,17 +110,26 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const aplicarSesion = useCallback((sesion: SesionRespuesta) => {
     setAccessToken(sesion.accessToken)
+    recordarEmpresa(sesion.idEmpresa)
     setEstado(estadoDesdeSesion(sesion))
   }, [])
 
   const intentarRefrescar = useCallback(async (): Promise<boolean> => {
     try {
-      const sesion = await apiFetch<SesionRespuesta>('/auth/refresh', { method: 'POST' })
+      const sesion = await apiFetch<SesionRespuesta>('/auth/refresh', {
+        method: 'POST',
+        body: JSON.stringify({ idEmpresa: empresaRecordada() }),
+      })
       aplicarSesion(sesion)
       return true
-    } catch {
-      setAccessToken(null)
-      setEstado(ESTADO_VACIO)
+    } catch (e) {
+      // Solo se cierra la sesión si el servidor la rechaza. Un corte de red o los
+      // segundos de un despliegue (502) no pueden botar a nadie ni borrar lo que
+      // está llenando: se reintenta en la siguiente petición.
+      if (e instanceof ApiError && e.status === 401) {
+        setAccessToken(null)
+        setEstado(ESTADO_VACIO)
+      }
       return false
     }
   }, [aplicarSesion])
@@ -134,6 +167,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     } catch {
       // si el logout falla igual limpiamos la sesión local
     }
+    recordarEmpresa(null)
     setAccessToken(null)
     setEstado(ESTADO_VACIO)
   }, [])
