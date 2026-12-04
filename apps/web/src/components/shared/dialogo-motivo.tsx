@@ -23,6 +23,7 @@ export function DialogoMotivo({
   peligroso,
   placeholder,
   pendiente,
+  incompleto,
   onCerrar,
   onConfirmar,
   children,
@@ -34,6 +35,8 @@ export function DialogoMotivo({
   peligroso?: boolean
   placeholder?: string
   pendiente: boolean
+  /** Falta algo del contenido adicional: no deja confirmar. */
+  incompleto?: boolean
   onCerrar: () => void
   onConfirmar: (motivo: string) => void
   /** Contenido adicional entre la descripción y el motivo. */
@@ -71,7 +74,7 @@ export function DialogoMotivo({
           </Button>
           <Button
             variant={peligroso ? 'destructive' : 'default'}
-            disabled={motivo.trim().length < 3 || pendiente}
+            disabled={motivo.trim().length < 3 || pendiente || incompleto}
             onClick={() => onConfirmar(motivo.trim())}
           >
             {pendiente ? 'Aplicando…' : textoConfirmar}

@@ -1,0 +1,509 @@
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { Keyboard, Printer, ScanLine, Undo2 } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import { Link } from 'react-router-dom'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { useAuth } from '@/features/auth/auth-context'
+import { ApiError } from '@/lib/api'
+import { avisarError } from '@/lib/avisos'
+import { normalizarCodigoCosteo } from '@/lib/codigos-costeo'
+import { cn } from '@/lib/utils'
+import { mesApi } from './api'
+import { BotonCamara } from './components/boton-camara'
+import { TarjetaItem } from './components/tarjeta-item'
+import { imprimirCarteles, imprimirEtiquetas } from './imprimir'
+import type { Accion, LecturaCodigo, MovimientoPayload, Origen, ResumenLectura, Seleccion } from './types'
+import { claveBulto, conUnidad, guardarPreferencia, leerPreferencia, nuevoIdLectura, sePuedeMarcar, sonar, sumaTexto } from './utiles'
+
+type LecturaOrden = Exclude<LecturaCodigo, { tipo: 'ESTACION' }>
+
+/** Lo leído que todavía no se confirmó. */
+interface Pendiente {
+  datos: LecturaOrden
+  codigo: string
+  origen: Origen
+  idLectura: string
+  seleccion: Seleccion
+}
+
+interface Mensaje {
+  tono: 'bien' | 'aviso' | 'mal'
+  titulo: string
+  detalle?: string
+}
+
+type EnSesion = ResumenLectura & { hora: string }
+
+const PREF = { estacion: 'mes.estacion', accion: 'mes.accion', planta: 'mes.planta' }
+
+const TONOS: Record<Mensaje['tono'], string> = {
+  bien: 'border-emerald-600 bg-emerald-500/15',
+  aviso: 'border-amber-500 bg-amber-500/20',
+  mal: 'border-red-600 bg-red-500/15',
+}
+
+function seleccionInicial(datos: LecturaOrden): Seleccion {
+  const s: Seleccion = {}
+  for (const item of datos.items)
+    for (const b of item.bultos)
+      s[claveBulto(item.idLinea, b.idBulto)] = {
+        marcado: b.preseleccionado && sePuedeMarcar(datos.tipo, b.nivel),
+        cantidad: String(b.cantidad),
+      }
+  return s
+}
+
+export function EscanearPage() {
+  const { tienePermiso } = useAuth()
+  const queryClient = useQueryClient()
+  const { data: catalogos, error: errorCatalogos } = useQuery({
+    queryKey: ['produccion', 'catalogos'],
+    queryFn: mesApi.catalogos,
+  })
+
+  const [idEstacion, setIdEstacion] = useState<number | null>(() => Number(leerPreferencia(PREF.estacion)) || null)
+  const [accion, setAccion] = useState<Accion>(() => (leerPreferencia(PREF.accion) === 'SALIDA' ? 'SALIDA' : 'INGRESO'))
+  const [idArea, setIdArea] = useState<number | null>(() => Number(leerPreferencia(PREF.planta)) || null)
+  const [texto, setTexto] = useState('')
+  // En un equipo táctil el teclado en pantalla tapa media vista y el lector no
+  // lo necesita: se abre solo si se pide.
+  const [tactil] = useState(() => window.matchMedia('(pointer: coarse)').matches)
+  const [teclado, setTeclado] = useState(!tactil)
+  const [pendiente, setPendiente] = useState<Pendiente | null>(null)
+  const [motivo, setMotivo] = useState('')
+  const [mensaje, setMensaje] = useState<Mensaje | null>(null)
+  const [sesion, setSesion] = useState<EnSesion[]>([])
+  const [ocupado, setOcupado] = useState(false)
+
+  const campo = useRef<HTMLInputElement>(null)
+  const inicioTecleo = useRef(0)
+  const cola = useRef<Promise<void>>(Promise.resolve())
+
+  const estaciones = catalogos?.estaciones ?? []
+  const areas = catalogos?.areas ?? []
+  const estacion = estaciones.find((e) => e.idEstacion === idEstacion) ?? null
+  const area = areas.find((a) => a.idArea === idArea) ?? null
+  const faltaPlanta = areas.length > 0 && !area
+
+  // Lo que está seleccionado al momento de procesar cada lectura de la cola.
+  const ajustes = useRef({ idEstacion, accion })
+  ajustes.current = { idEstacion, accion }
+
+  const enfocar = () => campo.current?.focus({ preventScroll: true })
+
+  // Lo que escriba el lector va al campo aunque el foco se haya ido a un botón.
+  useEffect(() => {
+    function alTeclear(e: KeyboardEvent) {
+      const destino = e.target as HTMLElement
+      if (e.key.length !== 1 || e.ctrlKey || e.metaKey || e.altKey) return
+      if (destino.closest('input, textarea, select, [role="dialog"]')) return
+      enfocar()
+    }
+    window.addEventListener('keydown', alTeclear)
+    return () => window.removeEventListener('keydown', alTeclear)
+  }, [])
+
+  function decir(m: Mensaje) {
+    setMensaje(m)
+    sonar(m.tono)
+  }
+
+  function soltar() {
+    setPendiente(null)
+    setMotivo('')
+  }
+
+  function elegirEstacion(id: number | null) {
+    setIdEstacion(id)
+    ajustes.current = { ...ajustes.current, idEstacion: id }
+    guardarPreferencia(PREF.estacion, String(id ?? ''))
+    soltar()
+  }
+
+  function elegirAccion(a: Accion) {
+    setAccion(a)
+    ajustes.current = { ...ajustes.current, accion: a }
+    guardarPreferencia(PREF.accion, a)
+    soltar()
+    enfocar()
+  }
+
+  function elegirPlanta(id: number) {
+    setIdArea(id)
+    guardarPreferencia(PREF.planta, String(id))
+    enfocar()
+  }
+
+  async function registrar(p: Pendiente, movimientos: MovimientoPayload[], confirmar: boolean, textoMotivo: string) {
+    const { idEstacion: est, accion: acc } = ajustes.current
+    if (!est) return
+    try {
+      const r = await mesApi.registrar({
+        idLectura: p.idLectura,
+        accion: acc,
+        idEstacion: est,
+        idArea: area?.idArea ?? null,
+        codigoLeido: p.codigo.slice(0, 30),
+        origen: p.origen,
+        fechaEquipo: new Date().toISOString(),
+        motivo: textoMotivo.trim() || undefined,
+        confirmar,
+        movimientos,
+      })
+      const total = sumaTexto(r.movimientos.filter((m) => m.tipo !== 'SEPARACION'))
+      soltar()
+      setSesion((s) => [{ ...r, hora: new Date().toLocaleTimeString('es-GT', { hour12: false }) }, ...s].slice(0, 30))
+      decir({
+        tono: r.avisos.length > 0 ? 'aviso' : 'bien',
+        titulo: `${r.tipo === 'SALIDA' ? 'Salida de' : 'Ingreso a'} ${r.estacion}: ${total}`,
+        detalle: [...new Set(r.movimientos.map((m) => m.codigoLine))].join(', ') + (r.avisos.length ? ` · ${r.avisos.join(' · ')}` : ''),
+      })
+      queryClient.invalidateQueries({ queryKey: ['produccion', 'seguimiento'] })
+    } catch (e) {
+      if (e instanceof ApiError) {
+        // El servidor no escribió nada: un reintento es una lectura nueva.
+        setPendiente({ ...p, idLectura: nuevoIdLectura() })
+        decir({ tono: e.motivo === 'REQUIERE_CONFIRMACION' ? 'aviso' : 'mal', titulo: 'No se registró', detalle: e.message })
+      } else {
+        // Sin saber si llegó: se reintenta con el mismo id y no se duplica.
+        setPendiente(p)
+        decir({ tono: 'mal', titulo: 'Sin conexión', detalle: 'Revisá la red y tocá Confirmar otra vez: no se va a duplicar.' })
+      }
+    }
+  }
+
+  async function procesar(leido: string, origenLeido: Origen) {
+    let codigo = leido.trim().toUpperCase()
+    if (!codigo) return
+    let origen = origenLeido
+    // A mano se puede teclear solo el correlativo de la OP.
+    if (/^\d{1,6}$/.test(codigo)) {
+      codigo = normalizarCodigoCosteo(codigo, 'OP')
+      origen = 'TECLEO'
+    }
+    setOcupado(true)
+    try {
+      const { idEstacion: est, accion: acc } = ajustes.current
+      const datos = await mesApi.leer(codigo, est, acc)
+      if (datos.tipo === 'ESTACION') {
+        elegirEstacion(datos.estacion.idEstacion)
+        decir({ tono: 'bien', titulo: `Estación: ${datos.estacion.nombre}` })
+        return
+      }
+      const actual = estaciones.find((e) => e.idEstacion === est)
+      const nuevo: Pendiente = { datos, codigo, origen, idLectura: nuevoIdLectura(), seleccion: seleccionInicial(datos) }
+      setMotivo('')
+      const bultos = datos.items.flatMap((i) => i.bultos.map((b) => ({ item: i, b })))
+      if (datos.tipo === 'BULTO') {
+        const { item, b } = bultos[0]
+        if (b.nivel === 'BLOQUEADO') {
+          setPendiente(null)
+          decir({ tono: 'mal', titulo: `${b.codigo} · ${item.codigoLine}`, detalle: b.mensaje ?? undefined })
+          return
+        }
+        // Un bulto sin avisos se mueve al leerlo.
+        if (b.nivel === 'OK' && !actual?.requiereMotivo && !faltaPlanta) {
+          await registrar(nuevo, [{ idLinea: item.idLinea, idBulto: b.idBulto, cantidad: b.cantidad }], false, '')
+          return
+        }
+      }
+      setPendiente(nuevo)
+      const marcados = bultos.filter(({ item, b }) => nuevo.seleccion[claveBulto(item.idLinea, b.idBulto)].marcado)
+      const avisos = (datos.tipo === 'BULTO' ? bultos : marcados).filter(({ b }) => b.nivel !== 'OK')
+      if (!bultos.some(({ b }) => sePuedeMarcar(datos.tipo, b.nivel)))
+        decir({ tono: 'mal', titulo: `${datos.orden.codigo}: nada que mover aquí`, detalle: 'Mirá abajo el motivo de cada ítem.' })
+      else if (avisos.length > 0)
+        decir({ tono: 'aviso', titulo: `${datos.orden.codigo}: revisá los avisos y confirmá` })
+      else decir({ tono: 'bien', titulo: `${datos.orden.codigo} leída: confirmá` })
+    } catch (e) {
+      soltar()
+      decir({ tono: 'mal', titulo: codigo, detalle: e instanceof ApiError ? e.message : 'Sin conexión: volvé a leer.' })
+    } finally {
+      setOcupado(false)
+    }
+  }
+
+  /** En orden: la segunda lectura espera a que termine la primera. */
+  function encolar(leido: string, origen: Origen) {
+    cola.current = cola.current.then(() => procesar(leido, origen))
+  }
+
+  function enviar(e: React.FormEvent) {
+    e.preventDefault()
+    const leido = texto
+    if (!leido.trim()) return
+    setTexto('')
+    // Un lector escribe decenas de caracteres por segundo; una persona no.
+    const porCaracter = (performance.now() - inicioTecleo.current) / leido.length
+    const origen: Origen = leido.length >= 4 && porCaracter < 45 ? 'LECTOR' : 'TECLEO'
+    encolar(leido, origen)
+  }
+
+  const elegidos = pendiente
+    ? pendiente.datos.items.flatMap((item) =>
+        item.bultos
+          .filter((b) => pendiente.seleccion[claveBulto(item.idLinea, b.idBulto)]?.marcado)
+          .map((b) => ({ item, b, cantidad: Number(pendiente.seleccion[claveBulto(item.idLinea, b.idBulto)].cantidad) })),
+      )
+    : []
+  const cantidadesBien = elegidos.every((x) => Number.isInteger(x.cantidad) && x.cantidad >= 1 && x.cantidad <= x.b.cantidad)
+  const conAvisos = elegidos.some((x) => x.b.nivel !== 'OK')
+  const total = sumaTexto(elegidos.map((x) => ({ cantidad: Number.isFinite(x.cantidad) ? x.cantidad : 0, unidad: x.item.unidad })))
+  const faltaMotivo = !!estacion?.requiereMotivo && motivo.trim().length < 3
+  const impedimento = !estacion
+    ? 'Elegí la estación'
+    : faltaPlanta
+      ? 'Elegí la planta'
+      : faltaMotivo
+        ? 'Escribí el motivo'
+        : elegidos.length === 0
+          ? 'Marcá al menos un ítem'
+          : !cantidadesBien
+            ? 'Revisá las cantidades'
+            : null
+
+  async function confirmar() {
+    if (!pendiente || impedimento || ocupado) return
+    setOcupado(true)
+    await registrar(
+      pendiente,
+      elegidos.map((x) => ({ idLinea: x.item.idLinea, idBulto: x.b.idBulto, cantidad: x.cantidad })),
+      conAvisos,
+      motivo,
+    )
+    setOcupado(false)
+    enfocar()
+  }
+
+  const ultima = sesion.find((s) => !s.anulada)
+
+  async function deshacer() {
+    if (!ultima || ocupado) return
+    setOcupado(true)
+    try {
+      await mesApi.anular(ultima.idLectura, 'Deshecha desde Escanear por quien la registró')
+      setSesion((s) => s.map((x) => (x.idLectura === ultima.idLectura ? { ...x, anulada: true } : x)))
+      soltar()
+      decir({ tono: 'bien', titulo: 'Lectura deshecha', detalle: `${ultima.movimientos[0]?.codigoLine ?? ''} · ${ultima.estacion}` })
+      queryClient.invalidateQueries({ queryKey: ['produccion', 'seguimiento'] })
+    } catch (e) {
+      decir({ tono: 'mal', titulo: 'No se pudo deshacer', detalle: e instanceof ApiError ? e.message : 'Sin conexión' })
+    } finally {
+      setOcupado(false)
+      enfocar()
+    }
+  }
+
+  const etiquetas = ultima?.etiquetas ?? []
+  const padres = estaciones.filter((e) => !e.idEstacionPadre)
+
+  return (
+    <div className="mx-auto max-w-2xl space-y-3 p-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h1 className="text-lg font-bold text-ink">Escanear</h1>
+        <div className="flex flex-wrap gap-2">
+          {tienePermiso('produccion.configurar') && (
+            <Button variant="outline" size="sm" onClick={() => imprimirCarteles(estaciones).catch(() => avisarError('No se pudieron generar los carteles'))}>
+              <Printer /> Carteles de estación
+            </Button>
+          )}
+          <Button asChild variant="outline" size="sm">
+            <Link to="/produccion/seguimiento">Seguimiento de OP</Link>
+          </Button>
+        </div>
+      </div>
+
+      {errorCatalogos && <p className="text-sm text-red-600">No se pudo cargar el catálogo de estaciones.</p>}
+
+      <div className="space-y-2 rounded-xl border border-border bg-card p-3">
+        <label className="block text-xs font-semibold text-ink-muted" htmlFor="mes-estacion">
+          Estación
+        </label>
+        <select
+          id="mes-estacion"
+          value={idEstacion ?? ''}
+          onChange={(e) => {
+            elegirEstacion(Number(e.target.value) || null)
+            enfocar()
+          }}
+          className="h-11 w-full rounded-lg border border-input bg-background px-3 text-base font-semibold text-ink"
+        >
+          <option value="">Elegí o escaneá la estación…</option>
+          {padres.map((p) => {
+            const hijas = estaciones.filter((h) => h.idEstacionPadre === p.idEstacion)
+            return hijas.length === 0 ? (
+              <option key={p.idEstacion} value={p.idEstacion}>
+                {p.nombre}
+              </option>
+            ) : (
+              <optgroup key={p.idEstacion} label={p.nombre}>
+                <option value={p.idEstacion}>{p.nombre}</option>
+                {hijas.map((h) => (
+                  <option key={h.idEstacion} value={h.idEstacion}>
+                    {h.nombre}
+                  </option>
+                ))}
+              </optgroup>
+            )
+          })}
+        </select>
+        <div className="flex flex-wrap gap-2">
+          <div className="flex min-w-[200px] flex-1 gap-1" role="group" aria-label="Acción">
+            {(['INGRESO', 'SALIDA'] as const).map((a) => (
+              <Button key={a} variant={accion === a ? 'default' : 'outline'} aria-pressed={accion === a} className="h-11 flex-1 text-base" onClick={() => elegirAccion(a)}>
+                {a === 'INGRESO' ? 'Ingreso' : 'Salida'}
+              </Button>
+            ))}
+          </div>
+          {areas.length > 0 && (
+            <div className={cn('flex gap-1 rounded-lg', faltaPlanta && 'ring-2 ring-amber-500')} role="group" aria-label="Planta">
+              {areas.map((a) => (
+                <Button key={a.idArea} variant={idArea === a.idArea ? 'default' : 'outline'} aria-pressed={idArea === a.idArea} title={a.nombre} className="h-11 min-w-16 text-base" onClick={() => elegirPlanta(a.idArea)}>
+                  {a.codigo}
+                </Button>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+
+      <form onSubmit={enviar} className="flex gap-2">
+        <div className="relative min-w-0 flex-1">
+          <ScanLine className="pointer-events-none absolute top-1/2 left-3 size-5 -translate-y-1/2 text-ink-faint" />
+          <Input
+            ref={campo}
+            value={texto}
+            onChange={(e) => {
+              if (!texto) inicioTecleo.current = performance.now()
+              setTexto(e.target.value)
+            }}
+            inputMode={teclado ? 'text' : 'none'}
+            autoFocus
+            autoComplete="off"
+            autoCapitalize="characters"
+            spellCheck={false}
+            enterKeyHint="go"
+            aria-label="Código leído"
+            placeholder="QR u OP"
+            className="h-12 pl-11 font-mono text-lg"
+          />
+        </div>
+        <Button
+          type="button"
+          variant={teclado ? 'default' : 'outline'}
+          aria-pressed={teclado}
+          aria-label="Teclado en pantalla"
+          className="size-12"
+          onClick={() => {
+            setTeclado((v) => !v)
+            campo.current?.blur()
+            setTimeout(enfocar, 50)
+          }}
+        >
+          <Keyboard className="size-5" />
+        </Button>
+        {texto.trim() ? (
+          <Button key="leer" type="submit" className="h-12 px-4">
+            Leer
+          </Button>
+        ) : (
+          <BotonCamara
+            key="camara"
+            onLeido={(leido) => encolar(leido, 'CAMARA')}
+            onFallo={(detalle) => decir({ tono: 'mal', titulo: 'No se leyó el QR', detalle })}
+          />
+        )}
+      </form>
+      {tactil && (
+        <p className="text-xs text-ink-faint">
+          Tocá <b>Cámara</b> para leer un QR (estación, OP o bulto). Para escribir la OP, tocá el ícono del teclado.
+        </p>
+      )}
+
+      <div aria-live="assertive">
+        {ocupado ? (
+          <div className="rounded-xl border-2 border-border bg-card p-3 text-sm text-ink-muted">Procesando…</div>
+        ) : (
+          mensaje && (
+            <div className={cn('rounded-xl border-2 p-3', TONOS[mensaje.tono])}>
+              <div className="text-base font-bold break-words text-ink">{mensaje.titulo}</div>
+              {mensaje.detalle && <div className="mt-0.5 text-sm break-words text-ink">{mensaje.detalle}</div>}
+            </div>
+          )
+        )}
+      </div>
+
+      {pendiente && (
+        <section className="space-y-2">
+          <div className="text-sm text-ink-muted">
+            <b className="text-ink">{pendiente.datos.orden.codigo}</b> · {pendiente.datos.orden.cliente ?? 'Sin cliente'}
+            {pendiente.datos.orden.ordenCompra && ` · OC ${pendiente.datos.orden.ordenCompra}`}
+          </div>
+          {pendiente.datos.items.map((item) => (
+            <TarjetaItem
+              key={item.idLinea}
+              item={item}
+              tipo={pendiente.datos.tipo}
+              seleccion={pendiente.seleccion}
+              onCambiar={(clave, valor) =>
+                setPendiente((p) => p && { ...p, seleccion: { ...p.seleccion, [clave]: valor } })
+              }
+            />
+          ))}
+          {estacion?.requiereMotivo && (
+            <Input value={motivo} onChange={(e) => setMotivo(e.target.value)} inputMode="text" maxLength={300} placeholder={`Motivo de ${estacion.nombre} (obligatorio)`} aria-label="Motivo" className="h-11" />
+          )}
+          <div className="sticky bottom-0 z-10 flex gap-2 border-t border-border bg-surface-paper py-2">
+            <Button variant="outline" className="h-12" onClick={() => { soltar(); setMensaje(null); enfocar() }} disabled={ocupado}>
+              Cancelar
+            </Button>
+            <Button
+              className={cn('h-12 min-w-0 flex-1 text-base whitespace-normal', conAvisos && !impedimento && 'bg-amber-600 text-white hover:bg-amber-700')}
+              disabled={!!impedimento || ocupado}
+              onClick={confirmar}
+            >
+              {impedimento ?? `${conAvisos ? 'Confirmar con avisos' : 'Confirmar'} (${total})`}
+            </Button>
+          </div>
+        </section>
+      )}
+
+      {etiquetas.length > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border-2 border-accent-brand bg-accent-brand-soft p-3">
+          <div className="text-sm text-ink">
+            Se separó {etiquetas.map((e) => `${e.codigo} (${conUnidad(e.cantidad, e.unidad)})`).join(', ')}: pegale la etiqueta.
+          </div>
+          <Button onClick={() => imprimirEtiquetas(etiquetas).catch(() => avisarError('No se pudo generar la etiqueta'))}>
+            <Printer /> Imprimir etiqueta
+          </Button>
+        </div>
+      )}
+
+      {sesion.length > 0 && (
+        <section className="rounded-xl border border-border bg-card p-3">
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-sm font-bold text-ink">
+              En esta sesión: {sesion.filter((s) => !s.anulada).length} lectura(s)
+            </h2>
+            <Button variant="outline" size="sm" onClick={deshacer} disabled={!ultima || ocupado}>
+              <Undo2 /> Deshacer la última
+            </Button>
+          </div>
+          <ul className="divide-y divide-border text-sm">
+            {sesion.map((s) => (
+              <li key={s.idLectura} className={cn('flex flex-wrap items-baseline gap-x-2 py-1.5', s.anulada && 'text-ink-faint line-through')}>
+                <span className="font-mono text-xs">{s.hora}</span>
+                <b>{s.tipo === 'SALIDA' ? 'Salida' : 'Ingreso'}</b>
+                <span>{s.estacion}</span>
+                <span className="min-w-0 flex-1 text-ink-muted">
+                  {s.movimientos.filter((m) => m.tipo !== 'SEPARACION').map((m) => `${m.codigoLine} (${conUnidad(m.cantidad, m.unidad)})`).join(', ')}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+    </div>
+  )
+}

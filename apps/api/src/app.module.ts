@@ -19,6 +19,7 @@ import { CosteoRollosModule } from './modules/costeo-rollos/costeo-rollos.module
 import { CosteoReportesModule } from './modules/costeo-reportes/costeo-reportes.module';
 import { EmpresasModule } from './modules/empresas/empresas.module';
 import { MonedasModule } from './modules/monedas/monedas.module';
+import { ProduccionMesModule } from './modules/produccion-mes/produccion-mes.module';
 import { CotizacionesModule } from './modules/recetas-cotizaciones/cotizaciones.module';
 import { DesarrollosModule } from './modules/recetas-desarrollos/desarrollos.module';
 import { InsumosModule } from './modules/inventario-insumos/insumos.module';
@@ -59,6 +60,7 @@ import { PrismaModule } from './prisma/prisma.module';
     CosteoEstandarModule,
     CosteoFacturacionModule,
     CosteoMaterialesModule,
+    ProduccionMesModule,
     BiModule,
   ],
   controllers: [AppController],

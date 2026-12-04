@@ -1,0 +1,879 @@
+import { randomUUID } from 'node:crypto';
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  Injectable,
+  InternalServerErrorException,
+  NotFoundException,
+} from '@nestjs/common';
+import { Prisma } from '@prisma/client';
+import { contextoActual } from '../../common/contexto-peticion';
+import { codigoBulto } from '../../common/mes-codigos';
+import { recalcularExportacion } from '../../common/mes-exportacion';
+import {
+  Evaluacion,
+  EstadoBulto,
+  evaluarIngreso,
+  evaluarSalida,
+} from '../../common/mes-secuencia';
+import { PrismaService } from '../../prisma/prisma.service';
+import { AuditoriaService } from '../auditoria/auditoria.service';
+import {
+  AjustarBultoDto,
+  RegistrarLecturaDto,
+  UnirBultosDto,
+} from './dto/mes.dto';
+import {
+  BultoFila,
+  bultosVivos,
+  cantidadDeLinea,
+  cargarSecuencia,
+  INCLUDE_LINEA,
+  LineaMes,
+  rutaDeLinea,
+} from './mes-datos';
+
+type Tx = Prisma.TransactionClient;
+
+interface Actor {
+  idUsuario: number;
+  idEmpresa: number;
+}
+
+/** Lo que se le va a hacer a un bulto (o a lo "por iniciar" de un ítem). */
+interface Paso {
+  linea: LineaMes;
+  /** null: todavía no existe en la base. */
+  bulto: BultoFila | null;
+  disponible: number;
+  cantidad: number;
+  evaluacion: Evaluacion;
+}
+
+/** Estados de una reposición que todavía no salió de bodega. */
+const REPOSICION_SIN_ENTREGAR = [
+  'EN_VALIDACION',
+  'DEVUELTA',
+  'POR_IMPRIMIR',
+  'POR_DESPACHAR',
+  'POR_RECOGER',
+];
+
+@Injectable()
+export class MesMovimientosService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly auditoria: AuditoriaService,
+  ) {}
+
+  // ── Ingreso y salida ───────────────────────────────────────────────────────
+
+  async registrar(dto: RegistrarLecturaDto, actor: Actor) {
+    try {
+      const avisos = await this.prisma.$transaction(
+        (tx) => this.registrarEnTx(tx, dto, actor),
+        { timeout: 30_000 },
+      );
+      return this.resumen(dto.idLectura, actor, avisos);
+    } catch (e) {
+      // La misma lectura llegando dos veces a la vez: la primera ya quedó.
+      if (esUnicidad(e)) return this.resumen(dto.idLectura, actor, []);
+      throw e;
+    }
+  }
+
+  private async registrarEnTx(
+    tx: Tx,
+    dto: RegistrarLecturaDto,
+    actor: Actor,
+  ): Promise<string[]> {
+    const estacion = await tx.estacion.findUnique({
+      where: { idEstacion: dto.idEstacion },
+    });
+    if (!estacion || !estacion.activa)
+      throw new BadRequestException('La estación no existe o está retirada');
+    const idArea = await this.resolverArea(tx, dto.idArea, actor.idEmpresa);
+    const motivo = dto.motivo?.trim() || null;
+    if (estacion.requiereMotivo && !motivo)
+      throw new BadRequestException(`${estacion.nombre} exige un motivo`);
+
+    const idsLinea = [...new Set(dto.movimientos.map((m) => m.idLinea))];
+    await this.bloquearLineas(tx, idsLinea, actor.idEmpresa);
+    if (await this.yaRegistrada(tx, dto.idLectura, actor)) return [];
+
+    let lineas = await this.cargarLineas(tx, idsLinea);
+    for (const linea of lineas.values())
+      await this.reconciliar(tx, linea, actor);
+    lineas = await this.cargarLineas(tx, idsLinea);
+
+    const secuencia = await cargarSecuencia(tx);
+    const destino = secuencia.estaciones.get(estacion.idEstacion)!;
+    const usados = new Set<string>();
+    const pasos: Paso[] = dto.movimientos.map((m) => {
+      const linea = lineas.get(m.idLinea)!;
+      const vivos = bultosVivos(linea.bultos);
+      let bulto: BultoFila | null = null;
+      if (m.idBulto != null) {
+        bulto = vivos.find((b) => b.idBulto === m.idBulto) ?? null;
+        if (!bulto)
+          throw new ConflictException(
+            `${linea.codigoLine}: el bulto ${codigoBulto(m.idBulto)} ya cambió. Volvé a leer.`,
+          );
+      } else if (vivos.length > 0) {
+        bulto = vivos.find((b) => b.estado === 'POR_INICIAR') ?? null;
+        if (!bulto)
+          throw new ConflictException(
+            `${linea.codigoLine}: ya no tiene nada por iniciar. Volvé a leer.`,
+          );
+      }
+      const clave = `${m.idLinea}:${bulto?.idBulto ?? 'nuevo'}`;
+      if (usados.has(clave))
+        throw new BadRequestException(
+          `${linea.codigoLine}: el mismo bulto viene dos veces`,
+        );
+      usados.add(clave);
+      const disponible = bulto
+        ? bulto.cantidad
+        : cantidadDeLinea(linea).cantidad;
+      if (disponible === 0)
+        throw new BadRequestException(
+          `${linea.codigoLine}: el ítem no tiene cantidad`,
+        );
+      if (m.cantidad > disponible)
+        throw new ConflictException(
+          `${linea.codigoLine}: pedís mover ${m.cantidad} y el bulto tiene ${disponible}. Volvé a leer.`,
+        );
+      const actual = {
+        estado: (bulto?.estado ?? 'POR_INICIAR') as EstadoBulto,
+        idEstacion: bulto?.idEstacion ?? null,
+        idEstacionRuta: bulto?.idEstacionRuta ?? null,
+      };
+      const evaluacion =
+        dto.accion === 'SALIDA'
+          ? evaluarSalida(actual, destino)
+          : evaluarIngreso(actual, destino, rutaDeLinea(linea), secuencia);
+      return { linea, bulto, disponible, cantidad: m.cantidad, evaluacion };
+    });
+
+    const conNivel = (niveles: string[]) =>
+      pasos
+        .filter((p) => niveles.includes(p.evaluacion.nivel))
+        .map((p) => `${p.linea.codigoLine}: ${p.evaluacion.mensaje}`);
+    const bloqueos = conNivel(['BLOQUEADO']);
+    if (bloqueos.length > 0)
+      throw new ConflictException({
+        message: bloqueos.join(' · '),
+        motivo: 'BLOQUEADO',
+      });
+    const porConfirmar = conNivel(['AVISO', 'FUERA_RUTA']);
+    if (porConfirmar.length > 0 && !dto.confirmar)
+      throw new ConflictException({
+        message: porConfirmar.join(' · '),
+        motivo: 'REQUIERE_CONFIRMACION',
+      });
+
+    const avisos = await this.avisosDeReposicion(
+      tx,
+      pasos,
+      destino.codigo,
+      dto,
+    );
+
+    await tx.lectura.create({
+      data: {
+        idLectura: dto.idLectura,
+        idEmpresa: actor.idEmpresa,
+        tipo: dto.accion,
+        idEstacion: estacion.idEstacion,
+        idArea,
+        codigoLeido: dto.codigoLeido?.trim().toUpperCase() || null,
+        origen: dto.origen,
+        fechaEquipo: dto.fechaEquipo ? new Date(dto.fechaEquipo) : null,
+        motivo,
+        dispositivo: contextoActual().userAgent?.slice(0, 300) ?? null,
+        creadoPor: actor.idUsuario,
+      },
+    });
+
+    const estadoNuevo: EstadoBulto =
+      dto.accion === 'SALIDA'
+        ? 'TERMINADO'
+        : estacion.marcaExportacion
+          ? 'EXPORTADO'
+          : 'EN_PROCESO';
+    for (const p of pasos)
+      await this.aplicarPaso(tx, p, {
+        idLectura: dto.idLectura,
+        accion: dto.accion,
+        idEstacion: estacion.idEstacion,
+        estadoNuevo,
+        actor,
+      });
+
+    await this.verificarCantidades(tx, idsLinea);
+    await recalcularExportacion(tx, idsLinea);
+    return avisos;
+  }
+
+  private async aplicarPaso(
+    tx: Tx,
+    p: Paso,
+    d: {
+      idLectura: string;
+      accion: 'INGRESO' | 'SALIDA';
+      idEstacion: number;
+      estadoNuevo: EstadoBulto;
+      actor: Actor;
+    },
+  ) {
+    const parcial = p.cantidad < p.disponible;
+    const destino = {
+      estado: d.estadoNuevo,
+      idEstacion: d.idEstacion,
+      idEstacionRuta: p.evaluacion.idEstacionRuta,
+      desde: new Date(),
+    };
+    const nota = p.evaluacion.nivel === 'OK' ? null : p.evaluacion.mensaje;
+    const base = {
+      idEmpresa: d.actor.idEmpresa,
+      idLineaProduccion: p.linea.idLineaProduccion,
+      creadoPor: d.actor.idUsuario,
+    };
+    const movido = {
+      idLectura: d.idLectura,
+      tipo: d.accion,
+      cantidad: p.cantidad,
+      fueraSecuencia: p.evaluacion.nivel !== 'OK',
+      nota: nota?.slice(0, 200) ?? null,
+      despuesCantidad: p.cantidad,
+      despuesEstado: d.estadoNuevo,
+    };
+
+    if (!parcial) {
+      if (p.bulto) {
+        await tx.bulto.update({
+          where: { idBulto: p.bulto.idBulto },
+          data: destino,
+        });
+        await tx.movimiento.create({
+          data: { ...movido, ...foto(p.bulto), idBulto: p.bulto.idBulto },
+        });
+      } else {
+        const creado = await tx.bulto.create({
+          data: { ...base, ...destino, cantidad: p.cantidad },
+        });
+        await tx.movimiento.create({
+          data: { ...movido, idBulto: creado.idBulto },
+        });
+      }
+      return;
+    }
+
+    // Parcial: el original se queda con el resto donde estaba y sale uno nuevo.
+    const resto = p.disponible - p.cantidad;
+    const origen = p.bulto
+      ? await tx.bulto.update({
+          where: { idBulto: p.bulto.idBulto },
+          data: { cantidad: resto },
+        })
+      : await tx.bulto.create({
+          data: { ...base, cantidad: resto, estado: 'POR_INICIAR' },
+        });
+    await tx.movimiento.create({
+      data: {
+        idLectura: d.idLectura,
+        idBulto: origen.idBulto,
+        tipo: 'SEPARACION',
+        cantidad: p.cantidad,
+        despuesCantidad: resto,
+        despuesEstado: origen.estado,
+        ...(p.bulto ? foto(p.bulto) : {}),
+      },
+    });
+    const nuevo = await tx.bulto.create({
+      data: {
+        ...base,
+        ...destino,
+        cantidad: p.cantidad,
+        idBultoOrigen: origen.idBulto,
+      },
+    });
+    await tx.movimiento.create({ data: { ...movido, idBulto: nuevo.idBulto } });
+  }
+
+  /**
+   * Si la cantidad del ítem cambió después de su primera lectura (D-12): lo que
+   * subió entra "por iniciar" y lo que bajó se descuenta de lo "por iniciar". Si
+   * no alcanza, alguien de supervisión tiene que decir de dónde sobra.
+   */
+  private async reconciliar(tx: Tx, linea: LineaMes, actor: Actor) {
+    const vivos = bultosVivos(linea.bultos);
+    if (vivos.length === 0) return;
+    const { cantidad } = cantidadDeLinea(linea);
+    let diferencia = cantidad - vivos.reduce((s, b) => s + b.cantidad, 0);
+    if (diferencia === 0) return;
+
+    const porIniciar = vivos
+      .filter((b) => b.estado === 'POR_INICIAR')
+      .sort((a, b) => b.idBulto - a.idBulto);
+    if (
+      diferencia < 0 &&
+      porIniciar.reduce((s, b) => s + b.cantidad, 0) < -diferencia
+    )
+      throw new ConflictException({
+        message: `${linea.codigoLine}: la cantidad del ítem bajó y en el MES sobran ${-diferencia} que ya están en proceso. Supervisión debe ajustar los bultos en el seguimiento de la OP.`,
+        motivo: 'DESCUADRE',
+      });
+
+    const idLectura = randomUUID();
+    await tx.lectura.create({
+      data: {
+        idLectura,
+        idEmpresa: actor.idEmpresa,
+        tipo: 'AJUSTE',
+        origen: 'AUTOMATICO',
+        motivo:
+          diferencia > 0
+            ? 'La cantidad del ítem aumentó'
+            : 'La cantidad del ítem bajó',
+        creadoPor: actor.idUsuario,
+      },
+    });
+
+    if (diferencia > 0) {
+      const destino = porIniciar[0];
+      if (destino) {
+        await tx.bulto.update({
+          where: { idBulto: destino.idBulto },
+          data: { cantidad: destino.cantidad + diferencia },
+        });
+        await tx.movimiento.create({
+          data: {
+            idLectura,
+            idBulto: destino.idBulto,
+            tipo: 'AJUSTE',
+            cantidad: diferencia,
+            despuesCantidad: destino.cantidad + diferencia,
+            despuesEstado: 'POR_INICIAR',
+            ...foto(destino),
+          },
+        });
+      } else {
+        const creado = await tx.bulto.create({
+          data: {
+            idEmpresa: actor.idEmpresa,
+            idLineaProduccion: linea.idLineaProduccion,
+            cantidad: diferencia,
+            estado: 'POR_INICIAR',
+            creadoPor: actor.idUsuario,
+          },
+        });
+        await tx.movimiento.create({
+          data: {
+            idLectura,
+            idBulto: creado.idBulto,
+            tipo: 'AJUSTE',
+            cantidad: diferencia,
+            despuesCantidad: diferencia,
+            despuesEstado: 'POR_INICIAR',
+          },
+        });
+      }
+      return;
+    }
+
+    for (const b of porIniciar) {
+      if (diferencia === 0) break;
+      const quita = Math.min(b.cantidad, -diferencia);
+      await this.reducir(tx, b, b.cantidad - quita, idLectura);
+      diferencia += quita;
+    }
+  }
+
+  private async reducir(
+    tx: Tx,
+    bulto: BultoFila,
+    queda: number,
+    idLectura: string,
+  ) {
+    const estado = queda === 0 ? 'ANULADO' : bulto.estado;
+    await tx.bulto.update({
+      where: { idBulto: bulto.idBulto },
+      data: { cantidad: queda, estado },
+    });
+    await tx.movimiento.create({
+      data: {
+        idLectura,
+        idBulto: bulto.idBulto,
+        tipo: 'AJUSTE',
+        cantidad: bulto.cantidad - queda,
+        despuesCantidad: queda,
+        despuesEstado: estado,
+        ...foto(bulto),
+      },
+    });
+  }
+
+  /** Aviso, no bloqueo: sale de Reposiciones con reposiciones sin entregar. */
+  private async avisosDeReposicion(
+    tx: Tx,
+    pasos: Paso[],
+    codigoDestino: string,
+    dto: RegistrarLecturaDto,
+  ): Promise<string[]> {
+    const reposiciones = await tx.estacion.findUnique({
+      where: { codigo: 'REP' },
+      select: { idEstacion: true },
+    });
+    if (!reposiciones) return [];
+    const salen = pasos.filter((p) =>
+      dto.accion === 'SALIDA'
+        ? codigoDestino === 'REP'
+        : p.bulto?.idEstacion === reposiciones.idEstacion,
+    );
+    if (salen.length === 0) return [];
+    const pendientes = await tx.reposicionPrenda.findMany({
+      where: {
+        idLineaProduccion: {
+          in: salen.map((p) => p.linea.idLineaProduccion),
+        },
+        reposicion: {
+          anuladoEn: null,
+          estado: { in: REPOSICION_SIN_ENTREGAR },
+        },
+      },
+      select: {
+        idLineaProduccion: true,
+        reposicion: { select: { codigoRepo: true } },
+      },
+    });
+    const porLinea = new Map<number, Set<string>>();
+    for (const p of pendientes) {
+      const set = porLinea.get(p.idLineaProduccion!) ?? new Set<string>();
+      set.add(p.reposicion.codigoRepo);
+      porLinea.set(p.idLineaProduccion!, set);
+    }
+    return salen.flatMap((p) => {
+      const repos = porLinea.get(p.linea.idLineaProduccion);
+      return repos
+        ? [
+            `${p.linea.codigoLine} salió de Reposiciones con ${[...repos].join(', ')} sin entregar`,
+          ]
+        : [];
+    });
+  }
+
+  // ── Anular ────────────────────────────────────────────────────────────────
+
+  async anular(
+    idLectura: string,
+    motivo: string,
+    actor: Actor,
+    puedeAjenas: boolean,
+  ) {
+    const lectura = await this.prisma.lectura.findFirst({
+      where: { idLectura, idEmpresa: actor.idEmpresa },
+      include: {
+        estacion: { select: { nombre: true } },
+        movimientos: {
+          include: { bulto: { select: { idLineaProduccion: true } } },
+        },
+      },
+    });
+    if (!lectura) throw new NotFoundException('Esa lectura no existe');
+    if (lectura.anuladaEn)
+      throw new ConflictException('Esa lectura ya está anulada');
+    if (lectura.origen === 'AUTOMATICO')
+      throw new BadRequestException('Un ajuste automático no se anula');
+    if (lectura.creadoPor !== actor.idUsuario && !puedeAjenas)
+      throw new ForbiddenException(
+        'La registró otra persona: pedile a supervisión que la anule',
+      );
+    const idsLinea = [
+      ...new Set(lectura.movimientos.map((m) => m.bulto.idLineaProduccion)),
+    ];
+
+    await this.prisma.$transaction(async (tx) => {
+      await this.bloquearLineas(tx, idsLinea, actor.idEmpresa);
+      const vigente = await tx.lectura.findFirst({
+        where: { idLectura, anuladaEn: null },
+        select: { idLectura: true },
+      });
+      if (!vigente) throw new ConflictException('Esa lectura ya está anulada');
+      // Solo lo último de cada bulto: deshacer en el medio dejaría su historia
+      // contando prendas que ya están en otro lado.
+      for (const m of lectura.movimientos) {
+        const posterior = await tx.movimiento.findFirst({
+          where: {
+            idBulto: m.idBulto,
+            idMovimiento: { gt: m.idMovimiento },
+            idLectura: { not: idLectura },
+            lectura: { anuladaEn: null },
+          },
+          select: { idMovimiento: true },
+        });
+        if (posterior)
+          throw new ConflictException(
+            `El bulto ${codigoBulto(m.idBulto)} tiene movimientos posteriores: anulá primero esos`,
+          );
+      }
+      for (const m of lectura.movimientos)
+        await tx.bulto.update({
+          where: { idBulto: m.idBulto },
+          data:
+            m.antesEstado === null
+              ? { cantidad: 0, estado: 'ANULADO' }
+              : {
+                  cantidad: m.antesCantidad!,
+                  estado: m.antesEstado,
+                  idEstacion: m.antesIdEstacion,
+                  idEstacionRuta: m.antesIdEstacionRuta,
+                  desde: m.antesDesde!,
+                },
+        });
+      await tx.lectura.update({
+        where: { idLectura },
+        data: {
+          anuladaEn: new Date(),
+          anuladaPor: actor.idUsuario,
+          motivoAnulacion: motivo.trim(),
+        },
+      });
+      await recalcularExportacion(tx, idsLinea);
+    });
+
+    await this.auditoria.registrar({
+      idUsuario: actor.idUsuario,
+      idEmpresa: actor.idEmpresa,
+      entidad: 'produccion.lectura',
+      idEntidad: idLectura,
+      accion: 'UPDATE',
+      datosNuevos: {
+        anulada: true,
+        tipo: lectura.tipo,
+        estacion: lectura.estacion?.nombre ?? null,
+        bultos: lectura.movimientos.length,
+        motivo: motivo.trim(),
+      },
+    });
+    return { anulada: true };
+  }
+
+  // ── Unir ──────────────────────────────────────────────────────────────────
+
+  async unir(dto: UnirBultosDto, actor: Actor) {
+    const ids = [...new Set(dto.idBultos)].filter(
+      (id) => id !== dto.idBultoDestino,
+    );
+    if (ids.length === 0)
+      throw new BadRequestException('Elegí al menos otro bulto para unir');
+    const idLinea = await this.lineaDeBulto(dto.idBultoDestino, actor);
+
+    await this.prisma.$transaction(async (tx) => {
+      await this.bloquearLineas(tx, [idLinea], actor.idEmpresa);
+      if (await this.yaRegistrada(tx, dto.idLectura, actor)) return;
+      const linea = (await this.cargarLineas(tx, [idLinea])).get(idLinea)!;
+      const vivos = bultosVivos(linea.bultos);
+      const buscar = (id: number) => {
+        const b = vivos.find((x) => x.idBulto === id);
+        if (!b)
+          throw new ConflictException(
+            `El bulto ${codigoBulto(id)} no es de ese ítem o ya no existe`,
+          );
+        return b;
+      };
+      const destino = buscar(dto.idBultoDestino);
+      const otros = ids.map(buscar);
+      const distinto = otros.find(
+        (b) =>
+          b.estado !== destino.estado || b.idEstacion !== destino.idEstacion,
+      );
+      if (distinto)
+        throw new ConflictException(
+          `${codigoBulto(distinto.idBulto)} y ${codigoBulto(destino.idBulto)} no están en el mismo lugar: solo se unen bultos de la misma estación y estado`,
+        );
+
+      await tx.lectura.create({
+        data: {
+          idLectura: dto.idLectura,
+          idEmpresa: actor.idEmpresa,
+          tipo: 'UNION',
+          idEstacion: destino.idEstacion,
+          origen: 'PANTALLA',
+          dispositivo: contextoActual().userAgent?.slice(0, 300) ?? null,
+          creadoPor: actor.idUsuario,
+        },
+      });
+      const suma = otros.reduce((s, b) => s + b.cantidad, 0);
+      await tx.bulto.update({
+        where: { idBulto: destino.idBulto },
+        data: { cantidad: destino.cantidad + suma },
+      });
+      await tx.movimiento.create({
+        data: {
+          idLectura: dto.idLectura,
+          idBulto: destino.idBulto,
+          tipo: 'UNION',
+          cantidad: suma,
+          nota: `Se le unió ${otros.map((b) => codigoBulto(b.idBulto)).join(', ')}`.slice(
+            0,
+            200,
+          ),
+          despuesCantidad: destino.cantidad + suma,
+          despuesEstado: destino.estado,
+          ...foto(destino),
+        },
+      });
+      for (const b of otros) {
+        await tx.bulto.update({
+          where: { idBulto: b.idBulto },
+          data: { cantidad: 0, estado: 'UNIDO' },
+        });
+        await tx.movimiento.create({
+          data: {
+            idLectura: dto.idLectura,
+            idBulto: b.idBulto,
+            tipo: 'UNION',
+            cantidad: b.cantidad,
+            nota: `Se unió a ${codigoBulto(destino.idBulto)}`,
+            despuesCantidad: 0,
+            despuesEstado: 'UNIDO',
+            ...foto(b),
+          },
+        });
+      }
+      // Unir no cambia la suma, así que no hay nada que cuadrar (puede quedar un
+      // descuadre previo, que se resuelve ajustando).
+      await recalcularExportacion(tx, [idLinea]);
+    });
+    return this.resumen(dto.idLectura, actor, []);
+  }
+
+  // ── Ajustar (supervisión) ─────────────────────────────────────────────────
+
+  async ajustar(idBulto: number, dto: AjustarBultoDto, actor: Actor) {
+    const idLinea = await this.lineaDeBulto(idBulto, actor);
+    let antes = 0;
+    await this.prisma.$transaction(async (tx) => {
+      await this.bloquearLineas(tx, [idLinea], actor.idEmpresa);
+      if (await this.yaRegistrada(tx, dto.idLectura, actor)) return;
+      const linea = (await this.cargarLineas(tx, [idLinea])).get(idLinea)!;
+      const vivos = bultosVivos(linea.bultos);
+      const bulto = vivos.find((b) => b.idBulto === idBulto);
+      if (!bulto) throw new ConflictException('Ese bulto ya no existe');
+      const sobra =
+        vivos.reduce((s, b) => s + b.cantidad, 0) -
+        cantidadDeLinea(linea).cantidad;
+      if (sobra <= 0)
+        throw new ConflictException(
+          'En este ítem no sobra nada: las cantidades ya cuadran',
+        );
+      const quita = bulto.cantidad - dto.cantidad;
+      if (quita <= 0 || quita > sobra)
+        throw new BadRequestException(
+          `A ${codigoBulto(idBulto)} le podés quitar entre 1 y ${Math.min(sobra, bulto.cantidad)}`,
+        );
+      antes = bulto.cantidad;
+      await tx.lectura.create({
+        data: {
+          idLectura: dto.idLectura,
+          idEmpresa: actor.idEmpresa,
+          tipo: 'AJUSTE',
+          idEstacion: bulto.idEstacion,
+          origen: 'PANTALLA',
+          motivo: dto.motivo.trim(),
+          dispositivo: contextoActual().userAgent?.slice(0, 300) ?? null,
+          creadoPor: actor.idUsuario,
+        },
+      });
+      await this.reducir(tx, bulto, dto.cantidad, dto.idLectura);
+      await recalcularExportacion(tx, [idLinea]);
+    });
+
+    await this.auditoria.registrar({
+      idUsuario: actor.idUsuario,
+      idEmpresa: actor.idEmpresa,
+      entidad: 'produccion.bulto',
+      idEntidad: String(idBulto),
+      accion: 'UPDATE',
+      datosAnteriores: antes ? { cantidad: antes } : null,
+      datosNuevos: { cantidad: dto.cantidad, motivo: dto.motivo.trim() },
+    });
+    return this.resumen(dto.idLectura, actor, []);
+  }
+
+  // ── Comunes ───────────────────────────────────────────────────────────────
+
+  /** Qué quedó escrito: lo que la pantalla confirma y las etiquetas nuevas. */
+  async resumen(idLectura: string, actor: Actor, avisos: string[]) {
+    const lectura = await this.prisma.lectura.findFirst({
+      where: { idLectura, idEmpresa: actor.idEmpresa },
+      include: {
+        estacion: { select: { nombre: true } },
+        movimientos: {
+          orderBy: { idMovimiento: 'asc' },
+          include: {
+            bulto: {
+              select: {
+                idBultoOrigen: true,
+                linea: {
+                  select: {
+                    codigoLine: true,
+                    tallas: INCLUDE_LINEA.tallas,
+                    producto: { select: { codigo: true, descripcion: true } },
+                    ruta: { select: { numero: true } },
+                    tipoOrden: { select: { codigo: true, nombre: true } },
+                    fechaCliente: true,
+                    ordenProduccion: {
+                      select: {
+                        codigo: true,
+                        cliente: { select: { nombre: true } },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    });
+    if (!lectura) throw new NotFoundException('Esa lectura no existe');
+    return {
+      idLectura,
+      tipo: lectura.tipo,
+      estacion: lectura.estacion?.nombre ?? null,
+      anulada: lectura.anuladaEn !== null,
+      avisos,
+      movimientos: lectura.movimientos.map((m) => ({
+        idBulto: m.idBulto,
+        codigo: codigoBulto(m.idBulto),
+        codigoLine: m.bulto.linea.codigoLine,
+        tipo: m.tipo,
+        cantidad: m.cantidad,
+        unidad: cantidadDeLinea(m.bulto.linea).unidad,
+        fueraSecuencia: m.fueraSecuencia,
+        nota: m.nota,
+      })),
+      // Los que nacieron al separar: llevan etiqueta para pegarles.
+      etiquetas: lectura.movimientos
+        .filter((m) => m.antesEstado === null && m.bulto.idBultoOrigen !== null)
+        .map((m) => ({
+          codigo: codigoBulto(m.idBulto),
+          cantidad: m.cantidad,
+          unidad: cantidadDeLinea(m.bulto.linea).unidad,
+          codigoOrigen: codigoBulto(m.bulto.idBultoOrigen!),
+          op: m.bulto.linea.ordenProduccion.codigo,
+          cliente: m.bulto.linea.ordenProduccion.cliente?.nombre ?? null,
+          codigoLine: m.bulto.linea.codigoLine,
+          producto: m.bulto.linea.producto.codigo,
+          descripcion: m.bulto.linea.producto.descripcion,
+          ruta: m.bulto.linea.ruta?.numero ?? null,
+          tipoOrden: m.bulto.linea.tipoOrden.codigo,
+          fechaCliente: m.bulto.linea.fechaCliente,
+          estacion: lectura.estacion?.nombre ?? null,
+        })),
+    };
+  }
+
+  private async resolverArea(
+    tx: Tx,
+    idArea: number | null | undefined,
+    idEmpresa: number,
+  ): Promise<number | null> {
+    const areas = await tx.areaReposicion.findMany({
+      where: { idEmpresa, activo: true },
+      select: { idArea: true },
+    });
+    if (areas.length === 0) return null;
+    if (idArea == null) throw new BadRequestException('Elegí la planta');
+    if (!areas.some((a) => a.idArea === idArea))
+      throw new BadRequestException('Esa planta no existe en esta empresa');
+    return idArea;
+  }
+
+  /**
+   * Serializa todo lo que toca los bultos de un ítem: dos lecturas simultáneas
+   * no pueden contar las mismas prendas dos veces. En orden de id, para que dos
+   * lecturas de varias líneas no se traben entre sí.
+   */
+  private async bloquearLineas(tx: Tx, ids: number[], idEmpresa: number) {
+    const filas = await tx.$queryRaw<unknown[]>`
+      SELECT id_linea_produccion FROM costeo.linea_produccion
+       WHERE id_linea_produccion = ANY(${ids}::int[]) AND id_empresa = ${idEmpresa}
+       ORDER BY id_linea_produccion
+         FOR UPDATE`;
+    if (filas.length !== ids.length)
+      throw new NotFoundException('Alguno de los ítems no existe');
+  }
+
+  private async cargarLineas(tx: Tx, ids: number[]) {
+    const lineas = await tx.lineaProduccion.findMany({
+      where: { idLineaProduccion: { in: ids } },
+      include: INCLUDE_LINEA,
+    });
+    return new Map(lineas.map((l) => [l.idLineaProduccion, l]));
+  }
+
+  private async yaRegistrada(
+    tx: Tx,
+    idLectura: string,
+    actor: Actor,
+  ): Promise<boolean> {
+    const previa = await tx.lectura.findUnique({
+      where: { idLectura },
+      select: { idEmpresa: true, creadoPor: true },
+    });
+    if (!previa) return false;
+    if (
+      previa.idEmpresa !== actor.idEmpresa ||
+      previa.creadoPor !== actor.idUsuario
+    )
+      throw new ConflictException('Ese identificador de lectura ya se usó');
+    return true;
+  }
+
+  private async lineaDeBulto(idBulto: number, actor: Actor) {
+    const bulto = await this.prisma.bulto.findFirst({
+      where: { idBulto, idEmpresa: actor.idEmpresa },
+      select: { idLineaProduccion: true },
+    });
+    if (!bulto)
+      throw new NotFoundException(`No existe el bulto ${codigoBulto(idBulto)}`);
+    return bulto.idLineaProduccion;
+  }
+
+  /** La suma de los bultos de cada ítem movido es la cantidad del ítem. */
+  private async verificarCantidades(tx: Tx, ids: number[]) {
+    for (const linea of (await this.cargarLineas(tx, ids)).values()) {
+      const suma = bultosVivos(linea.bultos).reduce(
+        (s, b) => s + b.cantidad,
+        0,
+      );
+      if (suma !== cantidadDeLinea(linea).cantidad)
+        throw new InternalServerErrorException(
+          `${linea.codigoLine}: las cantidades no cuadran (${suma}). No se guardó nada.`,
+        );
+    }
+  }
+}
+
+/** La foto de un bulto antes de tocarlo. */
+function foto(b: BultoFila) {
+  return {
+    antesCantidad: b.cantidad,
+    antesEstado: b.estado,
+    antesIdEstacion: b.idEstacion,
+    antesIdEstacionRuta: b.idEstacionRuta,
+    antesDesde: b.desde,
+  };
+}
+
+function esUnicidad(e: unknown): boolean {
+  return (
+    e instanceof Prisma.PrismaClientKnownRequestError &&
+    e.code === 'P2002' &&
+    JSON.stringify(e.meta ?? {}).includes('id_lectura')
+  );
+}

@@ -116,6 +116,9 @@ function useItemsNav(): NavItemInfo[] {
     ...(tienePermiso('costeo.of.ver') ? [{ to: '/costeo/facturacion', codigo: 'OF', etiqueta: 'Órdenes de Facturación' }] : []),
     // `EM` no choca con ningún otro código del sidebar (IN RC CR OP RE IO CE RS OF DB).
     ...(tienePermiso('costeo.material.ver') ? [{ to: '/costeo/materiales', codigo: 'EM', etiqueta: 'Explosión de materiales' }] : []),
+    // MES. `ES` y `SO` no chocan con ningún otro código del sidebar.
+    ...(tienePermiso('produccion.movimiento.capturar') ? [{ to: '/produccion/escanear', codigo: 'ES', etiqueta: 'Escanear' }] : []),
+    ...(tienePermiso('produccion.mes.ver') ? [{ to: '/produccion/seguimiento', codigo: 'SO', etiqueta: 'Seguimiento de OP' }] : []),
     // Solo si el servidor dice que hay al menos un tablero para este usuario en
     // esta empresa (Superset configurado + permiso por tablero): evita ofrecer
     // un menú que lleva a una pantalla vacía. `TB` no choca con ningún otro código.

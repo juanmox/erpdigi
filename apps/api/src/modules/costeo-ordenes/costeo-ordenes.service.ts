@@ -11,6 +11,7 @@ import { parsearCodigoOp } from '../../common/op-codigo';
 import { mensajeOpNoEncontrada } from '../../common/op-otra-empresa';
 import { separarCantidad } from '../../common/cantidad-linea';
 import { resolverRuta, resolverTipoOrden } from '../../common/mes-catalogos';
+import { recalcularExportacion } from '../../common/mes-exportacion';
 import { PrismaService } from '../../prisma/prisma.service';
 import { parcialesDeServicio } from '../../common/servicio-parcial';
 import { ligarMaterialesPendientes } from '../costeo-materiales/costeo-materiales.service';
@@ -1738,6 +1739,9 @@ export class CosteoOrdenesService {
             cantidad: t.cantidad,
           })),
         });
+        // Si la cantidad cambió, el ítem puede dejar de estar exportado. Los
+        // bultos del MES se ajustan en su siguiente lectura.
+        await recalcularExportacion(tx, [idLinea]);
       }
     });
 
@@ -1791,12 +1795,17 @@ export class CosteoOrdenesService {
         producto: { select: { codigo: true } },
         tallas: { select: { idTalla: true } },
         consumosPapel: { select: { idConsumoPapel: true }, take: 1 },
+        bultos: { select: { idBulto: true }, take: 1 },
       },
     });
     if (!linea) throw new NotFoundException('Ítem no encontrado');
     if (linea.consumosPapel.length > 0)
       throw new ConflictException(
         'Este ítem tiene consumo de papel registrado (aunque esté anulado) y no se puede eliminar.',
+      );
+    if (linea.bultos.length > 0)
+      throw new ConflictException(
+        'Este ítem ya tiene seguimiento en el MES (aunque esté anulado) y no se puede eliminar.',
       );
 
     // `linea_produccion_talla` tiene onDelete: Cascade hacia esta tabla —
@@ -1831,7 +1840,12 @@ export class CosteoOrdenesService {
     const orden = await this.prisma.ordenProduccion.findFirst({
       where: { idOrdenProduccion: id, idEmpresa },
       include: {
-        lineasProduccion: { select: { idLineaProduccion: true } },
+        lineasProduccion: {
+          select: {
+            idLineaProduccion: true,
+            bultos: { select: { idBulto: true }, take: 1 },
+          },
+        },
         consumosPapel: { select: { idConsumoPapel: true }, take: 1 },
         reposiciones: { select: { idReposicion: true }, take: 1 },
         ofOp: { select: { idOfOp: true }, take: 1 },
@@ -1850,6 +1864,10 @@ export class CosteoOrdenesService {
     if (orden.ofOp.length > 0)
       throw new ConflictException(
         'Esta orden está o estuvo asignada a una Orden de Facturación y no se puede eliminar.',
+      );
+    if (orden.lineasProduccion.some((l) => l.bultos.length > 0))
+      throw new ConflictException(
+        'Esta orden ya tiene seguimiento en el MES (aunque esté anulado) y no se puede eliminar.',
       );
 
     await this.prisma.$transaction(async (tx) => {

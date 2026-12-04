@@ -59,8 +59,10 @@ export const MODULOS: ModuloInfo[] = [
   {
     codigo: 'PR',
     nombre: 'Producción',
-    descripcion: 'Corte, confección y tejido por línea.',
-    activo: false,
+    descripcion: 'Seguimiento de cada orden por estación, de Impresión a Despachado.',
+    ruta: '/produccion/seguimiento',
+    permiso: 'produccion.mes.ver',
+    activo: true,
   },
   {
     codigo: 'RP',

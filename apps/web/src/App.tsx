@@ -13,6 +13,8 @@ import { SeguimientoReposicionesPage } from '@/features/costeo-reposiciones/segu
 import { RollosPage } from '@/features/costeo-rollos/rollos-page'
 import { InicioPage } from '@/features/inicio/inicio-page'
 import { InventarioPage } from '@/features/inventario/inventario-page'
+import { EscanearPage } from '@/features/produccion/escanear-page'
+import { SeguimientoOpPage } from '@/features/produccion/seguimiento-page'
 import { CotizacionPage } from '@/features/recetas/cotizacion-page'
 import { OrdenesFacturacionPage } from '@/features/costeo-facturacion/ordenes-facturacion-page'
 import { MaterialesPage } from '@/features/costeo-materiales/materiales-page'
@@ -193,6 +195,22 @@ function App() {
               element={
                 <RutaConPermiso permisos={['costeo.estandar.ver']}>
                   <EstandarPage />
+                </RutaConPermiso>
+              }
+            />
+            <Route
+              path="produccion/escanear"
+              element={
+                <RutaConPermiso permisos={['produccion.movimiento.capturar']}>
+                  <EscanearPage />
+                </RutaConPermiso>
+              }
+            />
+            <Route
+              path="produccion/seguimiento"
+              element={
+                <RutaConPermiso permisos={['produccion.mes.ver']}>
+                  <SeguimientoOpPage />
                 </RutaConPermiso>
               }
             />

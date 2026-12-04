@@ -1,7 +1,7 @@
 # 05 — MES: seguimiento de producción por OP
 
 > Análisis del 2026-12-03, actualizado el 2026-12-04 con las decisiones del usuario (§13).
-> **Fase 0 construida y probada en local el 2026-12-04, sin desplegar** (§12); el resto no está
+> **Fases 0 y 1 construidas y probadas en local el 2026-12-04, sin desplegar** (§12); el resto no está
 > construido. Las cifras salen de la base de **producción** (consultas de solo lectura).
 
 ## 1. Qué se quiere
@@ -122,15 +122,15 @@ tallas y cantidades, y la fecha del cliente. El QR se genera en el navegador (li
 ## 6. Cómo se captura
 
 ### La unidad que se mueve: el **bulto**
-- Al cargar la OP, **cada ítem nace como un bulto** con su cantidad total, "por iniciar".
+- Cada ítem empieza "por iniciar" con su cantidad total. El bulto **se crea con la primera lectura**,
+  no al importar: las OP ya cargadas y las que nunca se escaneen no generan filas.
 - **Mover una cantidad menor separa el bulto** (D-6): sale un bulto nuevo con lo movido (y su
   etiqueta `BU…` para identificarlo físicamente) y el original se queda con el resto donde estaba.
   El bulto nuevo guarda de cuál salió, así la historia del ítem queda completa.
 - Dos bultos del mismo ítem que llegan a la misma estación **se pueden unir** (una acción explícita,
   por ejemplo en Empaque), para no arrastrar fragmentos.
-- La cantidad es **del ítem**, no por talla, en la primera versión **(D-10, nueva)**: si en planta se
-  separa por talla ("se fueron las L"), habría que llevarla por talla; es más preciso y más lento de
-  capturar.
+- La cantidad es **del ítem**, no por talla, en la primera versión (D-10): si en planta se separa por
+  talla ("se fueron las L"), habría que llevarla por talla; es más preciso y más lento de capturar.
 
 ### Pantalla "Escanear" (mobile-first, TC22 y teléfono; también en PC)
 1. **Estación**: se escanea el cartel `ES…` o se elige de la lista. Queda fija hasta cambiarla.
@@ -174,8 +174,9 @@ Schema nuevo **`produccion`** (el módulo Producción del roadmap; el MES es su 
 | `estacion` | Catálogo de dos niveles (`id_estacion_padre`): código, nombre, orden, planta, pide salida, usa tote, activa |
 | `ruta`, `ruta_estacion` | Las 6 rutas y su secuencia |
 | `tipo_orden` | NORMAL (vacío), RUSH = Urgente, STH = Ship to Home, MTS = My Team Shop (+ lo que haga falta) |
-| `bulto` | Porción de un ítem: ítem, cantidad, código `BU…`, bulto de origen, estación actual, estado (por iniciar, en cola, en proceso, terminado, exportado), desde cuándo, empresa |
-| `movimiento` | **Registro inmutable**: bulto, cantidad, estación, tipo (ingreso, salida, separación, unión), tote, usuario, horas (equipo y servidor), origen, fuera de secuencia, motivo, id único de la lectura, anulación |
+| `lectura` | Un acto de escaneo (o de unir o ajustar): id único que genera el equipo, tipo, estación, planta, usuario, horas (equipo y servidor), origen, motivo, anulación |
+| `bulto` | Porción de un ítem: ítem, cantidad, código `BU…`, bulto de origen, estación actual, último paso de su ruta, estado (por iniciar, en proceso, terminado, exportado, unido, anulado), desde cuándo, empresa |
+| `movimiento` | **Registro inmutable**: lectura, bulto, tipo (ingreso, salida, separación, unión, ajuste), cantidad, fuera de secuencia, nota, y cómo estaba el bulto antes (para poder anular) |
 | `tote`, `tote_contenido` | Contenedores y sus bultos (con desde/hasta) |
 | `pronostico` | Piezas pronosticadas por cliente y mes |
 
@@ -237,10 +238,10 @@ gerencia** (D-5), con un permiso propio.
    el estatus; exigir fecha del cliente en la plantilla (hoy falta en las migradas).
 3. **Minutos por prenda**: la página 7 necesita cargarlos (hoy solo el 2.6 %).
 4. **Pronóstico**: hay que cargarlo para "Exported vs Forecast".
-5. **MUESTRAS**: el Looker actual filtra "Rush / Muestras / MTS". MUESTRA no está en la nomenclatura
-   dada: ¿es otro tipo de orden o un cliente ("MUESTRAS TRINNING")? **(D-11)**
-6. **OP cancelada o modificada** después de empezar: estado "cancelada" que saca sus bultos del WIP
-   sin borrar la historia. Cambiar la cantidad de un ítem ya iniciado necesita una regla (D-12).
+5. **MUESTRAS**: resuelto, es un tipo de orden (D-11).
+6. **OP cancelada** después de empezar: falta un estado "cancelada" que saque sus bultos del WIP sin
+   borrar la historia. Hoy un ítem con seguimiento **no se puede eliminar** desde Órdenes. El cambio
+   de cantidad ya tiene regla (D-12).
 7. **Wi-Fi en planta**: verificar cobertura antes de ubicar los lectores.
 8. **Permisos**: escanear por estación según rol, corregir movimientos ajenos (supervisión),
    configurar (administración), vista consolidada, productividad.
@@ -281,6 +282,50 @@ días sobre el estimado inicial), más el piloto.
 - **Al desplegar**: respaldo de `costeo` y `core`; `deploy.sh` (crea el schema, rellena ~45,000 líneas);
   seed por separado; volver a entrar. Las plantillas que ya están en uso siguen sirviendo.
 
+### Fase 1 — hecha en local (2026-12-04), sin desplegar
+- Migración `20261204160000_mes_bultos` (+ rollback): `produccion.lectura`, `bulto` y `movimiento`, y
+  `estacion.marca_exportacion` (solo Despachado). Dependencias nuevas en la web: `qrcode` y `jsqr`.
+- Módulo `produccion-mes` y dos páginas: **Escanear** (`/produccion/escanear`, permiso
+  `produccion.movimiento.capturar`) y **Seguimiento de OP** (`/produccion/seguimiento`,
+  `produccion.mes.ver`). El mosaico "Producción" de Inicio queda activo.
+- **Escanear**: estación elegida de la lista o leyendo su cartel; Ingreso o Salida; planta; el QR de
+  la OP muestra sus bultos ya marcados según la ruta; un bulto sin avisos se mueve solo al leerlo;
+  cantidad parcial con etiqueta; "Deshacer la última". A mano basta el correlativo de la OP. En equipos
+  táctiles el teclado en pantalla no se abre salvo que se pida.
+- **Cámara** (teléfono sin lector): con el campo vacío el botón es "Cámara". Con HTTPS o en localhost
+  abre el video en vivo; por `http://` con IP el navegador no lo permite y se toma una **foto** del QR.
+  La lectura queda con origen `CAMARA`.
+- **Seguimiento de OP**: cabecera con fecha del cliente y días que faltan, ruta de cada ítem con la
+  cantidad en cada paso, bultos (etiqueta, unir, ajustar), reposiciones y línea de tiempo con anular.
+- **Impresión**: hoja viajera carta por OP (por día de carga o por lista de códigos, máximo 200),
+  etiqueta de bulto de 100×60 mm y carteles de estación (`produccion.configurar`: de fábrica, solo ADMIN).
+- **Reglas del servidor**:
+  - Avisos con confirmación, no bloqueo: salta pasos, retrocede, fuera de su ruta, ya despachado.
+    Bloqueado: ya está ahí, o volver a despachar lo despachado. La primera lectura de un ítem no se
+    marca como salto (el arranque real todavía no está cargado).
+  - Las estaciones que no están en ninguna ruta (Diseño, Montaje) y las "fuera de ruta" (Devoluciones,
+    Hold, Tránsito) no validan secuencia ni mueven la posición en la ruta. Una subestación cuenta como
+    el paso de su estación.
+  - Al leer una OP, lo que está fuera de la ruta de esa estación sale en gris; se puede mover leyendo
+    el bulto mismo.
+  - La planta (DT1/DT2, las mismas de Reposiciones) es obligatoria si la empresa tiene plantas.
+  - Reenviar la misma lectura no duplica. Las líneas se bloquean durante el movimiento.
+  - **Anular va de la última hacia atrás**: no se anula una lectura si sus bultos tuvieron otra
+    después. La propia la anula quien la hizo; la ajena pide `produccion.movimiento.corregir`.
+  - **Cambio de cantidad del ítem (D-12)**: la diferencia se aplica a lo "por iniciar" con un ajuste
+    automático; si lo que sobra ya está en proceso, no se puede mover nada del ítem hasta que
+    supervisión **ajuste** el bulto.
+  - Despachado fija la fecha de exportación del ítem y de la OP.
+  - A la bitácora van solo las anulaciones y los ajustes; el historial normal son las lecturas.
+- Las yardas de un servicio se muestran como `yd` y no se suman con las prendas.
+- **Verificado**: 91 pruebas unitarias; 64 comprobaciones por API (permisos, parciales, unión,
+  anulación, concurrencia, ajuste, aislamiento por empresa, bitácora); navegador a 1500, 820 y 390 px
+  sin desborde ni errores de consola. **No probado con los lectores reales** (HS-250 y TC22).
+- **Fuera de la Fase 1**: totes, cola sin red, ingreso automático desde Impresión, espejo a
+  Sheets, carga inicial, tarjeta MES con KPI y pantalla de configuración.
+- **Al desplegar** (junto con la Fase 0): respaldo de `costeo` y `core`; `deploy.sh` (instala `qrcode`, `jsqr` y
+  aplica las dos migraciones); seed por separado; asignar `MES_OPERARIO` desde /usuarios; volver a entrar.
+
 ## 13. Decisiones
 
 | # | Pregunta | Decisión (2026-12-04) |
@@ -295,6 +340,6 @@ días sobre el estimado inicial), más el piloto.
 | D-8 | ¿Carga inicial de lo que ya está en proceso? | **Sí** |
 | D-9 | ¿Espejo a Sheets en la transición? | **Sí, por un tiempo**, para no cortar Looker de golpe |
 | — | Nomenclatura | RUSH = Urgente · STH = Ship to Home · MTS = My Team Shop · vacío = Normal |
-| D-10 | ¿Parciales por talla o por cantidad del ítem? | *Abierta* — propuesta: por cantidad del ítem en la primera versión |
-| D-11 | ¿MUESTRA es un tipo de orden? | *Abierta* |
-| D-12 | ¿Qué pasa si cambia la cantidad de un ítem ya iniciado? | *Abierta* — propuesta: se ajusta el bulto por iniciar y, si ya no queda, se pide decidir |
+| D-10 | ¿Parciales por talla o por cantidad del ítem? | **Por cantidad del ítem** en la primera versión |
+| D-11 | ¿MUESTRA es un tipo de orden? | **Sí**: la muestra que se crea al aprobar un desarrollo o durante él, para presentarla al cliente o a quien la necesite |
+| D-12 | ¿Qué pasa si cambia la cantidad de un ítem ya iniciado? | **Se ajusta lo por iniciar** y, si no alcanza, se pide decidir (ajuste de supervisión) |

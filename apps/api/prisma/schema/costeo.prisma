@@ -493,8 +493,12 @@ model LineaProduccion {
   tallas          LineaProduccionTalla[]
   consumosPapel   ConsumoPapel[]
   reposicionPrendas ReposicionPrenda[]
+  /// Relación inversa del módulo Producción (produccion.prisma).
+  bultos          Bulto[]
 
   @@unique([idEmpresa, codigoLine])
+  // Destino de la FK compuesta de produccion.bulto.
+  @@unique([idLineaProduccion, idEmpresa], map: "ux_linea_produccion_id_empresa")
   @@index([idEmpresa])
   @@map("linea_produccion")
   @@schema("costeo")
@@ -693,6 +697,8 @@ model AreaReposicion {
   hojaSolicitudes Boolean @default(false) @map("hoja_solicitudes")
 
   reposiciones Reposicion[]
+  /// Relación inversa del módulo Producción (produccion.prisma).
+  lecturas     Lectura[]
 
   @@unique([idEmpresa, codigo], map: "uq_area_reposicion_codigo")
   @@map("area_reposicion")

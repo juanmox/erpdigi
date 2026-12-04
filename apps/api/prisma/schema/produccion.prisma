@@ -1,6 +1,6 @@
-// MES (Manufacturing Execution System) — Fase 0: catálogos.
+// MES (Manufacturing Execution System): catálogos, bultos y movimientos.
 // Diseño y decisiones: docs/05-MES-SEGUIMIENTO-PRODUCCION.md
-// Globales (sin id_empresa): la planta es una sola.
+// Los catálogos son globales (la planta es una sola); lecturas y bultos llevan empresa.
 
 /// Estación o subestación (`idEstacionPadre`). El código va en el QR del cartel.
 model Estacion {
@@ -15,10 +15,17 @@ model Estacion {
   pideSalida      Boolean @default(false) @map("pide_salida")
   usaTote         Boolean @default(false) @map("usa_tote")
   activa          Boolean @default(true)
+  /// Despachado: llegar acá fija la fecha de exportación.
+  marcaExportacion Boolean @default(false) @map("marca_exportacion")
 
   padre         Estacion?      @relation("SubEstacion", fields: [idEstacionPadre], references: [idEstacion], onDelete: Restrict, onUpdate: NoAction)
   subestaciones Estacion[]     @relation("SubEstacion")
   rutas         RutaEstacion[]
+  lecturas      Lectura[]
+  bultosAqui    Bulto[]        @relation("BultoEstacion")
+  bultosRuta    Bulto[]        @relation("BultoEstacionRuta")
+  antesEstacion Movimiento[]   @relation("MovimientoAntesEstacion")
+  antesRuta     Movimiento[]   @relation("MovimientoAntesRuta")
 
   @@index([idEstacionPadre], map: "idx_estacion_padre")
   @@map("estacion")
@@ -69,5 +76,90 @@ model TipoOrden {
   lineas LineaProduccion[]
 
   @@map("tipo_orden")
+  @@schema("produccion")
+}
+
+/// Un acto de una persona; puede mover varios bultos. El id lo genera el equipo.
+// + SQL: FK creado_por/anulada_por -> core.usuarios; CHECK de tipo, origen y anulación.
+model Lectura {
+  idLectura       String    @id @map("id_lectura") @db.Uuid
+  idEmpresa       Int       @map("id_empresa")
+  tipo            String    @db.VarChar(10)
+  idEstacion      Int?      @map("id_estacion")
+  idArea          Int?      @map("id_area")
+  codigoLeido     String?   @map("codigo_leido") @db.VarChar(30)
+  origen          String    @db.VarChar(12)
+  fechaEquipo     DateTime? @map("fecha_equipo") @db.Timestamptz(3)
+  motivo          String?   @db.VarChar(300)
+  dispositivo     String?   @db.VarChar(300)
+  creadoEn        DateTime  @default(now()) @map("creado_en") @db.Timestamptz(3)
+  creadoPor       Int       @map("creado_por")
+  anuladaEn       DateTime? @map("anulada_en") @db.Timestamptz(3)
+  anuladaPor      Int?      @map("anulada_por")
+  motivoAnulacion String?   @map("motivo_anulacion") @db.VarChar(300)
+
+  estacion    Estacion?       @relation(fields: [idEstacion], references: [idEstacion], onDelete: Restrict, onUpdate: NoAction)
+  area        AreaReposicion? @relation(fields: [idArea], references: [idArea], onDelete: Restrict, onUpdate: NoAction)
+  movimientos Movimiento[]
+
+  @@index([idEmpresa, creadoEn], map: "idx_lectura_empresa_fecha")
+  @@map("lectura")
+  @@schema("produccion")
+}
+
+/// Porción de un ítem: dónde está y en qué estado.
+// + SQL: CHECK de estado/cantidad/estación; índice parcial de lo que está en planta.
+model Bulto {
+  idBulto           Int      @id @default(autoincrement()) @map("id_bulto")
+  idEmpresa         Int      @map("id_empresa")
+  idLineaProduccion Int      @map("id_linea_produccion")
+  cantidad          Int
+  estado            String   @db.VarChar(12)
+  idEstacion        Int?     @map("id_estacion")
+  /// Último paso de su ruta por el que pasó.
+  idEstacionRuta    Int?     @map("id_estacion_ruta")
+  desde             DateTime @default(now()) @db.Timestamptz(3)
+  idBultoOrigen     Int?     @map("id_bulto_origen")
+  creadoEn          DateTime @default(now()) @map("creado_en") @db.Timestamptz(3)
+  creadoPor         Int      @map("creado_por")
+
+  linea        LineaProduccion @relation(fields: [idLineaProduccion, idEmpresa], references: [idLineaProduccion, idEmpresa], onDelete: Restrict, onUpdate: NoAction, map: "fk_bulto_linea")
+  estacion     Estacion?       @relation("BultoEstacion", fields: [idEstacion], references: [idEstacion], onDelete: Restrict, onUpdate: NoAction)
+  estacionRuta Estacion?       @relation("BultoEstacionRuta", fields: [idEstacionRuta], references: [idEstacion], onDelete: Restrict, onUpdate: NoAction)
+  origen       Bulto?          @relation("BultoOrigen", fields: [idBultoOrigen], references: [idBulto], onDelete: Restrict, onUpdate: NoAction)
+  derivados    Bulto[]         @relation("BultoOrigen")
+  movimientos  Movimiento[]
+
+  @@index([idLineaProduccion], map: "idx_bulto_linea")
+  @@map("bulto")
+  @@schema("produccion")
+}
+
+/// Qué le pasó a un bulto en una lectura, con cómo estaba antes (para anular).
+// + SQL: CHECK de tipo, cantidad y de la foto anterior.
+model Movimiento {
+  idMovimiento        Int       @id @default(autoincrement()) @map("id_movimiento")
+  idLectura           String    @map("id_lectura") @db.Uuid
+  idBulto             Int       @map("id_bulto")
+  tipo                String    @db.VarChar(12)
+  cantidad            Int
+  fueraSecuencia      Boolean   @default(false) @map("fuera_secuencia")
+  nota                String?   @db.VarChar(200)
+  antesCantidad       Int?      @map("antes_cantidad")
+  antesEstado         String?   @map("antes_estado") @db.VarChar(12)
+  antesIdEstacion     Int?      @map("antes_id_estacion")
+  antesIdEstacionRuta Int?      @map("antes_id_estacion_ruta")
+  antesDesde          DateTime? @map("antes_desde") @db.Timestamptz(3)
+  despuesCantidad     Int       @map("despues_cantidad")
+  despuesEstado       String    @map("despues_estado") @db.VarChar(12)
+
+  lectura           Lectura   @relation(fields: [idLectura], references: [idLectura], onDelete: Restrict, onUpdate: NoAction)
+  bulto             Bulto     @relation(fields: [idBulto], references: [idBulto], onDelete: Restrict, onUpdate: NoAction)
+  antesEstacion     Estacion? @relation("MovimientoAntesEstacion", fields: [antesIdEstacion], references: [idEstacion], onDelete: Restrict, onUpdate: NoAction)
+  antesEstacionRuta Estacion? @relation("MovimientoAntesRuta", fields: [antesIdEstacionRuta], references: [idEstacion], onDelete: Restrict, onUpdate: NoAction)
+
+  @@unique([idLectura, idBulto], map: "ux_movimiento_lectura_bulto")
+  @@index([idBulto, idMovimiento], map: "idx_movimiento_bulto")
+  @@map("movimiento")
   @@schema("produccion")
 }

@@ -101,7 +101,7 @@ Cosas que el usuario pidió o aprobó y dejó para después a propósito. Al ret
   `C:\Users\PETER\.claude\plans\serene-popping-lemur.md` (4 fases desplegables por separado, con interruptor por empresa para la fuente del consumo
   de papel). Pensado para un fin de semana; no ejecutar sin pedirlo.
 
-## MES — seguimiento de producción por OP (2026-12-04, Fase 0 SOLO LOCAL, sin commitear)
+## MES — seguimiento de producción por OP (2026-12-04, Fases 0 y 1 SOLO LOCAL, sin desplegar)
 Diseño completo, decisiones D-1 a D-12, plan por fases y estado en
 `docs/05-MES-SEGUIMIENTO-PRODUCCION.md`. Lo esencial: ruta de producción **por ítem**, estaciones con
 **subestaciones**, **cantidades parciales** desde la Fase 1 (la unidad que se mueve es el "bulto"),
@@ -109,8 +109,16 @@ tipo de orden (vacío=Normal, RUSH=Urgente, STH=Ship to Home, MTS=My Team Shop, 
 solo con letras y números, y espejo a Sheets durante la transición.
 - Fase 0 construida: schema nuevo `produccion` (catálogos globales), columnas `id_ruta`/
   `id_tipo_orden`/`fecha_exportacion`, plantilla de Órdenes con "Tipo de orden" y "Ruta", y permisos
-  `produccion.*`. Detalle en el §12 del documento. Siguiente: Fase 1 (bultos, movimientos, escaneo,
-  hoja viajera con QR, seguimiento de OP).
+  `produccion.*`. Commit `c2ebf7a`. Detalle en el §12 del documento.
+- Fase 1 construida: `produccion.lectura/bulto/movimiento` (migración `20261204160000_mes_bultos`),
+  módulo `produccion-mes`, páginas **Escanear** y **Seguimiento de OP**, hoja viajera, etiquetas y
+  carteles con QR (dependencia web `qrcode`). Siguiente: Fase 2, piloto con los lectores reales
+  (no se han probado el HS-250 ni el TC22).
+- ⚠️ Los bultos **se crean con la primera lectura**, no al importar la OP. Un ítem con bultos no se
+  puede eliminar desde Órdenes, y anular lecturas va de la última hacia atrás.
+- ⚠️ Las reglas de secuencia viven en `common/mes-secuencia.ts` (con spec) y las decide el servidor.
+- **Al desplegar las dos fases**: respaldo de `costeo` y `core`, `deploy.sh`, seed por separado, asignar
+  `MES_OPERARIO` desde /usuarios y volver a entrar.
 - ⚠️ El id 1 de `produccion.tipo_orden` es NORMAL y es el DEFAULT de la línea: no renumerarlo.
 - `linea_produccion.prioridad` queda como registro del texto original; manda `id_tipo_orden`.
 

@@ -73,6 +73,8 @@ const ETIQUETAS: Record<string, Etiqueta> = {
   desarrollos: { singular: 'un desarrollo' },
   'recetas.desarrollos': { singular: 'un desarrollo' },
   desarrollo_insumos: { singular: 'una línea de receta' },
+  'produccion.lectura': { singular: 'una lectura del MES' },
+  'produccion.bulto': { singular: 'un bulto del MES' },
   producto_insumos: { singular: 'una línea de receta' },
 };
 
@@ -215,6 +217,33 @@ export function narrar(
         detalle: `de ${valor(antes.minutosInactividad)} a ${valor(nuevos.minutosInactividad)}`,
       };
   }
+
+  // El MES solo audita lo que corrige: las lecturas mismas son su propio
+  // registro (`produccion.lectura`) y no pasan por acá.
+  if (e === 'produccion.lectura' && nuevos.anulada === true) {
+    const tipo = txt(nuevos.tipo)?.toLowerCase();
+    const estacion = txt(nuevos.estacion);
+    const bultos = num(nuevos.bultos);
+    return {
+      texto: `anuló una lectura del MES${tipo ? ` (${tipo}${estacion ? ` en ${estacion}` : ''})` : ''}`,
+      detalle: [
+        bultos != null ? `${bultos} bulto(s)` : null,
+        txt(nuevos.motivo),
+      ]
+        .filter(Boolean)
+        .join(' · '),
+    };
+  }
+  if (e === 'produccion.bulto')
+    return {
+      texto: `ajustó la cantidad del bulto BU${reg.idEntidad}`,
+      detalle: [
+        `de ${valor(antes.cantidad)} a ${valor(nuevos.cantidad)}`,
+        txt(nuevos.motivo),
+      ]
+        .filter(Boolean)
+        .join(' · '),
+    };
 
   // ── Caso general: sustantivo + verbo + el diff si lo hay ──
   const verbo =

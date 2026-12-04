@@ -28,6 +28,8 @@ function etiquetaEntidad(entidad: string): string {
   const mapa: Record<string, string> = {
     'costeo.orden_produccion': 'Órdenes de producción',
     'costeo.linea_produccion': 'Ítems de órdenes',
+    'produccion.lectura': 'MES: lecturas anuladas',
+    'produccion.bulto': 'MES: ajustes de bultos',
     'costeo.consumo_papel': 'Consumo de papel',
     'costeo.montaje_rollo': 'Montajes de rollo',
     'costeo.rollo_papel': 'Rollos de papel',
