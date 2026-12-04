@@ -479,6 +479,15 @@ const DEPARTAMENTOS_COSTEO: Array<[codigo: string, nombre: string]> = [
   ['CONFECCION', 'Confección'],
 ]
 
+// Plantas de las que salen las reposiciones de Digitexsa (2026-12-02). Dimensión DISTINTA del
+// departamento (que es el proceso donde se originó el defecto). La migración
+// 20261202120000_reposicion_area ya las crea en una base existente; esto cubre una base nueva,
+// donde la empresa todavía no existía cuando corrió la migración. Digitalpro no tiene áreas.
+const AREAS_REPOSICION_DIGITEXSA: Array<[codigo: string, nombre: string, orden: number]> = [
+  ['DT1', 'Digitexsa 1', 1],
+  ['DT2', 'Digitexsa 2', 2],
+]
+
 // Los 40 defectos activos de ANEXO_B §2, con la clasificación categoria/
 // imputable_a que el propio anexo marca como "sugerencia para tu revisión,
 // no un dato del sistema actual" — se siembra tal cual porque ya es un
@@ -815,6 +824,8 @@ const DESCRIPCIONES_PERMISOS: Record<string, string> = {
   'costeo.rollo.ingresar':
     'Ingresar facturas de papel a bodega, corregirlas e importarlas por plantilla',
   'costeo.rollo.historial': 'Ver el historial de montajes: quién montó y quién desmontó cada rollo',
+  'costeo.rollo.exportar':
+    'Exportar a Excel el informe de consumo de papel por montaje, rollo, tipo de papel, impresora y operario',
   'costeo.rollo.marcar_consumido_fuera':
     'Sacar de circulación rollos que ya se gastaron fuera de este ERP (por ejemplo antes de arrancarlo), para que no se monten por error',
 
@@ -824,8 +835,6 @@ const DESCRIPCIONES_PERMISOS: Record<string, string> = {
     'Importar órdenes de producción por plantilla y dar de alta líneas de producto',
   'costeo.orden.editar':
     'Editar o eliminar una orden de producción o un ítem ya cargado, para corregir una carga mal hecha',
-  'costeo.rollo.exportar':
-    'Exportar a Excel el informe de consumo de papel por montaje, rollo, tipo de papel, impresora y operario',
 
   // ── Costeo: reposiciones ──
   'costeo.reposicion.ver': 'Ver las reposiciones y su seguimiento',
@@ -1142,6 +1151,16 @@ async function main() {
   }
 
   const costeo = await seedCosteo()
+
+  // `update: {}` a propósito: nombre, orden y `activo` se administran después, y el seed no debe
+  // reactivar un área que alguien retiró.
+  for (const [codigo, nombre, orden] of AREAS_REPOSICION_DIGITEXSA) {
+    await prisma.areaReposicion.upsert({
+      where: { idEmpresa_codigo: { idEmpresa: digitexsa.idEmpresa, codigo } },
+      update: {},
+      create: { idEmpresa: digitexsa.idEmpresa, codigo, nombre, orden },
+    })
+  }
 
   const usernameAdmin = process.env.SEED_ADMIN_USERNAME ?? 'admin'
   const emailAdmin = process.env.SEED_ADMIN_EMAIL ?? 'admin@digitexsa.com'

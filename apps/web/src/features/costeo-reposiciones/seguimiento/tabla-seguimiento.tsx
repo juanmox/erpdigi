@@ -149,6 +149,12 @@ export function TablaSeguimiento({
                     {f.codigo}
                   </button>
                   <div className="max-w-[160px] truncate text-[11px] text-ink-faint">{f.cliente ?? '—'}</div>
+                  {/* Planta de origen. Sin insignia = "Sin área" (anteriores al campo). */}
+                  {f.area && (
+                    <Badge variant="outline" className="mt-0.5" title={f.areaNombre ?? undefined}>
+                      {f.area}
+                    </Badge>
+                  )}
                   {f.requisicion && <div className="text-[11px] text-ink-muted">RQ-{String(f.requisicion.numero).padStart(6, '0')}</div>}
                 </TableCell>
                 <TableCell className="text-xs whitespace-nowrap">{fechaHoraGT(f.fecha)}</TableCell>
@@ -221,7 +227,7 @@ export function TablaSeguimiento({
                   <ChipEstado f={f} />
                 </div>
                 <div className="text-xs text-ink-faint">
-                  {f.cliente ?? '—'} · {fechaHoraGT(f.fecha)} · {f.creadoPorNombre ?? '—'}
+                  {f.cliente ?? '—'} · {f.area ? `${f.area} · ` : ''}{fechaHoraGT(f.fecha)} · {f.creadoPorNombre ?? '—'}
                 </div>
                 {bloqueo?.(f) && <div className="text-[11px] text-ink-faint">{bloqueo(f)}</div>}
                 <div className="mt-1 text-xs">

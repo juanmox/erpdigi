@@ -19,6 +19,8 @@ export interface ReposicionParaEspejo {
   insumoTela: { descripcion: string } | null;
   impresora: { codigo: string } | null;
   calandra: { codigo: string } | null;
+  /** Planta de origen (DT1 / DT2); null en las anteriores al campo y en empresas sin áreas. */
+  area: { codigo: string } | null;
   comentario: string | null;
   /** Los defectos (1..N): cada uno con su departamento, responsable y consumo. */
   defectos: {
@@ -74,7 +76,9 @@ export async function espejarReposicionEnSheets(
   // Hoja "Registro" (libro Repos) — réplica de guardarRepo()/hojasRepos.appendRow() del
   // Código.gs legacy, más la columna P "Comentario" (a pedido del usuario, solo en este
   // libro): el comentario del ERP y, a continuación, las piezas repuestas DE ESE DEFECTO
-  // ("Piezas: BSNS-VB-0003W (7013425919-4) S×6 MANGA IZQ").
+  // ("Piezas: BSNS-VB-0003W (7013425919-4) S×6 MANGA IZQ"), y la Q "AREA" (DT1 / DT2).
+  // ⚠️ La hoja necesita el encabezado "AREA" en la columna Q; sin él el dato igual se escribe,
+  // pero Data Studio no sabe cómo llamarlo.
   const filasRegistro = detalle.defectos.map((d, i) => [
     fechaTexto,
     detalle.ordenProduccion.codigo,
@@ -105,6 +109,10 @@ export async function espejarReposicionEnSheets(
           cantidad: p.cantidad,
         })),
     ),
+    // Columna Q "AREA" (planta de origen: DT1 / DT2), AL FINAL como la P "Comentario": no
+    // corre ninguna de las columnas que ya leen los Dashboards. Vacía si no hay área. Solo en
+    // "Registro": "Datos" no tiene columna para esto (mismo criterio que el comentario).
+    detalle.area?.codigo ?? '',
   ]);
 
   // Hoja "Datos" (libro ConsumosFinal DIGITEXSA, compartido con Forma 2) —

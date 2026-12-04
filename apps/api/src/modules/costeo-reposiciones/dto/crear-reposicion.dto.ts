@@ -143,6 +143,16 @@ export class CrearReposicionDto {
   @IsString()
   bodegaSac?: string;
 
+  /**
+   * Planta de la que sale la reposición (Digitexsa 1 / Digitexsa 2), una por reposición.
+   * Es OPCIONAL en el DTO a propósito: que sea obligatoria depende de la EMPRESA (Digitalpro
+   * no tiene áreas), y eso solo lo sabe el servicio. Un decorador no puede decidirlo.
+   */
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  idArea?: number;
+
   // ⚠️ NO hay `idImpresora`: la asigna el equipo de impresión después
   // (POST asignar-impresora), no quien crea. El rollo y el tipo de papel se resuelven
   // cuando están autorización e impresora.

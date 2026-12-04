@@ -4,6 +4,17 @@ export interface Departamento {
   nombre: string
 }
 
+/**
+ * Planta de la que sale una reposición: Digitexsa 1 (DT1) o Digitexsa 2 (DT2). Distinta del
+ * departamento, que es el PROCESO donde se originó el defecto. Son de la empresa: una empresa
+ * sin áreas recibe la lista vacía y el formulario no muestra el campo.
+ */
+export interface AreaReposicion {
+  idArea: number
+  codigo: string
+  nombre: string
+}
+
 export interface Defecto {
   idDefecto: number
   codigo: string
@@ -127,6 +138,8 @@ export interface Reposicion {
   creadoEn: string
   anuladoEn: string | null
   motivoAnulacion: string | null
+  /** Planta de origen. null = "Sin área" (anterior al campo, o empresa sin áreas). */
+  area: AreaReposicion | null
   /** El del defecto 1 ("principal"); el detalle de todos está en `defectos`. */
   departamento: Departamento
   defecto: Defecto
@@ -215,6 +228,9 @@ export interface FilaSeguimiento {
   codigoRepo: string
   codigoOp: string
   cliente: string | null
+  /** Código de la planta (DT1 / DT2). null = "Sin área". */
+  area: string | null
+  areaNombre: string | null
   fecha: string
   creadoEn: string
   tipo: TipoReposicion

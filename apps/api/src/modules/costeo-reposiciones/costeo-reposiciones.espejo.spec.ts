@@ -10,6 +10,8 @@ function armar(opciones: {
   comentario: string | null;
   conPrendas: boolean;
   dosDefectos?: boolean;
+  /** Código de la planta; `null` = reposición sin área; sin indicar = DT1. */
+  area?: string | null;
 }) {
   const filas: Record<string, unknown[][]> = {};
   const sheets = {
@@ -65,6 +67,12 @@ function armar(opciones: {
     insumoTela: null,
     impresora: { codigo: 'MS 1' },
     calandra: null,
+    area:
+      opciones.area === undefined
+        ? { codigo: 'DT1' }
+        : opciones.area
+          ? { codigo: opciones.area }
+          : null,
     comentario: opciones.comentario,
     defectos,
     prendas: opciones.conPrendas
@@ -120,10 +128,39 @@ describe('espejo de reposiciones a Google Sheets', () => {
     });
     await t.correr();
     expect(t.filas['Registro']).toHaveLength(1);
-    expect(t.filas['Registro'][0]).toHaveLength(16);
+    // 15 del legacy + P "Comentario" + Q "AREA".
+    expect(t.filas['Registro'][0]).toHaveLength(17);
     expect(t.filas['Registro'][0][15]).toBe(
       'Se rompió en el calandrado | Piezas: BSN-FB01N (7013425919-2) L×3 MANGA DER, XL×1 CUELLO V',
     );
+  });
+
+  it('la planta de origen va en la columna Q "AREA" y no corre las anteriores', async () => {
+    const t = armar({ comentario: 'x', conPrendas: false, area: 'DT2' });
+    await t.correr();
+    const fila = t.filas['Registro'][0];
+    expect(fila[16]).toBe('DT2');
+    // lo que ya leen los Dashboards sigue en su lugar: P es el comentario, no el área
+    expect(fila[15]).toBe('x');
+    expect(fila[14]).toBe('777-10-3'); // NRollo, la O
+  });
+
+  it('con dos defectos el área se repite en cada fila (es de la reposición, no del defecto)', async () => {
+    const t = armar({
+      comentario: null,
+      conPrendas: false,
+      dosDefectos: true,
+      area: 'DT2',
+    });
+    await t.correr();
+    expect(t.filas['Registro'].map((f) => f[16])).toEqual(['DT2', 'DT2']);
+  });
+
+  it('sin área (anterior al campo, o empresa sin áreas) va vacía, no "undefined" ni "null"', async () => {
+    const t = armar({ comentario: null, conPrendas: false, area: null });
+    await t.correr();
+    expect(t.filas['Registro'][0]).toHaveLength(17);
+    expect(t.filas['Registro'][0][16]).toBe('');
   });
 
   it('sin comentario manda solo las piezas', async () => {

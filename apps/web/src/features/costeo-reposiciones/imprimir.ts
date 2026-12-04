@@ -135,8 +135,9 @@ function hoja(r: Reposicion | ReposicionParaImprimir, nombreSolicitante: string,
 
     <div class="campo fila"><span><b>Fecha:</b> ${fechaFmt}</span><span class="cli"><b>Cliente:</b> ${esc(r.ordenProduccion.cliente?.nombre ?? '—')}</span></div>
     <div class="campo"><b>OP-REPO:</b> ${esc(r.ordenProduccion.codigo)}-${esc(r.codigoRepo)}${
-      conFlujo && r.corteEn ? ` &nbsp;·&nbsp; <b>Corte:</b> ${esc(fechaHoraGT(r.corteEn))}` : ''
-    }</div>
+      // Planta de origen: le dice a bodega adónde entregar. Sin área (anteriores) no se imprime.
+      r.area ? ` &nbsp;·&nbsp; <b>Planta:</b> ${esc(r.area.codigo)} (${esc(r.area.nombre)})` : ''
+    }${conFlujo && r.corteEn ? ` &nbsp;·&nbsp; <b>Corte:</b> ${esc(fechaHoraGT(r.corteEn))}` : ''}</div>
     ${prendasTexto ? `<div class="campo"><b>Prendas:</b> ${esc(prendasTexto)}</div>` : ''}
     ${tablaDefectos}
     ${r.tipo === 'REIMPRESION' ? `<div class="campo"><b>Impresora:</b> ${esc(r.impresora?.codigo ?? 'Pendiente de asignar por Diseño')}</div>` : ''}

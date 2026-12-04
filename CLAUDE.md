@@ -1277,6 +1277,46 @@ Se separa **"puede hacerlo" (permiso, sin cambios) de "le toca hacerlo" (aviso)*
 - **Lo que queda abierto**: los avisos de **otros** flujos futuros (Inventario, Compras) deberán usar el mismo criterio (`recibe_avisos`);
   hoy solo reposiciones tiene avisos.
 
+### Planta de origen de la reposición: DT1 / DT2 (2026-12-02, SOLO LOCAL, sin commitear)
+Las reposiciones salen de **dos plantas/edificios** (Digitexsa 1 y Digitexsa 2) y hace falta registrar de cuál. Decisiones del usuario: son
+lugares físicos, **una reposición es de UNA sola** (campo en la cabecera, no por defecto) y las anteriores quedan **"Sin área"**.
+- ⚠️ **No es el departamento.** `departamento` responde "en qué proceso se originó el defecto" (Transferencia, Confección, Corte Láser…); el área
+  responde "de qué planta salió". Meter DT1/DT2 como departamentos habría mezclado las dos preguntas y roto las estadísticas por departamento.
+- **No se podía deducir de lo que ya se captura** (medido en producción, últimos 60 días, 5,151 reposiciones): las 5,124 con impresora son todas
+  del grupo `MS_DT`, 2,317 (45 %) no tienen calandra, y Gabriela y Marjorie crean casi lo mismo (2,424 / 2,644), así que tampoco se saca de quien
+  la crea. Por eso se captura, y **las anteriores no se rellenan** (inventar el dato sería peor que decir "Sin área").
+- **Modelo** (migración `20261202120000_reposicion_area` + rollback): catálogo `costeo.area_reposicion` **por empresa** (no un CHECK: una tercera
+  planta no exige desplegar) y `reposicion.id_area` NULL con FK `RESTRICT` (un área usada no se borra, se retira con `activo = false`) e índice
+  parcial. Las dos áreas se siembran **en la migración** (el seed no corre solo) **y en el seed** (base nueva), con `update: {}`: el seed no
+  reactiva un área retirada ni pisa un nombre editado (probado). Agregar una columna NULL no reevalúa `ck_reposicion_tipo_regla` (NOT VALID).
+- **Regla del servidor** (`resolverArea()` en `costeo-reposiciones.service.ts`, usada por `crear()` y `corregir()` a través de `camposFormulario`):
+  empresa **sin áreas activas** (Digitalpro) → el campo no aplica y se **ignora** lo que mande el cliente (no se guarda un área ajena); empresa
+  **con áreas** → es **obligatoria** y tiene que ser de esa empresa y estar activa. La obligatoriedad vive en el servicio y no en el DTO porque
+  depende de la empresa. **Corregir también la exige**: una devuelta anterior al campo debe elegirla al corregirla.
+- **Dónde se ve**: formulario (dos botones grandes DT1/DT2 arriba de "Datos de la reposición", **sin valor por defecto** —uno precargado se deja
+  pasar sin mirar— y vacío otra vez tras "Registrar y capturar otra"; anillo rojo y foco si falta, precarga al corregir), seguimiento (insignia
+  junto al código, filtro "Planta" con la opción **"Sin área (anteriores)"**, detalle), Excel del seguimiento (columna "Área" en Detalle y
+  Defectos, con **"Sin área" escrito** y no una celda vacía: en una tabla dinámica agrupa), requisición impresa (le dice a bodega adónde entregar),
+  y la línea de tiempo (corregir registra "Área: Digitexsa 2 → Digitexsa 1").
+- **Google Sheets**: columna **Q "AREA"** (el código, DT1/DT2) **al final de "Registro"**, como la P "Comentario": no corre ninguna columna que ya
+  lean los Dashboards. Va en **cada fila** (una por defecto) porque el área es de la reposición, así que **los gráficos deben contar por No. REPO
+  distinto**, igual que con los defectos. "Datos" no la lleva. ⚠️ **El encabezado "AREA" hay que ponerlo a mano en la columna Q de la hoja.**
+- **Analítica**: columna `area` **al final** de `v_reposiciones`, `v_reposicion_defectos`, `v_reposicion_prendas` y `v_reposicion_tiempos`
+  (CREATE OR REPLACE solo agrega al final, así los tableros existentes siguen). Verificado con diff contra las definiciones vivas: solo cambian la
+  columna y el JOIN. Los datasets de Superset necesitan `PUT /api/v1/dataset/<id>/refresh` para ver la columna.
+- **Fuera de este cambio, a propósito**: el reporte de consumo por OP y su Consolidado (el área es de la reposición, no de la orden), repartir la
+  validación por área (cada responsable vería solo las suyas), métricas y semáforo por área, y cortes distintos por planta. El campo ya lo habilita.
+- **Verificado**: migración en una base desechable (aplicar → vistas idénticas salvo `area` → sondas que rechazan un código en minúsculas, uno
+  duplicado y un id inexistente → rollback que deja las 4 vistas **idénticas** a las originales y conserva `bi_lector` → reaplicar). 22 pruebas por
+  API con 3 usuarios desechables: sin área 400, inexistente 400, no numérica 400, DT2 201, filtros por área / "sin área", devolver y **corregir
+  cambiando a DT1** (sin área 400), el evento de corrección, el Excel leído de vuelta, CASTA sin áreas (lista vacía, crea sin área, y un área ajena se
+  ignora). Retirar DT2 la quita de la lista y la rechaza; un área en uso no se borra; las vistas la exponen. 3 pruebas nuevas del espejo (columna Q,
+  repetida por defecto, vacía sin área). Navegador a 1500/820/390 px: botones, validación visual, precarga al corregir, filtro e insignia, sin desborde
+  y consola limpia. Datos y usuarios de prueba borrados por id.
+- ⚠️ **Al desplegar**: respaldo de `costeo` y `analitica`; `deploy.sh` (migración aditiva); **no hace falta correr el seed ni volver a entrar** (no hay
+  permisos nuevos); poner el encabezado "AREA" en la columna Q de "Registro"; refrescar los datasets de Superset. Sale **junto con** `032afe7` (varios
+  defectos y avisos por rol), que ya está en GitHub y sigue sin desplegar: comparten formulario, DTO y espejo.
+
 ### Informe de consumo de papel en Excel, desde Inventario de rollos (2026-12-03, desplegado SIN reposiciones)
 Botón **"Exportar consumo a Excel"** en la pestaña Inventario de Gestión de Rollos: modal de filtros y descarga de un libro de 8
 hojas. Permiso nuevo **`costeo.rollo.exportar`** (en `PERMISOS_COSTEO`: lo reciben ADMIN y ADMIN_IT_COSTEO; a cualquier otra persona o rol

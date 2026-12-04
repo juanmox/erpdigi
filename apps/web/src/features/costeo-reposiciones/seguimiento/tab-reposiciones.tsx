@@ -38,6 +38,8 @@ interface Borrador {
   idCreador: string
   idDefecto: string
   idDepartamento: string
+  /** '' = cualquiera · id de la planta · 'sin' = las que no tienen área (anteriores al campo). */
+  area: string
   tipo: string
   producto: string
   texto: string
@@ -60,7 +62,7 @@ export function TabReposiciones({
   acciones: (f: FilaSeguimiento) => React.ReactNode
   estadoInicial?: string
 }) {
-  const { tienePermiso } = useAuth()
+  const { tienePermiso, idEmpresa } = useAuth()
   const creaReposiciones = tienePermiso('costeo.reposicion.crear')
   const inicial = (): Borrador => ({
     estado: estadoInicial ?? 'en_curso',
@@ -69,6 +71,7 @@ export function TabReposiciones({
     idCreador: '',
     idDefecto: '',
     idDepartamento: '',
+    area: '',
     tipo: '',
     producto: '',
     texto: '',
@@ -95,6 +98,8 @@ export function TabReposiciones({
     idCreador: aplicados.idCreador ? Number(aplicados.idCreador) : undefined,
     idDefecto: aplicados.idDefecto ? Number(aplicados.idDefecto) : undefined,
     idDepartamento: aplicados.idDepartamento ? Number(aplicados.idDepartamento) : undefined,
+    idArea: aplicados.area && aplicados.area !== 'sin' ? Number(aplicados.area) : undefined,
+    sinArea: aplicados.area === 'sin' ? true : undefined,
     tipo: aplicados.tipo || undefined,
     producto: aplicados.producto || undefined,
     texto: aplicados.texto || undefined,
@@ -125,6 +130,12 @@ export function TabReposiciones({
   const { data: departamentos } = useQuery({
     queryKey: ['costeo-reposiciones', 'departamentos'],
     queryFn: () => costeoReposicionesApi.departamentos(),
+  })
+  // Mismas plantas que el formulario (misma clave de caché). Vacío = la empresa no tiene áreas
+  // y el filtro no se muestra.
+  const { data: areas } = useQuery({
+    queryKey: ['costeo-reposiciones', 'areas', idEmpresa],
+    queryFn: () => costeoReposicionesApi.areas(),
   })
 
   function ver() {
@@ -277,6 +288,25 @@ export function TabReposiciones({
             </SelectContent>
           </Select>
         </div>
+        {areas && areas.length > 0 && (
+          <div>
+            <Label className="mb-1 block text-xs">Planta</Label>
+            <Select value={b.area || TODOS} onValueChange={(v) => set('area', v === TODOS ? '' : v)}>
+              <SelectTrigger className="w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value={TODOS}>Cualquiera</SelectItem>
+                {areas.map((a) => (
+                  <SelectItem key={a.idArea} value={String(a.idArea)}>
+                    {a.codigo} · {a.nombre}
+                  </SelectItem>
+                ))}
+                <SelectItem value="sin">Sin área (anteriores)</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+        )}
         <div>
           <Label className="mb-1 block text-xs">Tipo</Label>
           <Select value={b.tipo || TODOS} onValueChange={(v) => set('tipo', v === TODOS ? '' : v)}>

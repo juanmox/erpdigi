@@ -162,6 +162,8 @@ export function ModalDetalleReposicion({ fila, onCerrar }: { fila: FilaSeguimien
             <div className="grid grid-cols-2 gap-3 rounded-md border p-3 sm:grid-cols-3">
               <Dato etiqueta="Fecha" valor={fechaHoraGT(fila.fecha)} />
               <Dato etiqueta="OP" valor={fila.codigoOp} />
+              {/* Siempre se muestra: "Sin área" dice que es anterior al campo y no que falte verla. */}
+              <Dato etiqueta="Planta" valor={fila.area ? `${fila.area} · ${fila.areaNombre}` : 'Sin área'} />
               <Dato etiqueta="Tipo" valor={fila.tipo === 'MATERIALES' ? 'Materiales' : 'Reimpresión'} />
               <Dato etiqueta="Bodega SAC" valor={fila.bodegaSac} />
               {fila.tipo === 'REIMPRESION' && (

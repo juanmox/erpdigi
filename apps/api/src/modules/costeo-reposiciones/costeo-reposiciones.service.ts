@@ -88,6 +88,7 @@ function fotoParaCambios(r: ReposicionCompleta): Record<string, string | null> {
       minute: '2-digit',
     }),
     Tipo: r.tipo,
+    Área: n(r.area?.nombre),
     // Un renglón por defecto, con lo suyo adentro: así el "antes y después" de una
     // corrección dice QUÉ defecto cambió y no solo que algo cambió.
     Defectos: n(
@@ -145,6 +146,47 @@ export class CosteoReposicionesService {
       where: { activo: true },
       orderBy: { nombre: 'asc' },
     });
+  }
+
+  /**
+   * Las plantas que se pueden elegir al registrar (Digitexsa 1 / 2). Son de la EMPRESA: una
+   * empresa sin áreas (Digitalpro) recibe una lista vacía y la pantalla no muestra el campo.
+   */
+  listarAreas(idEmpresa: number) {
+    return this.prisma.areaReposicion.findMany({
+      where: { idEmpresa, activo: true },
+      select: { idArea: true, codigo: true, nombre: true },
+      orderBy: [{ orden: 'asc' }, { codigo: 'asc' }],
+    });
+  }
+
+  /**
+   * Resuelve el área de la reposición contra el catálogo de la empresa.
+   *
+   * - La empresa NO tiene áreas activas → `null`: el campo no aplica y se ignora lo que mande
+   *   el cliente (no se guarda un área ajena).
+   * - La empresa SÍ tiene → es OBLIGATORIA y tiene que ser una de las suyas. Sin esto el dato
+   *   se llenaría a medias y la estadística por planta no serviría.
+   *
+   * La obligatoriedad vive acá y no en el DTO porque depende de la empresa. Una reposición
+   * anterior a esto (sin área) que se corrija desde "devuelta" también debe elegirla: corregir
+   * es volver a capturarla.
+   */
+  private async resolverArea(
+    idArea: number | undefined,
+    idEmpresa: number,
+  ): Promise<number | null> {
+    const areas = await this.listarAreas(idEmpresa);
+    if (areas.length === 0) return null;
+    if (idArea == null)
+      throw new BadRequestException(
+        `Elegí el área de la reposición (${areas.map((a) => a.codigo).join(' o ')}).`,
+      );
+    if (!areas.some((a) => a.idArea === idArea))
+      throw new BadRequestException(
+        'El área elegida no existe, está retirada o no es de esta empresa.',
+      );
+    return idArea;
   }
 
   listarDefectos() {
@@ -511,10 +553,13 @@ export class CosteoReposicionesService {
   private camposFormulario(
     dto: Omit<CrearReposicionDto, 'codigoOp'>,
     v: DatosValidados,
+    idArea: number | null,
   ) {
     const principal = v.defectos[0];
     return {
       fecha: new Date(dto.fecha),
+      // Planta de origen, ya resuelta contra el catálogo de la empresa (`resolverArea`).
+      idArea,
       idDepartamento: principal.idDepartamento,
       idEmpleado: principal.idEmpleado,
       idDefecto: principal.idDefecto,
@@ -606,6 +651,7 @@ export class CosteoReposicionesService {
       idEmpresa,
       idUsuarioActor,
     );
+    const idArea = await this.resolverArea(dto.idArea, idEmpresa);
     const v = await this.validarDatos(dto, orden.idOrdenProduccion);
     const usuarioNombre = await nombreParaHistorial(
       this.prisma,
@@ -634,7 +680,7 @@ export class CosteoReposicionesService {
 
       const reposicion = await tx.reposicion.create({
         data: {
-          ...this.camposFormulario(dto, v),
+          ...this.camposFormulario(dto, v, idArea),
           idOrdenProduccion: orden.idOrdenProduccion,
           numeroRepo,
           creadoPor: idUsuarioActor,
@@ -699,6 +745,7 @@ export class CosteoReposicionesService {
       accion: 'CREATE',
       datosNuevos: {
         codigoOp: dto.codigoOp,
+        idArea,
         defectos: v.defectos.length,
         yardasPapel: v.yardasPapel,
         yardasTela: v.yardasTela,
@@ -782,6 +829,7 @@ export class CosteoReposicionesService {
         'Solo se corrige una reposición devuelta, o una que todavía nadie validó.',
       );
 
+    const idArea = await this.resolverArea(dto.idArea, idEmpresa);
     const v = await this.validarDatos(dto, actual.idOrdenProduccion);
     const usuarioNombre = await nombreParaHistorial(
       this.prisma,
@@ -814,7 +862,7 @@ export class CosteoReposicionesService {
       await tx.reposicion.update({
         where: { idReposicion },
         data: {
-          ...this.camposFormulario(dto, v),
+          ...this.camposFormulario(dto, v, idArea),
           estado: 'EN_VALIDACION',
           pasoPendiente: 2,
           estadoDesde: ahora,

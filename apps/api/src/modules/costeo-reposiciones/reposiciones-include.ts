@@ -1,5 +1,7 @@
 /** Lo que se trae de una reposición para mostrarla, imprimirla o espejarla. */
 export const INCLUDE_REPOSICION = {
+  // Planta de origen (DT1 / DT2). Null en las anteriores al 2026-12-02 y en empresas sin áreas.
+  area: true,
   departamento: true,
   defecto: true,
   empleado: true,

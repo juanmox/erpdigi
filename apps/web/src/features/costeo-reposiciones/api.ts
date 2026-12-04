@@ -1,5 +1,6 @@
 import { apiFetch, descargarArchivo } from '@/lib/api'
 import type {
+  AreaReposicion,
   AvisosReposiciones,
   Calandra,
   ConfiguracionReposiciones,
@@ -50,6 +51,8 @@ export interface CrearReposicionBody {
   tipo?: TipoReposicion
   defectos: DefectoBody[]
   bodegaSac?: string
+  /** Planta de origen. Obligatoria si la empresa tiene áreas; el servidor lo exige. */
+  idArea?: number
   // Sin impresora: la asigna el equipo de impresión después.
   idCalandra?: number
   idInsumoTela?: number
@@ -59,6 +62,7 @@ export interface CrearReposicionBody {
 
 export const costeoReposicionesApi = {
   departamentos: () => apiFetch<Departamento[]>('/costeo/reposiciones/departamentos'),
+  areas: () => apiFetch<AreaReposicion[]>('/costeo/reposiciones/areas'),
   defectos: () => apiFetch<Defecto[]>('/costeo/reposiciones/defectos'),
   piezas: () => apiFetch<Pieza[]>('/costeo/reposiciones/piezas'),
   calandras: () => apiFetch<Calandra[]>('/costeo/reposiciones/calandras'),
@@ -170,6 +174,10 @@ export interface FiltrosSeguimiento {
   idCreador?: number
   idDefecto?: number
   idDepartamento?: number
+  /** Planta de origen (DT1 / DT2). */
+  idArea?: number
+  /** Solo las que no tienen área (anteriores al campo). Gana sobre `idArea`. */
+  sinArea?: boolean
   tipo?: string
   idImpresora?: number
   producto?: string

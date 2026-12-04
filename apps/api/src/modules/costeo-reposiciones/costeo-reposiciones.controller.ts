@@ -75,6 +75,9 @@ function filtros(q: Record<string, string | undefined>): FiltrosSeguimiento {
     idCreador: entero(q.idCreador),
     idDefecto: entero(q.idDefecto),
     idDepartamento: entero(q.idDepartamento),
+    idArea: entero(q.idArea),
+    // "Sin área": las anteriores al campo (o las de una empresa sin áreas).
+    sinArea: si(q.sinArea),
     tipo:
       q.tipo === 'REIMPRESION' || q.tipo === 'MATERIALES' ? q.tipo : undefined,
     idImpresora: entero(q.idImpresora),
@@ -120,6 +123,13 @@ export class CosteoReposicionesController {
   @Get('departamentos')
   departamentos() {
     return this.service.listarDepartamentos();
+  }
+
+  /** Las plantas de la empresa (DT1 / DT2); vacío si la empresa no tiene áreas. */
+  @RequirePermissions('costeo.reposicion.ver')
+  @Get('areas')
+  areas(@EmpresaActual() idEmpresa: number) {
+    return this.service.listarAreas(idEmpresa);
   }
 
   @RequirePermissions('costeo.reposicion.ver')

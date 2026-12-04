@@ -616,8 +616,14 @@ model Reposicion {
   /// asignó no tiene rollo montado. Lo resuelve el equipo de impresión al asignarla.
   /// Marca explícita: las históricas tampoco tienen montaje y no son "pendientes".
   descuentoPendiente Boolean  @default(false) @map("descuento_pendiente")
+  /// Planta de origen (Digitexsa 1 / Digitexsa 2), una por reposición. NULL en las anteriores a
+  /// 2026-12-02 ("Sin área": no hay forma confiable de deducirla) y en las empresas que no
+  /// tienen áreas. Distinta de `departamento`, que es el PROCESO donde se originó el defecto.
+  /// El servidor la exige al crear/corregir cuando la empresa tiene áreas activas.
+  idArea            Int?      @map("id_area")
 
   ordenProduccion OrdenProduccion @relation(fields: [idOrdenProduccion], references: [idOrdenProduccion])
+  area            AreaReposicion? @relation(fields: [idArea], references: [idArea], onDelete: Restrict, onUpdate: Cascade)
   eventos         ReposicionEvento[]
   requisicion     RequisicionReposicion?
   departamento    Departamento    @relation(fields: [idDepartamento], references: [idDepartamento])
@@ -644,6 +650,26 @@ model Reposicion {
   @@index([fecha(sort: Desc)])
   @@index([idDefecto])
   @@map("reposicion")
+  @@schema("costeo")
+}
+
+/// Planta de la que sale una reposición (Digitexsa 1 = DT1, Digitexsa 2 = DT2). Catálogo por
+/// EMPRESA: Digitalpro no tiene áreas y no se le exige el campo. Un área usada no se borra,
+/// se retira con `activo = false`.
+// + SQL: CHECK (codigo en mayúsculas y no vacío) · UNIQUE (id_empresa, codigo) · FK a core.empresas
+//   (Int plano sin @relation, como el resto de costeo: evita arrays inversos en core.Empresa).
+model AreaReposicion {
+  idArea    Int     @id @default(autoincrement()) @map("id_area")
+  idEmpresa Int     @map("id_empresa")
+  codigo    String  @db.VarChar(10)
+  nombre    String  @db.VarChar(60)
+  orden     Int     @default(0) @db.SmallInt
+  activo    Boolean @default(true)
+
+  reposiciones Reposicion[]
+
+  @@unique([idEmpresa, codigo], map: "uq_area_reposicion_codigo")
+  @@map("area_reposicion")
   @@schema("costeo")
 }
 

@@ -16,6 +16,7 @@ import { costeoOrdenesApi } from '@/features/costeo-ordenes/api'
 import { ApiError } from '@/lib/api'
 import { avisarError, avisarExito, avisarFaltan } from '@/lib/avisos'
 import { normalizarCodigoCosteo } from '@/lib/codigos-costeo'
+import { cn } from '@/lib/utils'
 import { resumirMateriales } from '@/lib/materiales'
 import { etiquetaItem, resumirPrendas } from '@/lib/prendas'
 import { costeoReposicionesApi } from './api'
@@ -74,6 +75,10 @@ const defectoVacio = (): DefectoForm => ({
 function campoVacio() {
   return {
     fecha: HORA_LOCAL(),
+    // Planta de origen (DT1 / DT2). Sin valor por defecto a propósito: uno precargado se
+    // dejaría pasar sin mirar y llenaría la estadística de datos equivocados. También queda
+    // vacía tras "Registrar y capturar otra": una reposición, una elección.
+    idArea: '',
     bodegaSac: '',
     idCalandra: '',
     idInsumoTela: '',
@@ -87,7 +92,7 @@ const marca = (clave: number, campo: string) => `d${clave}:${campo}`
 export function ReposicionesPage() {
   const marcaEmpresa = useMarcaEmpresa()
   const queryClient = useQueryClient()
-  const { usuario, tienePermiso } = useAuth()
+  const { usuario, idEmpresa, tienePermiso } = useAuth()
   const puedeAnular = tienePermiso('costeo.reposicion.anular')
   const puedeCrear = tienePermiso('costeo.reposicion.crear')
   const puedeImprimirReq = tienePermiso('costeo.reposicion.imprimir_requisicion')
@@ -137,6 +142,12 @@ export function ReposicionesPage() {
   }
 
   const { data: departamentos } = useQuery({ queryKey: ['costeo-reposiciones', 'departamentos'], queryFn: () => costeoReposicionesApi.departamentos() })
+  // Las plantas de la EMPRESA activa (vacío en una empresa sin áreas: el campo ni se muestra).
+  // La clave lleva el id de empresa para no mostrar las de otra al cambiar de empresa.
+  const { data: areas } = useQuery({
+    queryKey: ['costeo-reposiciones', 'areas', idEmpresa],
+    queryFn: () => costeoReposicionesApi.areas(),
+  })
   const { data: defectos } = useQuery({ queryKey: ['costeo-reposiciones', 'defectos'], queryFn: () => costeoReposicionesApi.defectos() })
   const { data: piezas } = useQuery({ queryKey: ['costeo-reposiciones', 'piezas'], queryFn: () => costeoReposicionesApi.piezas() })
   const { data: calandras } = useQuery({ queryKey: ['costeo-reposiciones', 'calandras'], queryFn: () => costeoReposicionesApi.calandras() })
@@ -196,6 +207,7 @@ export function ReposicionesPage() {
         local.setMinutes(local.getMinutes() - local.getTimezoneOffset())
         setCampos({
           fecha: local.toISOString().slice(0, 16),
+          idArea: r.area ? String(r.area.idArea) : '',
           bodegaSac: r.bodegaSac ?? '',
           idCalandra: r.calandra ? String(r.calandra.idCalandra) : '',
           idInsumoTela: r.insumoTela ? String(r.insumoTela.idInsumo) : '',
@@ -343,6 +355,10 @@ export function ReposicionesPage() {
    */
   function loQueFalta(): { campo: string; seccion: string; etiqueta: string }[] {
     const faltan: { campo: string; seccion: string; etiqueta: string }[] = []
+    // Obligatoria solo si la empresa tiene áreas. Si todavía no cargaron (`areas` undefined) no se
+    // exige acá: el servidor la pide igual, con un mensaje que dice cuáles son.
+    if (areas && areas.length > 0 && !campos.idArea)
+      faltan.push({ campo: 'idArea', seccion: 'Datos de la reposición', etiqueta: `Planta de origen (${areas.map((a) => a.codigo).join(' o ')})` })
     defectosForm.forEach((d, i) => {
       const seccion = `Defecto ${i + 1}`
       if (!d.idDepartamento)
@@ -397,6 +413,7 @@ export function ReposicionesPage() {
         fecha: new Date(campos.fecha).toISOString(),
         tipo: esMateriales ? ('MATERIALES' as const) : ('REIMPRESION' as const),
         bodegaSac: campos.bodegaSac || undefined,
+        idArea: campos.idArea ? Number(campos.idArea) : undefined,
         comentario: campos.comentario || undefined,
         defectos: defectosForm.map((d) => ({
           idDefecto: Number(d.idDefecto),
@@ -573,6 +590,44 @@ export function ReposicionesPage() {
             <CardTitle className="text-base">2. Datos de la reposición</CardTitle>
           </CardHeader>
           <CardContent className="space-y-3">
+            {/* Planta de la que sale la reposición. Una por reposición, obligatoria. Son botones
+                grandes y no un desplegable: se elige en cada una (~90 al día) y en planta se
+                usa con el dedo. NO es el departamento (el proceso donde se originó el defecto). */}
+            {areas && areas.length > 0 && (
+              <div>
+                <Label className="mb-1 block text-xs">Planta de origen</Label>
+                <div
+                  role="group"
+                  aria-label="Planta de origen"
+                  data-campo="idArea"
+                  tabIndex={-1}
+                  className={cn(
+                    'grid gap-2 rounded-md outline-none',
+                    invalido('idArea') && 'ring-2 ring-destructive ring-offset-2 ring-offset-background',
+                  )}
+                  style={{ gridTemplateColumns: `repeat(${areas.length}, minmax(0, 1fr))` }}
+                >
+                  {areas.map((a) => {
+                    const elegida = campos.idArea === String(a.idArea)
+                    return (
+                      <Button
+                        key={a.idArea}
+                        type="button"
+                        variant={elegida ? 'default' : 'outline'}
+                        aria-pressed={elegida}
+                        disabled={guardando}
+                        onClick={() => set('idArea', String(a.idArea))}
+                        className="h-auto flex-col gap-0.5 py-3"
+                      >
+                        <span className="text-base font-semibold">{a.codigo}</span>
+                        <span className="text-xs font-normal opacity-80">{a.nombre}</span>
+                      </Button>
+                    )
+                  })}
+                </div>
+              </div>
+            )}
+
             <div className="grid gap-3 sm:grid-cols-2">
               <div>
                 <Label className="mb-1 block text-xs">Fecha y hora</Label>

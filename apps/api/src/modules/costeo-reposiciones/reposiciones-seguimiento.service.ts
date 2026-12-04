@@ -58,6 +58,10 @@ export interface FiltrosSeguimiento {
   idCreador?: number;
   idDefecto?: number;
   idDepartamento?: number;
+  /** Planta de origen (DT1 / DT2). */
+  idArea?: number;
+  /** Solo las que no tienen área (las anteriores al campo). Gana sobre `idArea`. */
+  sinArea?: boolean;
   tipo?: string;
   idImpresora?: number;
   producto?: string;
@@ -92,6 +96,7 @@ const ESTADO_DE_FILTRO: Partial<Record<EstadoFiltro, string[]>> = {
 };
 
 const INCLUDE_LISTADO = {
+  area: { select: { idArea: true, codigo: true, nombre: true } },
   departamento: { select: { nombre: true } },
   defecto: { select: { nombre: true } },
   empleado: { select: { nombres: true } },
@@ -289,6 +294,8 @@ export class ReposicionesSeguimientoService {
     if (f.idDefecto) y.push({ defectos: { some: { idDefecto: f.idDefecto } } });
     if (f.idDepartamento)
       y.push({ defectos: { some: { idDepartamento: f.idDepartamento } } });
+    if (f.sinArea) y.push({ idArea: null });
+    else if (f.idArea) y.push({ idArea: f.idArea });
     if (f.tipo) y.push({ tipo: f.tipo });
     if (f.idImpresora) y.push({ idImpresora: f.idImpresora });
     if (f.producto)
@@ -371,6 +378,9 @@ export class ReposicionesSeguimientoService {
       codigoRepo: r.codigoRepo,
       codigoOp: r.ordenProduccion.codigo,
       cliente: r.ordenProduccion.cliente?.nombre ?? null,
+      // Planta de origen: null = "Sin área" (anterior al campo, o empresa sin áreas).
+      area: r.area?.codigo ?? null,
+      areaNombre: r.area?.nombre ?? null,
       fecha: r.fecha,
       creadoEn: r.creadoEn,
       tipo: r.tipo,
