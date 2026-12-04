@@ -155,6 +155,8 @@ export function OrdenesPage() {
                     <TableHead>Desarrollo</TableHead>
                     <TableHead>Producto</TableHead>
                     <TableHead>Estatus</TableHead>
+                    <TableHead>Tipo</TableHead>
+                    <TableHead>Ruta</TableHead>
                     <TableHead>Tallas</TableHead>
                     {puedeEditar && <TableHead />}
                   </TableRow>
@@ -166,6 +168,14 @@ export function OrdenesPage() {
                       <TableCell>{l.producto.desarrollo ?? '—'}</TableCell>
                       <TableCell>{l.producto.codigo}</TableCell>
                       <TableCell>{l.estatus}</TableCell>
+                      <TableCell>
+                        {l.tipoOrden.codigo === 'NORMAL' ? (
+                          <span className="text-ink-faint">Normal</span>
+                        ) : (
+                          <span className="font-medium">{l.tipoOrden.nombre}</span>
+                        )}
+                      </TableCell>
+                      <TableCell title={l.ruta?.nombre}>{l.ruta ? l.ruta.numero : '—'}</TableCell>
                       <TableCell className="whitespace-normal">
                         {l.tallas.map((t) => `${t.talla.nombre}:${t.cantidad}`).join('  ·  ')}
                       </TableCell>
@@ -206,6 +216,8 @@ export function OrdenesPage() {
           { key: 'linea', header: 'Item', render: (f) => f.codigoLine ?? '—' },
           { key: 'producto', header: 'Producto', render: (f) => f.productoCodigo ?? '—' },
           { key: 'cliente', header: 'Cliente', render: (f) => f.clienteCodigo ?? '—' },
+          { key: 'tipo', header: 'Tipo', render: (f) => f.tipoOrden ?? '—' },
+          { key: 'ruta', header: 'Ruta', render: (f) => f.rutaNumero ?? '—' },
           {
             key: 'total',
             header: 'Cantidad',

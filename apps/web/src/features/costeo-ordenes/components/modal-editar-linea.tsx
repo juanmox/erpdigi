@@ -14,6 +14,7 @@ import { costeoOrdenesApi } from '../api'
 import type { LineaProduccionDetalle } from '../types'
 
 const SIN_IMPRESORA = '__sin_impresora__'
+const SIN_RUTA = '__sin_ruta__'
 
 interface TallaEditable {
   idTalla: number
@@ -52,12 +53,18 @@ export function ModalEditarLinea({
   const [fechaCliente, setFechaCliente] = useState('')
   const [fechaEntregar, setFechaEntregar] = useState('')
   const [estatus, setEstatus] = useState('')
-  const [prioridad, setPrioridad] = useState('')
+  const [idTipoOrden, setIdTipoOrden] = useState('')
+  const [idRuta, setIdRuta] = useState(SIN_RUTA)
   const [guardando, setGuardando] = useState(false)
 
   const { data: tallasCatalogo } = useQuery({
     queryKey: ['costeo-ordenes', 'edicion', 'tallas'],
     queryFn: () => costeoOrdenesApi.tallasEdicion(),
+    enabled: open,
+  })
+  const { data: produccion } = useQuery({
+    queryKey: ['costeo-ordenes', 'edicion', 'rutas-tipos'],
+    queryFn: () => costeoOrdenesApi.rutasYTipos(),
     enabled: open,
   })
   const { data: impresoras } = useQuery({
@@ -98,7 +105,8 @@ export function ModalEditarLinea({
     setFechaCliente(linea.fechaCliente ? linea.fechaCliente.slice(0, 10) : '')
     setFechaEntregar(linea.fechaEntregar ? linea.fechaEntregar.slice(0, 10) : '')
     setEstatus(linea.estatus)
-    setPrioridad(linea.prioridad ?? '')
+    setIdTipoOrden(String(linea.idTipoOrden))
+    setIdRuta(linea.idRuta ? String(linea.idRuta) : SIN_RUTA)
   }, [open, linea])
 
   function agregarTalla() {
@@ -156,8 +164,9 @@ export function ModalEditarLinea({
       if (fechaEntregar !== fechaEntregarActual) payload.fechaEntregar = fechaEntregar || null
 
       if (estatus.trim() && estatus.trim() !== linea.estatus) payload.estatus = estatus.trim()
-      const prioridadNueva = prioridad.trim() || null
-      if (prioridadNueva !== (linea.prioridad ?? null)) payload.prioridad = prioridadNueva
+      if (Number(idTipoOrden) !== linea.idTipoOrden) payload.idTipoOrden = Number(idTipoOrden)
+      const idRutaActual = linea.idRuta ? String(linea.idRuta) : SIN_RUTA
+      if (idRuta !== idRutaActual) payload.idRuta = idRuta === SIN_RUTA ? null : Number(idRuta)
 
       if (Object.keys(payload).length === 0) {
         onOpenChange(false)
@@ -304,14 +313,50 @@ export function ModalEditarLinea({
               </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
               <div>
                 <Label className="mb-1 block text-xs">Estatus</Label>
                 <Input value={estatus} onChange={(e) => setEstatus(e.target.value)} />
               </div>
               <div>
-                <Label className="mb-1 block text-xs">Prioridad</Label>
-                <Input value={prioridad} onChange={(e) => setPrioridad(e.target.value)} placeholder="Ej: RUSH" />
+                <Label className="mb-1 block text-xs">Tipo de orden</Label>
+                <Select value={idTipoOrden} onValueChange={setIdTipoOrden}>
+                  <SelectTrigger className="w-full">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {/* Si el actual está retirado, igual se muestra. */}
+                    {produccion && !produccion.tipos.some((t) => t.idTipoOrden === linea.idTipoOrden) && (
+                      <SelectItem value={String(linea.idTipoOrden)}>{linea.tipoOrden.nombre}</SelectItem>
+                    )}
+                    {produccion?.tipos.map((t) => (
+                      <SelectItem key={t.idTipoOrden} value={String(t.idTipoOrden)}>
+                        {t.nombre}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div>
+                <Label className="mb-1 block text-xs">Ruta</Label>
+                <Select value={idRuta} onValueChange={setIdRuta}>
+                  <SelectTrigger className="w-full">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value={SIN_RUTA}>Sin ruta</SelectItem>
+                    {produccion && linea.ruta && !produccion.rutas.some((r) => r.idRuta === linea.idRuta) && (
+                      <SelectItem value={String(linea.ruta.idRuta)}>
+                        {linea.ruta.numero}. {linea.ruta.nombre}
+                      </SelectItem>
+                    )}
+                    {produccion?.rutas.map((r) => (
+                      <SelectItem key={r.idRuta} value={String(r.idRuta)}>
+                        {r.numero}. {r.nombre}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
               </div>
             </div>
           </div>

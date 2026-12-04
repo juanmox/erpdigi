@@ -25,6 +25,11 @@ export interface FilaPreviewLinea {
   fechaEntregar: string | null
   estatus: string
   prioridad: string | null
+  /** Tipo de orden resuelto por el servidor (MES). */
+  tipoOrden: string | null
+  /** Lo que decía la celda "Ruta". */
+  rutaTexto: string | null
+  rutaNumero: number | null
   tallas: FilaTallaCantidad[]
   /** Prendas; no incluye las yardas de un servicio. */
   totalPiezas: number
@@ -45,6 +50,10 @@ export interface LineaProduccionDetalle {
   fechaCliente: string | null
   fechaEntregar: string | null
   prioridad: string | null
+  idRuta: number | null
+  ruta: { idRuta: number; numero: number; nombre: string } | null
+  idTipoOrden: number
+  tipoOrden: { idTipoOrden: number; codigo: string; nombre: string }
   /** Ya tiene consumo de producción vigente. */
   enviada: boolean
   // Desarrollo↔Producto es biunívoco — se lee del producto, nunca se
@@ -86,7 +95,14 @@ export interface EditarLineaPayload {
   fechaCliente?: string | null
   fechaEntregar?: string | null
   estatus?: string
-  prioridad?: string | null
+  idTipoOrden?: number
+  idRuta?: number | null
+}
+
+/** Opciones de producción para el editor de ítems. */
+export interface RutasYTipos {
+  tipos: { idTipoOrden: number; codigo: string; nombre: string }[]
+  rutas: { idRuta: number; numero: number; nombre: string }[]
 }
 
 export interface ClienteRef {

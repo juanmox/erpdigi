@@ -222,6 +222,18 @@ const PERMISOS_COSTEO = [
 // - Administrador IT: acceso técnico completo a costeo.* (soporte/
 //   configuración), sin los permisos `plataforma.*` de ADMIN (usuarios,
 //   roles, empresas).
+// MES (Producción, docs/05). Los reciben ADMIN y los roles que los listan.
+const PERMISOS_PRODUCCION = [
+  'produccion.mes.ver',
+  'produccion.movimiento.capturar',
+  'produccion.movimiento.corregir',
+  'produccion.configurar',
+  // Ver las dos empresas a la vez en las pantallas de planta (decisión D-7).
+  'produccion.consolidado.ver',
+  // Solo supervisión y gerencia (decisión D-5).
+  'produccion.productividad.ver',
+]
+
 const ROLES_GRANULARES_COSTEO: Array<[codigo: string, nombre: string, permisos: string[]]> = [
   [
     'OPERADOR_IMPRESION',
@@ -444,8 +456,14 @@ const ROLES_GRANULARES_COSTEO: Array<[codigo: string, nombre: string, permisos: 
       'costeo.dashboard.ver',
       'costeo.material.ver',
       'costeo.material.entregar',
+      'produccion.mes.ver',
+      'produccion.movimiento.capturar',
+      'produccion.movimiento.corregir',
+      'produccion.productividad.ver',
     ],
   ],
+  // Aditivo: se agrega por persona desde /usuarios a quien escanea en planta.
+  ['MES_OPERARIO', 'MES — Escaneo en planta', ['produccion.mes.ver', 'produccion.movimiento.capturar']],
   [
     'GERENCIA_COSTEO',
     'Gerencia',
@@ -470,6 +488,9 @@ const ROLES_GRANULARES_COSTEO: Array<[codigo: string, nombre: string, permisos: 
       'costeo.dashboard.ver_financiero',
       'costeo.material.ver',
       'costeo.reposicion.metricas',
+      'produccion.mes.ver',
+      'produccion.consolidado.ver',
+      'produccion.productividad.ver',
     ],
   ],
   ['ADMIN_IT_COSTEO', 'Administrador IT — Costeo', [...PERMISOS_COSTEO]],
@@ -796,6 +817,12 @@ const TALLAS_ADICIONALES: { nombre: string; orden: number; grupo: string }[] = [
 // de códigos con puntos. Se escribe en cada corrida del seed, así que corregir
 // un texto acá alcanza para que cambie en pantalla.
 const DESCRIPCIONES_PERMISOS: Record<string, string> = {
+  'produccion.mes.ver': 'Ver el seguimiento de producción (MES): piezas por estación, órdenes y su historial',
+  'produccion.movimiento.capturar': 'Registrar el ingreso y la salida de órdenes en las estaciones (escaneo)',
+  'produccion.movimiento.corregir': 'Anular o corregir movimientos de producción, propios o ajenos',
+  'produccion.configurar': 'Administrar estaciones, subestaciones, rutas y totes',
+  'produccion.consolidado.ver': 'Ver la producción de planta de las dos empresas a la vez',
+  'produccion.productividad.ver': 'Ver la productividad por persona y por turno',
   // ── Plataforma ──
   'plataforma.usuarios.administrar':
     'Crear usuarios, asignarles roles, activarlos y cambiarles la contraseña',
@@ -1146,6 +1173,7 @@ async function main() {
     ...PERMISOS_EDITOR_ADICIONALES,
     ...PERMISOS_ADMIN_ADICIONALES,
     ...PERMISOS_COSTEO,
+    ...PERMISOS_PRODUCCION,
   ])
 
   const rolesGranularesCosteo = await Promise.all(

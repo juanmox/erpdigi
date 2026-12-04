@@ -190,6 +190,8 @@ model OrdenProduccion {
   enBlancoYd        Decimal   @default(4) @map("en_blanco_yd") @db.Decimal(12, 4)
   fechaRecibido     DateTime? @map("fecha_recibido") @db.Date
   fechaCompromiso   DateTime? @map("fecha_compromiso") @db.Date
+  /// MES: se fija cuando llega a Despachado el último ítem.
+  fechaExportacion  DateTime? @map("fecha_exportacion") @db.Timestamptz(3)
   estatus           String    @default("ABIERTO") @db.VarChar(20)
   creadoEn          DateTime  @default(now()) @map("creado_en") @db.Timestamptz(3)
   creadoPor         Int       @map("creado_por")
@@ -473,11 +475,18 @@ model LineaProduccion {
   // está confirmado que sea una lista cerrada.
   imagen             String?   @db.VarChar(500)
   prioridad          String?   @db.VarChar(20)
+  // MES (docs/05): la ruta es de cada ÍTEM, el tipo de orden normaliza el texto
+  // de `prioridad` (1 = NORMAL, el vacío) y la exportación la fija Despachado.
+  idRuta             Int?      @map("id_ruta")
+  idTipoOrden        Int       @default(1) @map("id_tipo_orden")
+  fechaExportacion   DateTime? @map("fecha_exportacion") @db.Timestamptz(3)
   procesadaEn        DateTime? @map("procesada_en") @db.Timestamptz(3)
   creadoEn           DateTime  @default(now()) @map("creado_en") @db.Timestamptz(3)
   creadoPor          Int       @map("creado_por")
 
   ordenProduccion OrdenProduccion        @relation(fields: [idOrdenProduccion], references: [idOrdenProduccion])
+  ruta            Ruta?                  @relation(fields: [idRuta], references: [idRuta], onDelete: Restrict, onUpdate: NoAction)
+  tipoOrden       TipoOrden              @relation(fields: [idTipoOrden], references: [idTipoOrden], onDelete: Restrict, onUpdate: NoAction)
   producto        Producto               @relation(fields: [idProducto], references: [idProducto])
   impresora       Impresora?             @relation(fields: [idImpresora], references: [idImpresora])
   tipoPapel       TipoPapel?             @relation(fields: [idTipoPapel], references: [idTipoPapel])

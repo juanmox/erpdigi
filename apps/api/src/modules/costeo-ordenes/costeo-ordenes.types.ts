@@ -78,7 +78,13 @@ export interface FilaPreviewLinea {
   fechaCliente: string | null;
   fechaEntregar: string | null;
   estatus: string;
+  /** Lo que decía la celda "Tipo de orden"; el aplicar lo vuelve a resolver. */
   prioridad: string | null;
+  /** Nombre del tipo resuelto (para el preview). Null si la celda no se entendió. */
+  tipoOrden: string | null;
+  /** Lo que decía la celda "Ruta"; el aplicar lo vuelve a resolver. */
+  rutaTexto: string | null;
+  rutaNumero: number | null;
   tallas: FilaTallaCantidad[];
   /** Prendas: no incluye las yardas de un servicio (talla YARDAS). */
   totalPiezas: number;

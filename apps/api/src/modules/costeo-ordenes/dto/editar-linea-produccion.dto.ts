@@ -71,7 +71,19 @@ export class EditarLineaProduccionDto {
   @MinLength(1)
   estatus?: string;
 
+  /** Lo que mandaba la pantalla anterior; hoy se usa `idTipoOrden`. */
   @IsOptional()
   @IsString()
   prioridad?: string | null;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  idTipoOrden?: number;
+
+  /** `null` = quitar la ruta. */
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  idRuta?: number | null;
 }

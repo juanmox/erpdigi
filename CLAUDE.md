@@ -101,6 +101,19 @@ Cosas que el usuario pidió o aprobó y dejó para después a propósito. Al ret
   `C:\Users\PETER\.claude\plans\serene-popping-lemur.md` (4 fases desplegables por separado, con interruptor por empresa para la fuente del consumo
   de papel). Pensado para un fin de semana; no ejecutar sin pedirlo.
 
+## MES — seguimiento de producción por OP (2026-12-04, Fase 0 SOLO LOCAL, sin commitear)
+Diseño completo, decisiones D-1 a D-12, plan por fases y estado en
+`docs/05-MES-SEGUIMIENTO-PRODUCCION.md`. Lo esencial: ruta de producción **por ítem**, estaciones con
+**subestaciones**, **cantidades parciales** desde la Fase 1 (la unidad que se mueve es el "bulto"),
+tipo de orden (vacío=Normal, RUSH=Urgente, STH=Ship to Home, MTS=My Team Shop, Muestra), QR
+solo con letras y números, y espejo a Sheets durante la transición.
+- Fase 0 construida: schema nuevo `produccion` (catálogos globales), columnas `id_ruta`/
+  `id_tipo_orden`/`fecha_exportacion`, plantilla de Órdenes con "Tipo de orden" y "Ruta", y permisos
+  `produccion.*`. Detalle en el §12 del documento. Siguiente: Fase 1 (bultos, movimientos, escaneo,
+  hoja viajera con QR, seguimiento de OP).
+- ⚠️ El id 1 de `produccion.tipo_orden` es NORMAL y es el DEFAULT de la línea: no renumerarlo.
+- `linea_produccion.prioridad` queda como registro del texto original; manda `id_tipo_orden`.
+
 ## Costeo Real — módulo nuevo en construcción (Fase 3 adelantada)
 Especificación completa en `PROMPT_CLAUDE_CODE.md` (830+ líneas, no se repite aquí), con hallazgos
 forenses del sistema legacy en `ANEXO_A_Hallazgos.md` y catálogos semilla en `ANEXO_B_Catalogos.md`

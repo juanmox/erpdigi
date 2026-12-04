@@ -1,0 +1,73 @@
+// MES (Manufacturing Execution System) — Fase 0: catálogos.
+// Diseño y decisiones: docs/05-MES-SEGUIMIENTO-PRODUCCION.md
+// Globales (sin id_empresa): la planta es una sola.
+
+/// Estación o subestación (`idEstacionPadre`). El código va en el QR del cartel.
+model Estacion {
+  idEstacion      Int     @id @default(autoincrement()) @map("id_estacion")
+  codigo          String  @unique(map: "ux_estacion_codigo") @db.VarChar(10)
+  nombre          String  @db.VarChar(60)
+  idEstacionPadre Int?    @map("id_estacion_padre")
+  orden           Int     @default(0)
+  /// Se usa desde cualquier punto de la ruta sin avisar de salto (Hold, etc.).
+  fueraDeRuta     Boolean @default(false) @map("fuera_de_ruta")
+  requiereMotivo  Boolean @default(false) @map("requiere_motivo")
+  pideSalida      Boolean @default(false) @map("pide_salida")
+  usaTote         Boolean @default(false) @map("usa_tote")
+  activa          Boolean @default(true)
+
+  padre         Estacion?      @relation("SubEstacion", fields: [idEstacionPadre], references: [idEstacion], onDelete: Restrict, onUpdate: NoAction)
+  subestaciones Estacion[]     @relation("SubEstacion")
+  rutas         RutaEstacion[]
+
+  @@index([idEstacionPadre], map: "idx_estacion_padre")
+  @@map("estacion")
+  @@schema("produccion")
+}
+
+/// Secuencia de estaciones que recorre un ítem.
+model Ruta {
+  idRuta Int     @id @default(autoincrement()) @map("id_ruta")
+  numero Int     @unique(map: "ux_ruta_numero") @db.SmallInt
+  nombre String  @db.VarChar(80)
+  activa Boolean @default(true)
+
+  estaciones RutaEstacion[]
+  /// Relación inversa del módulo Costeo (costeo.prisma).
+  lineas     LineaProduccion[]
+
+  @@map("ruta")
+  @@schema("produccion")
+}
+
+model RutaEstacion {
+  idRutaEstacion Int @id @default(autoincrement()) @map("id_ruta_estacion")
+  idRuta         Int @map("id_ruta")
+  idEstacion     Int @map("id_estacion")
+  secuencia      Int @db.SmallInt
+
+  ruta     Ruta     @relation(fields: [idRuta], references: [idRuta], onDelete: Cascade, onUpdate: NoAction)
+  estacion Estacion @relation(fields: [idEstacion], references: [idEstacion], onDelete: Restrict, onUpdate: NoAction)
+
+  @@unique([idRuta, secuencia], map: "ux_ruta_estacion_secuencia")
+  @@unique([idRuta, idEstacion], map: "ux_ruta_estacion_estacion")
+  @@index([idEstacion], map: "idx_ruta_estacion_estacion")
+  @@map("ruta_estacion")
+  @@schema("produccion")
+}
+
+/// NORMAL (el vacío), RUSH = Urgente, STH = Ship to Home, MTS = My Team Shop,
+/// MUESTRA. El id 1 es NORMAL: es el default de la línea.
+model TipoOrden {
+  idTipoOrden Int     @id @default(autoincrement()) @map("id_tipo_orden")
+  codigo      String  @unique(map: "ux_tipo_orden_codigo") @db.VarChar(20)
+  nombre      String  @db.VarChar(60)
+  orden       Int     @default(0) @db.SmallInt
+  activo      Boolean @default(true)
+
+  /// Relación inversa del módulo Costeo (costeo.prisma).
+  lineas LineaProduccion[]
+
+  @@map("tipo_orden")
+  @@schema("produccion")
+}

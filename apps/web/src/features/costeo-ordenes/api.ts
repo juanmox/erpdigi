@@ -8,6 +8,7 @@ import type {
   ListadoOrdenes,
   OrdenProduccionDetalle,
   ProductoBusqueda,
+  RutasYTipos,
   TallaCatalogo,
 } from './types'
 
@@ -30,6 +31,7 @@ export const costeoOrdenesApi = {
   clientes: () => apiFetch<ClienteRef[]>('/costeo/ordenes/clientes'),
   // ── Edición de órdenes ya cargadas (gateado costeo.orden.editar) ──
   tallasEdicion: () => apiFetch<TallaCatalogo[]>('/costeo/ordenes/edicion/catalogos'),
+  rutasYTipos: () => apiFetch<RutasYTipos>('/costeo/ordenes/edicion/rutas-tipos'),
   buscarProductosEdicion: (q: string) =>
     apiFetch<ProductoBusqueda[]>(`/costeo/ordenes/edicion/productos?q=${encodeURIComponent(q)}`),
   editarOrden: (id: number, dto: EditarOrdenPayload) =>

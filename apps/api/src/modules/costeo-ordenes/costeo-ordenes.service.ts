@@ -10,6 +10,7 @@ import { fechaCelda, textoCelda } from '../../common/excel-celda';
 import { parsearCodigoOp } from '../../common/op-codigo';
 import { mensajeOpNoEncontrada } from '../../common/op-otra-empresa';
 import { separarCantidad } from '../../common/cantidad-linea';
+import { resolverRuta, resolverTipoOrden } from '../../common/mes-catalogos';
 import { PrismaService } from '../../prisma/prisma.service';
 import { parcialesDeServicio } from '../../common/servicio-parcial';
 import { ligarMaterialesPendientes } from '../costeo-materiales/costeo-materiales.service';
@@ -99,7 +100,16 @@ const ALIAS_COLUMNAS = {
   fechaCliente: ['fecha cliente'],
   fechaEntregar: ['fecha entregar'],
   estatus: ['estatus'],
-  prioridad: ['prioridad (opcional)', 'prioridad'],
+  // Se llamaba "Prioridad" hasta el MES (2026-12-04): es el TIPO DE ORDEN
+  // (Normal, Urgente, Ship to Home…). Los archivos ya armados siguen cargando.
+  prioridad: [
+    'tipo de orden (opcional)',
+    'tipo de orden',
+    'prioridad (opcional)',
+    'prioridad',
+  ],
+  // MES: la ruta de producción es de cada ÍTEM (cada fila).
+  ruta: ['ruta (opcional)', 'ruta (numero, opcional)', 'ruta'],
   enBlanco: [ENCABEZADO_EN_BLANCO.toLowerCase()],
 } as const;
 
@@ -364,6 +374,10 @@ export class CosteoOrdenesService {
               },
             },
             tallas: { include: { talla: true } },
+            ruta: { select: { idRuta: true, numero: true, nombre: true } },
+            tipoOrden: {
+              select: { idTipoOrden: true, codigo: true, nombre: true },
+            },
             // Solo para saber si la línea ya se envió a imprimir; `take: 1`
             // porque alcanza con que exista uno.
             consumosPapel: {
@@ -655,6 +669,7 @@ export class CosteoOrdenesService {
       fechaEntregar: Date | null;
       estatus: string;
       prioridad: string;
+      ruta: string;
       /** null = la celda traía texto que no se pudo interpretar. */
       enBlanco: boolean | null;
       tallas: FilaTallaCantidad[];
@@ -708,10 +723,13 @@ export class CosteoOrdenesService {
         fechaEntregar: fecha(row, 'fechaEntregar'),
         estatus: texto(row, 'estatus'),
         prioridad: texto(row, 'prioridad'),
+        ruta: texto(row, 'ruta'),
         tallas,
         tallasIgnoradas,
       });
     });
+
+    const catalogosMes = await this.catalogosMes(this.prisma);
 
     const [clientes, subclientes, productos, impresoras, existentesLine] =
       await Promise.all([
@@ -812,6 +830,8 @@ export class CosteoOrdenesService {
       const { piezas: totalPiezas, yardas: totalYardas } = separarCantidad(
         r.tallas,
       );
+      const rTipo = resolverTipoOrden(r.prioridad, catalogosMes.tipos);
+      const rRuta = resolverRuta(r.ruta, catalogosMes.rutas);
 
       let error: string | null = null;
       if (!opParsed)
@@ -859,6 +879,10 @@ export class CosteoOrdenesService {
       else if (r.enBlanco === null)
         error =
           'La columna "En blanco" no se pudo interpretar (usá SI o NO, o dejala vacía)';
+      // Un tipo o una ruta mal escritos tienen que verse: convertirlos en
+      // "Normal" o "sin ruta" en silencio escondería una orden urgente.
+      else if (!rTipo.ok) error = rTipo.motivo;
+      else if (!rRuta.ok) error = rRuta.motivo;
 
       return {
         fila: r.fila,
@@ -884,6 +908,9 @@ export class CosteoOrdenesService {
         fechaEntregar: r.fechaEntregar?.toISOString() ?? null,
         estatus: r.estatus || 'ABIERTO',
         prioridad: r.prioridad || null,
+        tipoOrden: rTipo.ok ? rTipo.tipo.nombre : null,
+        rutaTexto: r.ruta || null,
+        rutaNumero: rRuta.ok ? (rRuta.ruta?.numero ?? null) : null,
         tallas: r.tallas,
         totalPiezas,
         totalYardas,
@@ -1072,6 +1099,10 @@ export class CosteoOrdenesService {
         );
       }
 
+      // Se resuelven de nuevo desde el texto: lo que mostró el preview pasó por
+      // el navegador y no se toma como dato.
+      const catalogosMes = await this.catalogosMes(tx);
+
       const idOrdenPorCodigo = new Map<string, number>();
       let ordenesCreadas = 0;
       let lineasCreadas = 0;
@@ -1132,6 +1163,13 @@ export class CosteoOrdenesService {
         if (!codigoLine)
           throw new BadRequestException(`La fila ${f.fila} se quedó sin Item`);
 
+        const rTipo = resolverTipoOrden(f.prioridad, catalogosMes.tipos);
+        if (!rTipo.ok)
+          throw new BadRequestException(`Fila ${f.fila}: ${rTipo.motivo}`);
+        const rRuta = resolverRuta(f.rutaTexto, catalogosMes.rutas);
+        if (!rRuta.ok)
+          throw new BadRequestException(`Fila ${f.fila}: ${rRuta.motivo}`);
+
         const linea = await tx.lineaProduccion.create({
           data: {
             codigoLine,
@@ -1148,7 +1186,11 @@ export class CosteoOrdenesService {
             fechaCliente: f.fechaCliente ? new Date(f.fechaCliente) : null,
             fechaEntregar: f.fechaEntregar ? new Date(f.fechaEntregar) : null,
             estatus: f.estatus,
+            // `prioridad` guarda lo que decía el archivo; lo que manda es el
+            // tipo de orden resuelto.
             prioridad: f.prioridad,
+            idTipoOrden: rTipo.tipo.idTipoOrden,
+            idRuta: rRuta.ruta?.idRuta ?? null,
             creadoPor: idUsuarioActor,
           },
         });
@@ -1205,6 +1247,7 @@ export class CosteoOrdenesService {
       select: { codigo: true, nombre: true },
       orderBy: { nombre: 'asc' },
     });
+    const { tipos, rutas } = await this.catalogosMes(this.prisma);
 
     const wb = new ExcelJS.Workbook();
     wb.creator = 'Digitexsa ERP';
@@ -1225,7 +1268,8 @@ export class CosteoOrdenesService {
       'Una fila por ítem/línea. Si varias filas comparten la misma OP, los datos de OP se toman de la primera fila donde aparece. ' +
       'Cliente y Producto deben coincidir con códigos ya existentes — un producto que no exista todavía queda pendiente en el preview, no se crea automáticamente. ' +
       'El tipo de prenda (estilo), la línea, el género y la composición son del PRODUCTO y se cargan en Gestión de datos → Productos, no acá. ' +
-      'El Item lo asigna el sistema: es la Orden de compra más un correlativo que arranca en 1 (7011883171-1, -2, -3…), en el orden en que van las filas. Por eso la Orden de compra es obligatoria y el orden de las filas importa.';
+      'El Item lo asigna el sistema: es la Orden de compra más un correlativo que arranca en 1 (7011883171-1, -2, -3…), en el orden en que van las filas. Por eso la Orden de compra es obligatoria y el orden de las filas importa. ' +
+      'Tipo de orden: vacío es Normal (ver hoja "Tipos de orden"). Ruta: el número de ruta de producción de ese ítem (ver hoja "Rutas").';
     ws.getCell('A2').font = { size: 9, color: { argb: 'FF888888' } };
 
     const headerRow = ws.getRow(4);
@@ -1252,13 +1296,15 @@ export class CosteoOrdenesService {
       'Fecha cliente',
       'Fecha entregar',
       'Estatus',
-      'Prioridad (opcional)',
+      'Tipo de orden (opcional)',
       ...TALLAS_IMPORT_LINEAS,
       ENCABEZADO_EN_BLANCO,
+      // Al final para no correr las columnas de quien pega datos de un archivo
+      // armado con la plantilla anterior (el parser lee por nombre igual).
+      'Ruta (opcional)',
     ];
     headerRow.eachCell(estiloEncabezado);
-    // 14 columnas fijas (antes 15: se quitó "Código de línea") + tallas
-    // + "En blanco".
+    // 13 columnas fijas + tallas + "En blanco" + "Ruta".
     const anchos = [
       16, // OP
       16, // Cliente
@@ -1272,9 +1318,10 @@ export class CosteoOrdenesService {
       12, // Fecha cliente
       12, // Fecha entregar
       12, // Estatus
-      12, // Prioridad
+      22, // Tipo de orden
       ...TALLAS_IMPORT_LINEAS.map(() => 8),
       16, // En blanco
+      16, // Ruta
     ];
     anchos.forEach((w, i) => (ws.getColumn(i + 1).width = w));
 
@@ -1286,7 +1333,65 @@ export class CosteoOrdenesService {
     [14, 46].forEach((w, i) => (wsClientes.getColumn(i + 1).width = w));
     clientes.forEach((c) => wsClientes.addRow([c.codigo, c.nombre]));
 
+    // --- Referencia del MES: qué se puede escribir en Tipo de orden y Ruta ---
+    const wsRutas = wb.addWorksheet('Rutas');
+    const encRutas = wsRutas.getRow(1);
+    encRutas.values = ['Ruta', 'Nombre', 'Estaciones, en orden'];
+    encRutas.eachCell(estiloEncabezado);
+    [8, 28, 120].forEach((w, i) => (wsRutas.getColumn(i + 1).width = w));
+    rutas
+      .filter((r) => r.activa)
+      .forEach((r) =>
+        wsRutas.addRow([
+          r.numero,
+          r.nombre,
+          r.estaciones.map((e) => e.estacion.nombre).join(' > '),
+        ]),
+      );
+
+    const wsTipos = wb.addWorksheet('Tipos de orden');
+    const encTipos = wsTipos.getRow(1);
+    encTipos.values = ['Código', 'Tipo'];
+    encTipos.eachCell(estiloEncabezado);
+    [14, 24].forEach((w, i) => (wsTipos.getColumn(i + 1).width = w));
+    tipos
+      .filter((t) => t.activo)
+      .forEach((t) =>
+        wsTipos.addRow([
+          t.codigo === 'NORMAL' ? '(vacío)' : t.codigo,
+          t.nombre,
+        ]),
+      );
+
     return wb.xlsx.writeBuffer();
+  }
+
+  /** Catálogos de producción que resuelven las columnas Tipo de orden y Ruta. */
+  private async catalogosMes(db: Prisma.TransactionClient) {
+    const [tipos, rutas] = await Promise.all([
+      db.tipoOrden.findMany({ orderBy: { orden: 'asc' } }),
+      db.ruta.findMany({
+        orderBy: { numero: 'asc' },
+        include: {
+          estaciones: {
+            orderBy: { secuencia: 'asc' },
+            include: { estacion: { select: { nombre: true } } },
+          },
+        },
+      }),
+    ]);
+    return { tipos, rutas };
+  }
+
+  /** Opciones de ruta y tipo de orden para el editor de ítems. */
+  async rutasYTipos() {
+    const { tipos, rutas } = await this.catalogosMes(this.prisma);
+    return {
+      tipos: tipos.filter((t) => t.activo),
+      rutas: rutas
+        .filter((r) => r.activa)
+        .map((r) => ({ idRuta: r.idRuta, numero: r.numero, nombre: r.nombre })),
+    };
   }
 
   // ========================================================================
@@ -1563,7 +1668,39 @@ export class CosteoOrdenesService {
         ? new Date(dto.fechaEntregar)
         : null;
     if (dto.estatus !== undefined) data.estatus = dto.estatus;
-    if (dto.prioridad !== undefined) data.prioridad = dto.prioridad;
+
+    // Tipo de orden y ruta (MES). Se pueden cambiar aunque el ítem ya se haya
+    // enviado a impresión: no entran en ningún cálculo de consumo.
+    if (dto.idTipoOrden !== undefined || dto.prioridad !== undefined) {
+      const { tipos } = await this.catalogosMes(this.prisma);
+      // `prioridad` (texto) es lo que mandaba la pantalla anterior; se sigue
+      // aceptando para que una pestaña sin recargar no pierda el cambio.
+      let idTipo = dto.idTipoOrden;
+      if (idTipo === undefined) {
+        const r = resolverTipoOrden(dto.prioridad, tipos);
+        if (!r.ok) throw new BadRequestException(r.motivo);
+        idTipo = r.tipo.idTipoOrden;
+      }
+      const tipo = tipos.find((t) => t.idTipoOrden === idTipo);
+      if (!tipo || (!tipo.activo && idTipo !== anterior.idTipoOrden))
+        throw new BadRequestException(
+          'El tipo de orden no existe o está retirado',
+        );
+      data.tipoOrden = { connect: { idTipoOrden: tipo.idTipoOrden } };
+      data.prioridad = tipo.codigo === 'NORMAL' ? null : tipo.codigo;
+    }
+    if (dto.idRuta !== undefined) {
+      if (dto.idRuta === null) {
+        data.ruta = { disconnect: true };
+      } else {
+        const ruta = await this.prisma.ruta.findUnique({
+          where: { idRuta: dto.idRuta },
+        });
+        if (!ruta || (!ruta.activa && ruta.idRuta !== anterior.idRuta))
+          throw new BadRequestException('La ruta no existe o está retirada');
+        data.ruta = { connect: { idRuta: dto.idRuta } };
+      }
+    }
 
     // Conjunto COMPLETO, no un delta — se valida ANTES de la transacción
     // para poder rechazar con un mensaje claro en vez de un 500 de FK.
@@ -1616,6 +1753,8 @@ export class CosteoOrdenesService {
         idImpresora: anterior.idImpresora,
         estatus: anterior.estatus,
         prioridad: anterior.prioridad,
+        idTipoOrden: anterior.idTipoOrden,
+        idRuta: anterior.idRuta,
       },
       datosNuevos: {
         ...(dto.idProducto !== undefined ? { idProducto: dto.idProducto } : {}),
@@ -1625,6 +1764,10 @@ export class CosteoOrdenesService {
           : {}),
         ...(dto.estatus !== undefined ? { estatus: dto.estatus } : {}),
         ...(dto.prioridad !== undefined ? { prioridad: dto.prioridad } : {}),
+        ...(dto.idTipoOrden !== undefined
+          ? { idTipoOrden: dto.idTipoOrden }
+          : {}),
+        ...(dto.idRuta !== undefined ? { idRuta: dto.idRuta } : {}),
       },
     });
 

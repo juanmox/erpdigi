@@ -90,6 +90,12 @@ export class CosteoOrdenesController {
   }
 
   @RequirePermissions('costeo.orden.editar')
+  @Get('edicion/rutas-tipos')
+  rutasYTipos() {
+    return this.service.rutasYTipos();
+  }
+
+  @RequirePermissions('costeo.orden.editar')
   @Get('edicion/productos')
   buscarProductosEdicion(@Query('q') q?: string) {
     return this.service.buscarProductosEdicion(q);

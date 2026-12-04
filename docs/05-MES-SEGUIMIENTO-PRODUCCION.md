@@ -1,0 +1,300 @@
+# 05 — MES: seguimiento de producción por OP
+
+> Análisis del 2026-12-03, actualizado el 2026-12-04 con las decisiones del usuario (§13).
+> **Fase 0 construida y probada en local el 2026-12-04, sin desplegar** (§12); el resto no está
+> construido. Las cifras salen de la base de **producción** (consultas de solo lectura).
+
+## 1. Qué se quiere
+
+Saber en todo momento **en qué estación está cada prenda de cada OP**, desde que entra hasta que se
+exporta, y medir con eso: tiempo de entrega, órdenes por vencer, carga por estación y cumplimiento
+con el cliente. Hoy eso vive en Google Sheets + Looker Studio (capturas: piezas por estación en
+amarillo, "Órdenes por vencer", "Rush / Muestras", "Seguimiento de órdenes", "BSN Production" y
+"Minutos"). El MES reemplaza la captura en Sheets por **escaneo** en cada estación, con el usuario
+del ERP como responsable de cada movimiento.
+
+## 2. Lo que ya existe y lo que dicen los datos
+
+| Dato | Dónde está hoy | Estado real (producción, últimos 60 días) |
+|---|---|---|
+| OP y sus ítems (LINE) | `costeo.orden_produccion`, `costeo.linea_produccion` (import por plantilla, **una fila = un ítem**) | ~110 OP/día, ~410 ítems/día, ~2,700 piezas/día (noviembre) |
+| Fecha de ingreso | `fecha_recibido` (OP y línea) | 57 % de las líneas; las migradas del legacy casi no |
+| Fecha del cliente / a entregar | `linea_produccion.fecha_cliente`, `fecha_entregar` (por ítem) | 22 %: las cargadas por plantilla sí, las migradas no |
+| Fecha de exportación | **no existe** | la fija la estación Despachado |
+| Tipo de orden | `linea_produccion.prioridad`, texto libre | vacía 35,303 · `STH` 9,021 · `MTS` 566 · `"RUSH"` 45 · `!!RUSH!!` 17 |
+| Estatus | `linea_produccion.estatus` | `ABIERTO`/`Abierto` mezclados; nadie lo actualiza |
+| Deporte | `recetas.productos.deporte` | 99.96 % |
+| Subcliente / "cliente equivalente" | `productos.id_subcliente`, `id_estilo`, `id_linea`, `id_genero` | subcliente 10 % |
+| Minutos por prenda | `recetas.desarrollos.minutos_mo` | **2.6 %** |
+| Impresión | `costeo.consumo_papel` (Impresión de OPs) | ya registra quién y cuándo imprimió cada ítem |
+| Reposiciones | `costeo.reposicion` | ya registra cada reposición por OP e ítem |
+| OF / factura | `costeo.orden_facturacion` | 42 OF |
+
+- **Piezas por ítem: mediana 1, promedio 6.5**, y 3.5 ítems por OP. Por eso la lectura normal es
+  **una lectura por OP** que mueve sus ítems de una vez; leer ítem por ítem queda para cuando se
+  separan.
+- **El 59 % de las OP traen más de un producto** (jersey y pantalón, por ejemplo), y cada prenda se
+  hace en una línea de producción distinta: de ahí la ruta por ítem (D-1).
+
+## 3. Estaciones (con subestaciones)
+
+Catálogo en la base, de dos niveles: **estación** y, opcionalmente, **subestación** (`id_estacion_padre`).
+Agregar, renombrar o reubicar una no exige desplegar. Una ruta puede apuntar a una estación o a una
+subestación; los tableros pueden agrupar por la estación padre.
+
+| Código | Estación | Subestaciones conocidas |
+|---|---|---|
+| DIS | Diseño | **MON Montaje** (nesting de piezas para imprimir) |
+| IMP | Impresión | |
+| COR | Corte | |
+| TRA | Transferencia | |
+| LAS | Láser | |
+| BOR | Bordado | |
+| HT | Heat Transfer | |
+| AUD | Auditoría | |
+| REP | Reposiciones | ligada al módulo de Reposiciones (§8) |
+| SUP | Supermercado | |
+| PRE | Pre-confección | |
+| CON | Confección | |
+| DES | Despite | despitado (cortar hilos) |
+| EMP | Empaque | |
+| EXP | Despachado | fija la fecha de exportación |
+| — | *(sin padre todavía)* | **DEV Devoluciones, HOLD Hold, TRN Tránsito**: se crean sueltas y se cuelgan de su estación cuando se defina; moverlas no altera su historia |
+
+- **Hold**: queda como subestación, según lo decidido. Se registra con **motivo obligatorio** y en los
+  tableros se muestra aparte ("en espera"), para que no se confunda con trabajo que avanza.
+- **Fuera de ruta**: las subestaciones sueltas (Devoluciones, Hold, Tránsito) se pueden usar desde
+  cualquier punto sin aviso de secuencia; al salir, la prenda vuelve a la ruta donde quedó.
+- La **planta** (DT1/DT2) se registrará en el movimiento (Fase 1) y no en la estación: una misma
+  estación puede existir en las dos.
+
+## 4. Rutas — por ítem
+
+| Ruta | Corte | Láser | Bordado | Heat Transfer |
+|---|---|---|---|---|
+| 1 | sí | — | — | sí |
+| 2 | — | sí | — | sí |
+| 3 | sí | sí | — | sí |
+| 4 | sí | sí | sí | sí |
+| 5 | sí | — | sí | sí |
+| 6 | — | sí | — | **—** |
+
+Todas: Impresión → [Corte] → Transferencia → [Láser] → [Bordado] → [Heat Transfer] → Auditoría →
+Reposiciones → Supermercado → Pre-confección → Confección → Despite → Empaque → Despachado.
+(Montaje, si se quiere medir desde diseño, se antepone a Impresión en las 6.)
+
+**La ruta es de cada ítem** (decisión D-1). Como la plantilla de Órdenes ya es **una fila por ítem**,
+la columna nueva **"Ruta"** encaja natural. Orden de resolución:
+
+1. La columna "Ruta" de la fila (ubicada por nombre de encabezado: los archivos viejos siguen cargando).
+2. Si viene vacía, la **ruta por defecto del producto o desarrollo** (campo nuevo, opcional) —
+   *pendiente, no está en la Fase 0*: va con la pantalla de Configuración, que es donde se podrá
+   editar.
+3. Si tampoco hay, el ítem queda "sin ruta": se escanea igual, pero sin validar secuencia.
+
+## 5. Códigos, etiquetas y lectores
+
+### QR, con contenido solo de letras y números
+Los dos lectores leen 2D, el QR se lee en cualquier ángulo, tolera etiquetas dañadas y la cámara del
+teléfono lo lee bien. Solo mayúsculas y números con prefijo, para que un lector en modo teclado con
+otra distribución no cambie símbolos:
+
+| Qué | Contenido | Dónde va |
+|---|---|---|
+| OP | el código (`26OP036844`) | hoja viajera de la OP |
+| Bulto (porción de un ítem) | `BU` + número | etiqueta que se imprime **al separar** una cantidad |
+| Tote | `TT` + número | etiqueta permanente en la caja/estante/carro |
+| Estación | `ES` + código (`ESCON`) | cartel fijo en la estación |
+| Persona (opcional, futuro) | `US` + número de gafete | gafete |
+
+Debajo de cada QR, el texto legible para teclearlo si la etiqueta se daña.
+
+**La hoja viajera la imprime el ERP** (D-4): una por OP, con su QR, la lista de ítems con ruta,
+tallas y cantidades, y la fecha del cliente. El QR se genera en el navegador (librería JavaScript).
+
+### Lectores: no hace falta instalar software
+| Dispositivo | Conexión | Configuración |
+|---|---|---|
+| Lector de mano AON HS-250 | como **teclado** (USB o Bluetooth HID): escribe el código y un Enter | en el lector: modo HID, sufijo Enter, distribución de teclado. **A confirmar con el equipo en mano** |
+| Zebra TC22 (Android) | **DataWedge** (incluido) envía la lectura como teclado a Chrome | un perfil de DataWedge para Chrome: salida por teclado + Enter |
+| Teléfono con cámara | la página abre la cámara y decodifica | nada, **pero solo por HTTPS** (`https://erp.lan.digitexsa.com`), no por `http://192.168.2.13` |
+
+## 6. Cómo se captura
+
+### La unidad que se mueve: el **bulto**
+- Al cargar la OP, **cada ítem nace como un bulto** con su cantidad total, "por iniciar".
+- **Mover una cantidad menor separa el bulto** (D-6): sale un bulto nuevo con lo movido (y su
+  etiqueta `BU…` para identificarlo físicamente) y el original se queda con el resto donde estaba.
+  El bulto nuevo guarda de cuál salió, así la historia del ítem queda completa.
+- Dos bultos del mismo ítem que llegan a la misma estación **se pueden unir** (una acción explícita,
+  por ejemplo en Empaque), para no arrastrar fragmentos.
+- La cantidad es **del ítem**, no por talla, en la primera versión **(D-10, nueva)**: si en planta se
+  separa por talla ("se fueron las L"), habría que llevarla por talla; es más preciso y más lento de
+  capturar.
+
+### Pantalla "Escanear" (mobile-first, TC22 y teléfono; también en PC)
+1. **Estación**: se escanea el cartel `ES…` o se elige de la lista. Queda fija hasta cambiarla.
+2. **Acción**: Ingreso (por defecto) o Salida.
+3. **(Opcional) Tote**: lo siguiente que se lea entra a ese tote.
+4. **Lectura**:
+   - **QR de la OP** → aparecen sus bultos que **corresponden a esta estación** según la ruta de cada
+     ítem, **ya marcados con su cantidad completa**. Lo normal es confirmar con un toque. Para mover
+     parcial, se cambia la cantidad de un bulto (y se imprime la etiqueta del bulto separado). Los ítems
+     cuya ruta no pasa por esta estación aparecen en gris y no se mueven.
+   - **QR de un bulto** → mueve solo ese bulto.
+   - **QR de un tote** → mueve todo lo que contiene.
+5. Respuesta inmediata con color, sonido y vibración: verde (correcto), ámbar (fuera de la secuencia
+   de su ruta: pide confirmar), rojo (no existe, es de otra empresa, ya está aquí).
+6. Contador de la sesión y **"Deshacer la última"**.
+
+**Quién lo hizo**: el usuario de la sesión; cada movimiento guarda usuario, hora del equipo y del
+servidor, estación, dispositivo y origen (lector, cámara, tecleo, automático). Para equipos
+compartidos queda prevista una mejora futura: "modo estación" con gafete.
+
+### Ingreso y salida
+Ingreso obligatorio; salida **opcional por estación** (configurable). Ingresar a la siguiente cierra
+sola la anterior. Donde se pida salida se separa tiempo en cola de tiempo de proceso.
+
+### Robustez
+- **Sin red**: las lecturas se guardan en el equipo y se envían al volver la conexión; cada una lleva
+  un identificador único, así que reenviarla no la duplica.
+- **Hora**: la del escaneo y la de llegada al servidor; una diferencia grande se marca para revisar.
+- **Correcciones**: un movimiento nunca se borra; se anula con motivo (bitácora). Los supervisores
+  corrigen movimientos ajenos.
+- **Fuera de ruta**: aviso con confirmación, no bloqueo; queda marcado para el reporte de saltos.
+- **Cantidades**: el servidor impide mover más de lo que el bulto tiene, y bloquea la fila del bulto
+  durante el movimiento (dos lecturas simultáneas no lo cuentan dos veces).
+
+## 7. Modelo de datos
+
+Schema nuevo **`produccion`** (el módulo Producción del roadmap; el MES es su primera parte).
+
+| Tabla | Para qué |
+|---|---|
+| `estacion` | Catálogo de dos niveles (`id_estacion_padre`): código, nombre, orden, planta, pide salida, usa tote, activa |
+| `ruta`, `ruta_estacion` | Las 6 rutas y su secuencia |
+| `tipo_orden` | NORMAL (vacío), RUSH = Urgente, STH = Ship to Home, MTS = My Team Shop (+ lo que haga falta) |
+| `bulto` | Porción de un ítem: ítem, cantidad, código `BU…`, bulto de origen, estación actual, estado (por iniciar, en cola, en proceso, terminado, exportado), desde cuándo, empresa |
+| `movimiento` | **Registro inmutable**: bulto, cantidad, estación, tipo (ingreso, salida, separación, unión), tote, usuario, horas (equipo y servidor), origen, fuera de secuencia, motivo, id único de la lectura, anulación |
+| `tote`, `tote_contenido` | Contenedores y sus bultos (con desde/hasta) |
+| `pronostico` | Piezas pronosticadas por cliente y mes |
+
+En tablas existentes: `linea_produccion.id_ruta`, `id_tipo_orden` y `fecha_exportacion` (cuando
+todo el ítem llega a Despachado); `orden_produccion.fecha_exportacion` (cuando llega el último
+ítem); ruta por defecto en el producto o desarrollo.
+
+- **Invariante**: la suma de las cantidades de los bultos vivos de un ítem es igual a la cantidad del
+  ítem. Se verifica en la transacción de cada movimiento.
+- **Empresa**: bultos y movimientos llevan `id_empresa` (D-7). Cada empresa ve lo suyo; un permiso
+  aparte da la **vista consolidada de planta**.
+- **Volumen**: ~410 bultos nuevos por día más las separaciones; 2,000 a 4,000 movimientos diarios.
+
+## 8. Integración con lo que ya existe
+
+- **Impresión**: al enviar el consumo en Impresión de OPs se registra el ingreso a Impresión del ítem
+  automáticamente (origen "automático"), sin escanear.
+- **Reposiciones**: el historial de la OP muestra sus reposiciones junto con los movimientos; aviso
+  (no bloqueo) si un ítem sale de Reposiciones con reposiciones aún no despachadas.
+- **Despachado**: fija la fecha de exportación del ítem y de la OP; más adelante, liga a la OF.
+- **Avisos**: mismo mecanismo de avisos ya construido (RUSH que ingresó, bulto detenido más de X
+  horas, vence mañana), respetando la casilla "Recibe avisos" por rol.
+- **Espejo a Google Sheets** (D-9), por un tiempo, para que Looker siga funcionando: cada movimiento
+  escribe una fila en el libro que hoy alimenta los tableros, sin bloquear el guardado (mismo patrón
+  que Reposiciones e Impresión). **Hace falta el libro y el formato de columnas actuales.**
+
+## 9. Páginas
+
+| # | Página | Contenido | Dónde |
+|---|---|---|---|
+| 1 | **Tarjeta MES** en Inicio | Acceso y un KPI (en proceso, vencidas) | ERP |
+| 2 | **Escanear** | §6 | ERP |
+| 3 | **Piezas por estación** (la amarilla) | Cliente → cliente equivalente/deporte × estación, en piezas. Filtros: semana, año, cliente, estación, empresa (o consolidado). Clic en una celda: lista de OP | ERP |
+| 4 | **Por vencer y críticas** | Días a la fecha del cliente en tramos (vencidas, 1-3, 4-5, 6-7) con los mismos colores; por exportar; dónde está cada ítem | ERP |
+| 5 | **Tipo de orden** | Urgente, STH, MTS con su estación y fecha del cliente | ERP |
+| 6 | **Seguimiento de OP** | Buscar o escanear una OP: línea de tiempo por ítem y bulto, quién, cuándo, cuánto tiempo, separaciones, holds, reposiciones, impresión, exportación | ERP |
+| 7 | **Capacidad (minutos)** | Minutos requeridos contra disponibles por día | ERP, al final |
+| + | **Tablero gerencial** | Exportado vs pronóstico, a tiempo vs tarde por mes, lead time y exportado por deporte | Superset |
+| + | **Pantalla de planta (TV)** | Por estación: lo que tiene, lo más viejo, lo urgente | ERP |
+| + | **Configuración** | Estaciones y subestaciones, rutas, totes, impresión de carteles y etiquetas | ERP |
+
+La productividad por persona (movimientos por usuario y turno) la ven **solo supervisión y
+gerencia** (D-5), con un permiso propio.
+
+## 10. Métricas
+
+- **Lead time**: exportación − ingreso, por ítem, OP, cliente, deporte, ruta.
+- **A tiempo**: exportación ≤ fecha del cliente (que ya es por ítem); unidades tarde por mes.
+- **Tiempo por estación** (cola y proceso) y **cuellos de botella**.
+- **Antigüedad del WIP**: bultos detenidos más de X horas.
+- **Saltos, retrocesos, holds y reprocesos**.
+- **Productividad por persona y turno** (solo supervisión y gerencia).
+
+## 11. Observaciones pendientes
+
+1. **Arranque (D-8, sí)**: carga inicial de dónde está hoy cada ítem en proceso, desde la hoja de
+   Sheets del seguimiento actual, el día que se active. **Hace falta ese libro.**
+2. **Calidad de datos**: normalizar el tipo de orden (`"RUSH"` con comillas y `!!RUSH!!` → Urgente) y
+   el estatus; exigir fecha del cliente en la plantilla (hoy falta en las migradas).
+3. **Minutos por prenda**: la página 7 necesita cargarlos (hoy solo el 2.6 %).
+4. **Pronóstico**: hay que cargarlo para "Exported vs Forecast".
+5. **MUESTRAS**: el Looker actual filtra "Rush / Muestras / MTS". MUESTRA no está en la nomenclatura
+   dada: ¿es otro tipo de orden o un cliente ("MUESTRAS TRINNING")? **(D-11)**
+6. **OP cancelada o modificada** después de empezar: estado "cancelada" que saca sus bultos del WIP
+   sin borrar la historia. Cambiar la cantidad de un ítem ya iniciado necesita una regla (D-12).
+7. **Wi-Fi en planta**: verificar cobertura antes de ubicar los lectores.
+8. **Permisos**: escanear por estación según rol, corregir movimientos ajenos (supervisión),
+   configurar (administración), vista consolidada, productividad.
+
+## 12. Plan por fases
+
+| Fase | Contenido | Estimado |
+|---|---|---|
+| 0 | Schema `produccion`: estaciones con subestaciones, rutas, tipo de orden; columna "Ruta" en la plantilla; normalizar tipo de orden; fechas de exportación; permisos | 2 días |
+| 1 | Bultos y movimientos (con separación y unión) + página **Escanear** (lectores como teclado y TC22) + **hoja viajera con QR** + **Seguimiento de OP** | 6-8 días |
+| 2 | **Piloto** en 1 o 2 estaciones con el equipo real | 1 semana de uso |
+| 3 | Totes, cola sin red, cámara, ingreso automático de Impresión, espejo a Sheets, carga inicial | 4-5 días |
+| 4 | Piezas por estación, Por vencer, Tipo de orden, pantalla de planta, avisos | 3-4 días |
+| 5 | Vistas de `analitica` + tablero gerencial en Superset + pronóstico | 2-3 días |
+| 6 | Capacidad (minutos), tras cargar los minutos por prenda | 2 días |
+
+Total de desarrollo: **unos 19 a 24 días** (las cantidades parciales y la ruta por ítem suman unos 4
+días sobre el estimado inicial), más el piloto.
+
+### Fase 0 — hecha en local (2026-12-04), sin desplegar
+- Migración `20261204120000_mes_catalogos` (+ rollback): schema `produccion` con 19 estaciones
+  (Montaje bajo Diseño; Devoluciones, Hold y Tránsito sin padre y "fuera de ruta"; Hold pide motivo),
+  las 6 rutas con sus secuencias y los 5 tipos de orden (**NORMAL id 1**, default de la línea). En
+  `costeo.linea_produccion`: `id_ruta`, `id_tipo_orden` (NOT NULL) y `fecha_exportacion`; en
+  `orden_produccion`: `fecha_exportacion`. El tipo se rellena desde el texto `prioridad`, que **no se
+  toca**.
+- Plantilla de Órdenes: "Prioridad" pasa a **"Tipo de orden (opcional)"** (los archivos viejos siguen
+  cargando) y **"Ruta (opcional)"** al final (`3`, `R3`, `Ruta 3` o el nombre). Hojas de referencia
+  "Rutas" y "Tipos de orden". Un tipo o ruta mal escritos son **error de la fila**, no "Normal" en
+  silencio, y el aplicar los vuelve a resolver en el servidor (`common/mes-catalogos.ts`).
+- Ficha de la OP con columnas Tipo y Ruta; el editor de ítem cambia el campo de texto "Prioridad" por
+  selectores de Tipo de orden y Ruta (se pueden cambiar aunque el ítem ya esté impreso).
+- Permisos `produccion.*` (6) y rol aditivo `MES_OPERARIO`. ADMIN todos; SUPERVISOR_PRODUCCION
+  ver/capturar/corregir/productividad; GERENCIA_COSTEO ver/consolidado/productividad (en producción
+  es personalizado: asignarlos desde /roles). **Ningún endpoint los exige todavía** (llegan en la Fase 1).
+- Fuera de la Fase 0: ruta por defecto del producto, planta en la estación, tarjeta MES y toda
+  pantalla de captura.
+- **Al desplegar**: respaldo de `costeo` y `core`; `deploy.sh` (crea el schema, rellena ~45,000 líneas);
+  seed por separado; volver a entrar. Las plantillas que ya están en uso siguen sirviendo.
+
+## 13. Decisiones
+
+| # | Pregunta | Decisión (2026-12-04) |
+|---|---|---|
+| D-1 | ¿Ruta por OP o por ítem? | **Por ítem**: una OP puede llevar jersey y pantalón, cada uno en otra línea de producción |
+| D-2 | ¿"Despite"? | **Sí**: estación del despitado |
+| D-3 | Montaje, Devoluciones, Hold, Tránsito | **Subestaciones**. Montaje es subestación de Diseño (nesting). Devoluciones, Hold y Tránsito, padre por definir. Todas las estaciones pueden tener subestaciones |
+| D-4 | ¿Quién imprime la hoja viajera? | **El ERP** |
+| D-5 | ¿Quién ve la productividad por persona? | **Supervisión y gerencia** |
+| D-6 | ¿Cantidades parciales? | **Sí, desde el inicio** |
+| D-7 | ¿Vista por empresa o consolidada? | **Por empresa + permiso de vista consolidada** |
+| D-8 | ¿Carga inicial de lo que ya está en proceso? | **Sí** |
+| D-9 | ¿Espejo a Sheets en la transición? | **Sí, por un tiempo**, para no cortar Looker de golpe |
+| — | Nomenclatura | RUSH = Urgente · STH = Ship to Home · MTS = My Team Shop · vacío = Normal |
+| D-10 | ¿Parciales por talla o por cantidad del ítem? | *Abierta* — propuesta: por cantidad del ítem en la primera versión |
+| D-11 | ¿MUESTRA es un tipo de orden? | *Abierta* |
+| D-12 | ¿Qué pasa si cambia la cantidad de un ítem ya iniciado? | *Abierta* — propuesta: se ajusta el bulto por iniciar y, si ya no queda, se pide decidir |
