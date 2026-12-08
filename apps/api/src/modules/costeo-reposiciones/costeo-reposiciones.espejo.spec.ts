@@ -4,14 +4,38 @@ import { espejarReposicionEnSheets } from './reposiciones-espejo';
  * Lo que el espejo manda a los Google Sheets legacy. En "Registro" va UNA fila por
  * defecto (cada una con su departamento, defecto y yardas) y la columna P lleva el
  * comentario del ERP —solo en la primera fila— y las piezas de ESE defecto. "Datos"
- * lleva una sola fila con el total.
+ * lleva una fila por rollo usado.
  */
+/** Lo que el equipo de impresión asigna a un defecto, con el rollo ya resuelto. */
+function consumoDe(
+  impresora: string,
+  factura: string,
+  secuencia: number,
+  tela: string,
+) {
+  return {
+    impresora: { codigo: impresora },
+    insumoTela: { descripcion: tela },
+    tipoPapel: { nombre: 'TEXTPRINT' },
+    montajeRollo: {
+      rolloPapel: {
+        secuencia,
+        facturaPapel: { numeroFactura: factura, totalRollos: 10 },
+      },
+    },
+  };
+}
+
 function armar(opciones: {
   comentario: string | null;
   conPrendas: boolean;
   dosDefectos?: boolean;
+  /** El segundo defecto salió de otra impresora (y por lo tanto de otro rollo). */
+  otraImpresora?: boolean;
   /** Código de la planta; `null` = reposición sin área; sin indicar = DT1. */
   area?: string | null;
+  /** Con lo que DT1 captura solo para la hoja de solicitudes. */
+  conDatosDeSolicitud?: boolean;
 }) {
   const filas: Record<string, unknown[][]> = {};
   const sheets = {
@@ -41,6 +65,7 @@ function armar(opciones: {
       empleado: null,
       yardasPapel: '2',
       yardasTela: '0.5',
+      ...consumoDe('MS 1', '777', 3, 'JERSEY 220'),
     },
     ...(opciones.dosDefectos
       ? [
@@ -51,6 +76,9 @@ function armar(opciones: {
             empleado: { nombres: 'Ana' },
             yardasPapel: '1.5',
             yardasTela: '0',
+            ...(opciones.otraImpresora
+              ? consumoDe('MP 7', '888', 5, 'WOVEN')
+              : consumoDe('MS 1', '777', 3, 'WOVEN')),
           },
         ]
       : []),
@@ -61,11 +89,6 @@ function armar(opciones: {
     ordenProduccion: { codigo: '26OP000001' },
     codigoRepo: '26OP000001R01',
     bodegaSac: null,
-    yardasPapel: opciones.dosDefectos ? '3.5' : '2',
-    yardasTela: '0.5',
-    tipoPapel: { nombre: 'TEXTPRINT' },
-    insumoTela: null,
-    impresora: { codigo: 'MS 1' },
     calandra: null,
     area:
       opciones.area === undefined
@@ -74,6 +97,13 @@ function armar(opciones: {
           ? { codigo: opciones.area }
           : null,
     comentario: opciones.comentario,
+    ...(opciones.conDatosDeSolicitud
+      ? {
+          fechaExportacion: new Date('2026-10-30T00:00:00Z'),
+          prioridadDespacho: 'COSTURA - PRIORIDAD 2',
+          solicitante: 'CALIDAD FINAL',
+        }
+      : {}),
     defectos,
     prendas: opciones.conPrendas
       ? [
@@ -111,12 +141,7 @@ function armar(opciones: {
   return {
     filas,
     correr: () =>
-      espejarReposicionEnSheets(
-        prisma as never,
-        sheets as never,
-        detalle,
-        '777-10-3',
-      ),
+      espejarReposicionEnSheets(prisma as never, sheets as never, detalle),
   };
 }
 
@@ -161,6 +186,39 @@ describe('espejo de reposiciones a Google Sheets', () => {
     await t.correr();
     expect(t.filas['Registro'][0]).toHaveLength(17);
     expect(t.filas['Registro'][0][16]).toBe('');
+  });
+
+  it('lo que DT1 captura para la hoja de solicitudes no llega a "Registro" ni a "Datos"', async () => {
+    const t = armar({
+      comentario: 'x',
+      conPrendas: false,
+      conDatosDeSolicitud: true,
+    });
+    await t.correr();
+    // Las 17 columnas de "Registro", de FECHA a AREA, y ninguna más.
+    expect(t.filas['Registro'][0]).toEqual([
+      '27/10/2026 09:00',
+      '26OP000001',
+      '26OP000001R01',
+      'CORTE',
+      'Sin responsable',
+      'MANCHA',
+      '',
+      2,
+      'TEXTPRINT',
+      'JERSEY 220',
+      0.5,
+      'BSN SPORTS',
+      'MS 1',
+      '',
+      '777-10-3',
+      'x',
+      'DT1',
+    ]);
+    expect(t.filas['Datos'][0]).toHaveLength(15);
+    expect(JSON.stringify(t.filas)).not.toMatch(
+      /PRIORIDAD|CALIDAD FINAL|30\/10/,
+    );
   });
 
   it('sin comentario manda solo las piezas', async () => {
@@ -211,7 +269,27 @@ describe('espejo de reposiciones a Google Sheets', () => {
     expect(Number(f1[7]) + Number(f2[7])).toBe(3.5);
   });
 
-  it('"Datos" es UNA fila de 15 columnas con el total, sin comentario ni piezas', async () => {
+  it('cada fila lleva la tela, la impresora y el rollo de SU defecto', async () => {
+    const t = armar({
+      comentario: null,
+      conPrendas: false,
+      dosDefectos: true,
+      otraImpresora: true,
+    });
+    await t.correr();
+    // J tela, M impresora, O NRollo
+    expect(t.filas['Registro'].map((f) => [f[9], f[12], f[14]])).toEqual([
+      ['JERSEY 220', 'MS 1', '777-10-3'],
+      ['WOVEN', 'MP 7', '888-10-5'],
+    ]);
+    // "Datos": una fila por rollo usado
+    expect(t.filas['Datos'].map((f) => [f[5], f[12], f[14]])).toEqual([
+      ['MS 1', 2, '777-10-3'],
+      ['MP 7', 1.5, '888-10-5'],
+    ]);
+  });
+
+  it('"Datos" con un solo rollo es UNA fila de 15 columnas con el total, sin comentario ni piezas', async () => {
     const t = armar({
       comentario: 'algo',
       conPrendas: true,

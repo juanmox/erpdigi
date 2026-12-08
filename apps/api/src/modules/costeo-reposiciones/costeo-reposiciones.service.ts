@@ -11,6 +11,11 @@ import { mensajeOpNoEncontrada } from '../../common/op-otra-empresa';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { nombreParaHistorial } from '../costeo-materiales/materiales-historial';
+import {
+  cabeceraDeConsumo,
+  type ConsumoDeDefecto,
+  consumoAsignado,
+} from './consumo';
 import { AnularReposicionDto } from './dto/anular-reposicion.dto';
 import { CrearReposicionDto } from './dto/crear-reposicion.dto';
 import { EditarDatosReposicionDto } from './dto/editar-datos-reposicion.dto';
@@ -32,8 +37,6 @@ interface DefectoValidado {
   idDefecto: number;
   idDepartamento: number;
   idEmpleado: number | null;
-  yardasPapel: number;
-  yardasTela: number;
   prendas: {
     idLineaProduccion: number;
     idProducto: number;
@@ -48,9 +51,6 @@ interface DatosValidados {
   tipo: 'REIMPRESION' | 'MATERIALES';
   materiales: { idInsumo: number; cantidad: number }[];
   defectos: DefectoValidado[];
-  /** SUMA de los defectos: lo que se descuenta. La calcula el servidor. */
-  yardasPapel: number;
-  yardasTela: number;
   items: ItemDisponible[];
   piezas: { idPieza: number; nombre: string }[];
 }
@@ -58,8 +58,6 @@ interface DatosValidados {
 type ReposicionCompleta = Awaited<
   ReturnType<CosteoReposicionesService['obtener']>
 >;
-
-const redondear4 = (n: number) => Math.round(n * 10_000) / 10_000;
 
 /** Foto legible de lo editable, para registrar qué cambió al corregir. */
 function fotoParaCambios(r: ReposicionCompleta): Record<string, string | null> {
@@ -97,7 +95,9 @@ function fotoParaCambios(r: ReposicionCompleta): Record<string, string | null> {
         .map(
           (d) =>
             `${d.defecto.nombre} (${d.departamento.nombre}${d.empleado ? `, ${d.empleado.nombres}` : ''})` +
-            ` ${Number(d.yardasPapel)} yd papel · ${Number(d.yardasTela)} yd tela` +
+            (d.insumoTela
+              ? ` ${d.impresora?.codigo ?? 'sin impresora'} · ${d.insumoTela.codigo} · ${Number(d.yardasPapel)} yd papel · ${Number(d.yardasTela)} yd tela`
+              : '') +
             (prendasDe(d.idReposicionDefecto)
               ? ` — ${prendasDe(d.idReposicionDefecto)}`
               : ''),
@@ -107,8 +107,10 @@ function fotoParaCambios(r: ReposicionCompleta): Record<string, string | null> {
     'Bodega SAC': n(r.bodegaSac),
     Calandra: n(r.calandra?.codigo),
     'Yardas papel (total)': Number(r.yardasPapel).toString(),
-    Tela: n(r.insumoTela?.codigo),
     'Yardas tela (total)': Number(r.yardasTela).toString(),
+    'Fecha de exportación': n(r.fechaExportacion?.toISOString().slice(0, 10)),
+    'Prioridad de despacho': n(r.prioridadDespacho),
+    Solicitante: n(r.solicitante),
     Comentario: n(r.comentario),
     Materiales: n(
       r.reposicionInsumos
@@ -156,7 +158,12 @@ export class CosteoReposicionesService {
   listarAreas(idEmpresa: number) {
     return this.prisma.areaReposicion.findMany({
       where: { idEmpresa, activo: true },
-      select: { idArea: true, codigo: true, nombre: true },
+      select: {
+        idArea: true,
+        codigo: true,
+        nombre: true,
+        hojaSolicitudes: true,
+      },
       orderBy: [{ orden: 'asc' }, { codigo: 'asc' }],
     });
   }
@@ -173,27 +180,74 @@ export class CosteoReposicionesService {
    * anterior a esto (sin área) que se corrija desde "devuelta" también debe elegirla: corregir
    * es volver a capturarla.
    */
-  private async resolverArea(
-    idArea: number | undefined,
-    idEmpresa: number,
-  ): Promise<number | null> {
+  private async resolverArea(idArea: number | undefined, idEmpresa: number) {
     const areas = await this.listarAreas(idEmpresa);
     if (areas.length === 0) return null;
     if (idArea == null)
       throw new BadRequestException(
         `Elegí el área de la reposición (${areas.map((a) => a.codigo).join(' o ')}).`,
       );
-    if (!areas.some((a) => a.idArea === idArea))
+    const area = areas.find((a) => a.idArea === idArea);
+    if (!area)
       throw new BadRequestException(
         'El área elegida no existe, está retirada o no es de esta empresa.',
       );
-    return idArea;
+    return area;
+  }
+
+  /**
+   * Los datos que pide la hoja FR-RE-0002. En las plantas que la usan, la prioridad y quién
+   * solicita son obligatorios y la fecha de exportación es opcional (hay órdenes sin fecha
+   * asignada). Solo reimpresiones: las de materiales no van a la hoja; en el resto se ignoran.
+   */
+  private datosDeSolicitud(
+    dto: Omit<CrearReposicionDto, 'codigoOp'>,
+    area: { codigo: string; hojaSolicitudes: boolean } | null,
+    tipo: 'REIMPRESION' | 'MATERIALES',
+  ) {
+    if (!area?.hojaSolicitudes || tipo === 'MATERIALES')
+      return {
+        fechaExportacion: null,
+        prioridadDespacho: null,
+        solicitante: null,
+      };
+    const solicitante = dto.solicitante?.trim() ?? '';
+    const faltan = [
+      dto.prioridadDespacho ? null : 'la prioridad de despacho',
+      solicitante ? null : 'quién la solicita',
+    ].filter((x) => x !== null);
+    const fecha = dto.fechaExportacion
+      ? new Date(`${dto.fechaExportacion}T00:00:00Z`)
+      : null;
+    if (fecha && Number.isNaN(fecha.getTime()))
+      throw new BadRequestException('La fecha de exportación no es válida.');
+    if (faltan.length > 0)
+      throw new BadRequestException(
+        `Las reposiciones de ${area.codigo} necesitan ${faltan.join(', ')}.`,
+      );
+    return {
+      fechaExportacion: fecha,
+      prioridadDespacho: dto.prioridadDespacho!,
+      solicitante,
+    };
   }
 
   listarDefectos() {
     return this.prisma.defecto.findMany({
       where: { activo: true },
       orderBy: { nombre: 'asc' },
+    });
+  }
+
+  /**
+   * Las telas que se pueden elegir al asignar el consumo. Va acá, sin costos, para que
+   * quien asigna no necesite permiso sobre el catálogo de Inventario.
+   */
+  listarTelas() {
+    return this.prisma.insumo.findMany({
+      where: { activo: true, categoria: { nombre: 'Telas' } },
+      select: { idInsumo: true, codigo: true, descripcion: true },
+      orderBy: { codigo: 'asc' },
     });
   }
 
@@ -365,41 +419,14 @@ export class CosteoReposicionesService {
     // Las reglas se verifican contra LO QUE LLEGO, no contra el tipo que
     // manda el cliente: si no, se esquivarian cambiando el tipo. El CHECK de
     // la base las respalda, pero aca el mensaje puede decir que falta.
-    //
-    // El total de yardas es la SUMA de los defectos y se calcula acá: no existe un
-    // campo de total que el cliente pueda mandar.
-    const faltan: string[] = [];
-    const sumaPapel = redondear4(
-      defectos.reduce((a, d) => a + (d.yardasPapel ?? 0), 0),
-    );
-    const sumaTela = redondear4(
-      defectos.reduce((a, d) => a + (d.yardasTela ?? 0), 0),
-    );
-    if (tipo === 'MATERIALES') {
-      if (materiales.length === 0)
-        faltan.push(
-          'una reposición de materiales necesita al menos un material',
-        );
-      if (sumaPapel > 0) faltan.push('no lleva yardas de papel');
-      if (dto.idInsumoTela != null) faltan.push('no lleva tela');
-      if (sumaTela > 0) faltan.push('no lleva yardas de tela');
-    } else {
-      if (materiales.length > 0)
-        faltan.push('una reimpresión no lleva materiales: son excluyentes');
-      if (dto.idInsumoTela == null) faltan.push('falta la tela');
-      defectos.forEach((d, i) => {
-        // 0 es un consumo real y válido (se usaron retazos, o este defecto no gastó
-        // papel porque lo cubre otro); lo que falta es que no se haya mandado el campo.
-        if (d.yardasPapel == null)
-          faltan.push(`defecto ${i + 1}: faltan las yardas de papel`);
-        if (d.yardasTela == null)
-          faltan.push(`defecto ${i + 1}: faltan las yardas de tela`);
-      });
-      if (sumaPapel <= 0) faltan.push('faltan las yardas de papel');
-    }
-    if (faltan.length > 0)
+    // La tela y las yardas no se piden acá: las asigna el equipo de impresión.
+    if (tipo === 'MATERIALES' && materiales.length === 0)
       throw new BadRequestException(
-        `No se puede registrar: ${faltan.join('; ')}.`,
+        'No se puede registrar: una reposición de materiales necesita al menos un material.',
+      );
+    if (tipo !== 'MATERIALES' && materiales.length > 0)
+      throw new BadRequestException(
+        'No se puede registrar: una reimpresión no lleva materiales: son excluyentes.',
       );
 
     // Defectos y departamentos: uno retirado del catálogo no se ofrece, pero lo que
@@ -526,59 +553,49 @@ export class CosteoReposicionesService {
         idDefecto: d.idDefecto,
         idDepartamento: d.idDepartamento,
         idEmpleado: d.idEmpleado ?? null,
-        yardasPapel: tipo === 'MATERIALES' ? 0 : redondear4(d.yardasPapel ?? 0),
-        yardasTela: tipo === 'MATERIALES' ? 0 : redondear4(d.yardasTela ?? 0),
         prendas: resueltas,
       };
     });
 
-    return {
-      tipo,
-      materiales,
-      defectos: validados,
-      yardasPapel: tipo === 'MATERIALES' ? 0 : sumaPapel,
-      yardasTela: tipo === 'MATERIALES' ? 0 : sumaTela,
-      items,
-      piezas,
-    };
+    return { tipo, materiales, defectos: validados, items, piezas };
   }
 
   /**
    * Los campos de la reposición que salen del formulario (crear y corregir). Los datos
-   * del defecto 1 quedan como los "principales" (departamento, responsable, defecto) y
-   * las yardas son la SUMA: así lo que lee el rollo, el reporte y las vistas no cambia.
+   * del defecto 1 quedan como los "principales" (departamento, responsable, defecto).
    *
-   * ⚠️ NO escribe `idImpresora`: la asigna el equipo de impresión y una corrección no
-   * debe borrarla. Solo se limpia en MATERIALES, que no lleva impresora.
+   * ⚠️ NO escribe consumo (yardas, tela, impresora): eso lo asigna el equipo de
+   * impresión y se resuelve aparte.
    */
   private camposFormulario(
     dto: Omit<CrearReposicionDto, 'codigoOp'>,
     v: DatosValidados,
-    idArea: number | null,
+    area: { idArea: number; codigo: string; hojaSolicitudes: boolean } | null,
   ) {
     const principal = v.defectos[0];
     return {
       fecha: new Date(dto.fecha),
       // Planta de origen, ya resuelta contra el catálogo de la empresa (`resolverArea`).
-      idArea,
+      idArea: area?.idArea ?? null,
       idDepartamento: principal.idDepartamento,
       idEmpleado: principal.idEmpleado,
       idDefecto: principal.idDefecto,
       bodegaSac: dto.bodegaSac?.trim() || null,
-      ...(v.tipo === 'MATERIALES' ? { idImpresora: null } : {}),
       idCalandra: v.tipo === 'MATERIALES' ? null : (dto.idCalandra ?? null),
-      yardasPapel: v.yardasPapel,
-      idInsumoTela: v.tipo === 'MATERIALES' ? null : (dto.idInsumoTela ?? null),
-      yardasTela: v.yardasTela,
       tipo: v.tipo,
       comentario: dto.comentario?.trim() || null,
+      ...this.datosDeSolicitud(dto, area, v.tipo),
     };
   }
 
+  /**
+   * `consumos[i]` es lo que el defecto i conserva al corregir (null = sin consumo).
+   */
   private async escribirLineas(
     tx: TxCliente,
     idReposicion: number,
     v: DatosValidados,
+    consumos: (ConsumoDeDefecto | null)[] = [],
   ) {
     if (v.materiales.length > 0)
       await tx.reposicionInsumo.createMany({
@@ -596,8 +613,7 @@ export class CosteoReposicionesService {
           idDefecto: d.idDefecto,
           idDepartamento: d.idDepartamento,
           idEmpleado: d.idEmpleado,
-          yardasPapel: d.yardasPapel,
-          yardasTela: d.yardasTela,
+          ...(consumos[i] ?? {}),
         },
       });
       if (d.prendas.length > 0)
@@ -652,18 +668,15 @@ export class CosteoReposicionesService {
       idEmpresa,
       idUsuarioActor,
     );
-    const idArea = await this.resolverArea(dto.idArea, idEmpresa);
+    const area = await this.resolverArea(dto.idArea, idEmpresa);
     const v = await this.validarDatos(dto, orden.idOrdenProduccion);
     const usuarioNombre = await nombreParaHistorial(
       this.prisma,
       idUsuarioActor,
     );
 
-    // `nrollo` queda null mientras el papel no haya salido del rollo: sin eso no se
-    // espeja a Sheets (se hace al asignar la impresora).
-    const directa: { nrollo: string | null } | null = sinValidacion
-      ? { nrollo: null }
-      : null;
+    // Al registrar todavía no hay consumo, así que nada sale del rollo ni va a Sheets:
+    // eso pasa cuando el equipo de impresión lo asigna.
     const idReposicion = await this.prisma.$transaction(async (tx) => {
       // MAX+1 calculado dentro de la misma transacción — el UNIQUE
       // (id_orden_produccion, numero_repo) es la garantía real ante
@@ -675,13 +688,13 @@ export class CosteoReposicionesService {
       const numeroRepo = (agg._max.numeroRepo ?? 0) + 1;
       const ahora = new Date();
       // Sin validaciones nace HISTORICA: no pasa por cortes.
-      const corteEn = directa
+      const corteEn = sinValidacion
         ? null
         : await this.config.corteParaCreacion(idEmpresa, ahora, tx);
 
       const reposicion = await tx.reposicion.create({
         data: {
-          ...this.camposFormulario(dto, v, idArea),
+          ...this.camposFormulario(dto, v, area),
           idOrdenProduccion: orden.idOrdenProduccion,
           numeroRepo,
           creadoPor: idUsuarioActor,
@@ -705,15 +718,14 @@ export class CosteoReposicionesService {
           usuarioNombre,
         },
       ]);
-      if (directa) {
-        // Sin impresora todavía (la asigna el equipo de impresión): se autoriza
-        // pero el papel queda pendiente de descontar hasta que se asigne.
+      if (sinValidacion) {
+        // Sin consumo todavía (lo asigna el equipo de impresión): se autoriza pero el
+        // papel queda pendiente de descontar hasta que se asigne.
         const aut = await this.flujo.autorizarEnTx(tx, reposicion, {
           idUsuario: idUsuarioActor,
           ahora,
           estadoFinal: 'HISTORICA',
         });
-        directa.nrollo = aut.descontada ? aut.nrollo : null;
         await crearEventosReposicion(tx, [
           {
             idEmpresa,
@@ -733,11 +745,6 @@ export class CosteoReposicionesService {
       }
       return reposicion.idReposicion;
     });
-    if (directa && directa.nrollo != null)
-      void this.flujo.espejar(
-        [{ idReposicion, nrollo: directa.nrollo }],
-        idEmpresa,
-      );
 
     await this.auditoria.registrar({
       idUsuario: idUsuarioActor,
@@ -746,10 +753,8 @@ export class CosteoReposicionesService {
       accion: 'CREATE',
       datosNuevos: {
         codigoOp: dto.codigoOp,
-        idArea,
+        idArea: area?.idArea ?? null,
         defectos: v.defectos.length,
-        yardasPapel: v.yardasPapel,
-        yardasTela: v.yardasTela,
         // Resumen legible por defecto: "BSNS-VB-0003W (7013425919-4) S×6 MANGA IZQ".
         prendas: v.defectos.flatMap((d) =>
           d.prendas.map((pr) => {
@@ -830,12 +835,46 @@ export class CosteoReposicionesService {
         'Solo se corrige una reposición devuelta, o una que todavía nadie validó.',
       );
 
-    const idArea = await this.resolverArea(dto.idArea, idEmpresa);
+    const area = await this.resolverArea(dto.idArea, idEmpresa);
     const v = await this.validarDatos(dto, actual.idOrdenProduccion);
     const usuarioNombre = await nombreParaHistorial(
       this.prisma,
       idUsuarioActor,
     );
+
+    // El consumo asignado sobrevive a la corrección SOLO en los defectos que no cambiaron
+    // (mismo defecto y departamento en la misma posición). Si todos sobreviven, la
+    // asignación sigue valiendo; si no, impresión tiene que revisarla.
+    const consumos = v.defectos.map((d, i) => {
+      const antes = actual.defectos[i];
+      return v.tipo !== 'MATERIALES' &&
+        antes?.insumoTela &&
+        antes.idDefecto === d.idDefecto &&
+        antes.idDepartamento === d.idDepartamento
+        ? {
+            idInsumoTela: antes.idInsumoTela,
+            idImpresora: antes.idImpresora,
+            yardasPapel: Number(antes.yardasPapel),
+            yardasTela: Number(antes.yardasTela),
+          }
+        : null;
+    });
+    const completos = consumos.filter((c) => c !== null);
+    const sigueAsignado =
+      consumoAsignado(actual) &&
+      completos.length === v.defectos.length &&
+      v.defectos.length === actual.defectos.length;
+    // Las yardas de la cabecera son siempre la suma de sus defectos, también a medias;
+    // la impresora y la tela quedan vacías hasta que impresión confirme todo.
+    const consumoCabecera = sigueAsignado
+      ? cabeceraDeConsumo(completos)
+      : {
+          ...cabeceraDeConsumo(completos),
+          idInsumoTela: null,
+          idImpresora: null,
+          consumoAsignadoEn: null,
+          consumoAsignadoPor: null,
+        };
 
     await this.prisma.$transaction(async (tx) => {
       // Bloqueo de la fila: un validador que actúa al mismo tiempo no puede
@@ -863,7 +902,8 @@ export class CosteoReposicionesService {
       await tx.reposicion.update({
         where: { idReposicion },
         data: {
-          ...this.camposFormulario(dto, v, idArea),
+          ...this.camposFormulario(dto, v, area),
+          ...consumoCabecera,
           estado: 'EN_VALIDACION',
           pasoPendiente: 2,
           estadoDesde: ahora,
@@ -872,7 +912,7 @@ export class CosteoReposicionesService {
       await tx.reposicionInsumo.deleteMany({ where: { idReposicion } });
       await tx.reposicionPrenda.deleteMany({ where: { idReposicion } });
       await tx.reposicionDefecto.deleteMany({ where: { idReposicion } });
-      await this.escribirLineas(tx, idReposicion, v);
+      await this.escribirLineas(tx, idReposicion, v, consumos);
 
       const despues = await tx.reposicion.findUniqueOrThrow({
         where: { idReposicion },
@@ -932,7 +972,7 @@ export class CosteoReposicionesService {
     const idArea =
       dto.idArea == null && actual.area == null
         ? null
-        : await this.resolverArea(dto.idArea, idEmpresa);
+        : ((await this.resolverArea(dto.idArea, idEmpresa))?.idArea ?? null);
 
     const propios = new Set(actual.defectos.map((d) => d.idReposicionDefecto));
     const pedidos = new Set(dto.defectos.map((d) => d.idReposicionDefecto));

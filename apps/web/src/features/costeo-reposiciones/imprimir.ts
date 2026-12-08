@@ -40,23 +40,30 @@ const ESTILOS = `
 `
 
 function filasMateriales(r: Reposicion) {
-  // Una reposición puede consumir papel Y tela a la vez — se imprime una fila
-  // por cada material presente. Una de MATERIALES lleva sus N insumos.
+  // Una reposición puede consumir papel Y tela a la vez — se imprime una fila por cada
+  // material presente: los defectos que usaron el mismo papel o la misma tela se suman.
+  // Una de MATERIALES lleva sus N insumos.
   const filas: { codigo: string; descripcion: string; unidad: string; cantidad: number }[] = []
-  if (Number(r.yardasPapel) > 0)
-    filas.push({
-      codigo: '',
-      descripcion: `${r.tipoPapel?.nombre ?? (r.impresora ? 'Papel' : 'Papel (impresora pendiente de Diseño)')} — cargar a la OP ${r.ordenProduccion.codigo}`,
-      unidad: 'yds.',
-      cantidad: Number(r.yardasPapel),
-    })
-  if (Number(r.yardasTela) > 0)
-    filas.push({
-      codigo: r.insumoTela?.codigo ?? '',
-      descripcion: `${r.insumoTela?.descripcion ?? 'Tela'} — cargar a la OP ${r.ordenProduccion.codigo}`,
-      unidad: 'yds.',
-      cantidad: Number(r.yardasTela),
-    })
+  const sumar = (codigo: string, nombre: string, cantidad: number) => {
+    if (!(cantidad > 0)) return
+    const descripcion = `${nombre} — cargar a la OP ${r.ordenProduccion.codigo}`
+    const fila = filas.find((x) => x.codigo === codigo && x.descripcion === descripcion)
+    if (fila) fila.cantidad = Math.round((fila.cantidad + cantidad) * 10_000) / 10_000
+    else filas.push({ codigo, descripcion, unidad: 'yds.', cantidad })
+  }
+  const defectos = r.defectos ?? []
+  if (defectos.length > 0) {
+    for (const d of defectos) sumar('', d.tipoPapel?.nombre ?? r.tipoPapel?.nombre ?? 'Papel', Number(d.yardasPapel))
+    for (const d of defectos)
+      sumar(
+        (d.insumoTela ?? r.insumoTela)?.codigo ?? '',
+        (d.insumoTela ?? r.insumoTela)?.descripcion ?? 'Tela',
+        Number(d.yardasTela),
+      )
+  } else {
+    sumar('', r.tipoPapel?.nombre ?? 'Papel', Number(r.yardasPapel))
+    sumar(r.insumoTela?.codigo ?? '', r.insumoTela?.descripcion ?? 'Tela', Number(r.yardasTela))
+  }
   for (const m of r.reposicionInsumos)
     filas.push({
       codigo: m.insumo.codigo,
@@ -90,6 +97,8 @@ function hoja(r: Reposicion | ReposicionParaImprimir, nombreSolicitante: string,
         })),
     )
   const prendasTexto = defectos ? '' : prendasDe(null)
+  const impresoras =
+    [...new Set((r.defectos ?? []).map((d) => d.impresora?.codigo).filter(Boolean))].join(', ') || r.impresora?.codigo || ''
   const conYardas = r.tipo !== 'MATERIALES'
   const tablaDefectos = defectos
     ? `<table>
@@ -97,7 +106,9 @@ function hoja(r: Reposicion | ReposicionParaImprimir, nombreSolicitante: string,
       <tbody>${defectos
         .map(
           (d) => `<tr><td>${esc(d.defecto.nombre)}</td><td>${esc(d.departamento.nombre)}</td><td>${esc(d.empleado?.nombres ?? '')}</td>${
-            conYardas ? `<td class="r">${fmt(Number(d.yardasPapel))}</td><td class="r">${fmt(Number(d.yardasTela))}</td>` : ''
+            conYardas
+              ? `<td class="r">${fmt(Number(d.yardasPapel))}${d.impresora ? `<br>${esc(d.impresora.codigo)}` : ''}</td><td class="r">${fmt(Number(d.yardasTela))}${d.insumoTela ? `<br>${esc(d.insumoTela.codigo)}` : ''}</td>`
+              : ''
           }<td>${esc(prendasDe(d.idReposicionDefecto))}</td></tr>`,
         )
         .join('')}</tbody>
@@ -140,7 +151,11 @@ function hoja(r: Reposicion | ReposicionParaImprimir, nombreSolicitante: string,
     }${conFlujo && r.corteEn ? ` &nbsp;·&nbsp; <b>Corte:</b> ${esc(fechaHoraGT(r.corteEn))}` : ''}</div>
     ${prendasTexto ? `<div class="campo"><b>Prendas:</b> ${esc(prendasTexto)}</div>` : ''}
     ${tablaDefectos}
-    ${r.tipo === 'REIMPRESION' ? `<div class="campo"><b>Impresora:</b> ${esc(r.impresora?.codigo ?? 'Pendiente de asignar por Diseño')}</div>` : ''}
+    ${r.tipo === 'REIMPRESION' ? `<div class="campo"><b>Impresora:</b> ${esc(impresoras || 'Pendiente de asignar por Diseño')}</div>` : ''}${
+      r.solicitante
+        ? `<div class="campo"><b>Solicita:</b> ${esc(r.solicitante)} &nbsp;·&nbsp; <b>Prioridad:</b> ${esc(r.prioridadDespacho ?? '—')}</div>`
+        : ''
+    }
 
     <table>
       <thead><tr><th>Código</th><th>Descripción</th><th>Unidad</th><th class="r">Cantidad</th><th>OP</th></tr></thead>

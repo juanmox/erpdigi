@@ -122,8 +122,8 @@ const PERMISOS_COSTEO = [
   'costeo.reposicion.metricas',
   'costeo.reposicion.configurar',
   'costeo.reposicion.editar',
-  // La impresora de una reposición la asigna el EQUIPO DE IMPRESIÓN (2026-11-30), no quien
-  // la crea ni quien valida. Lo reciben ADMIN y ADMIN_IT_COSTEO (actúan, pero esos roles no
+  // La impresora y los consumos de papel y tela de cada defecto de una reposición los asigna
+  // el EQUIPO DE IMPRESIÓN (2026-12-07), no quien la crea ni quien valida. Lo reciben ADMIN y ADMIN_IT_COSTEO (actúan, pero esos roles no
   // reciben avisos) y el rol aditivo REPOSICION_ASIGNA_IMPRESORA, que se asigna por persona
   // desde /usuarios (Edson y quien los administradores elijan).
   'costeo.reposicion.asignar_impresora',
@@ -276,11 +276,11 @@ const ROLES_GRANULARES_COSTEO: Array<[codigo: string, nombre: string, permisos: 
     'Inventario de rollos — Reporte de consumos',
     ['costeo.rollo.ver', 'costeo.rollo.exportar_consumos'],
   ],
-  // Solo la asignación de impresora de las reposiciones (2026-11-30), para dársela desde
+  // Solo la asignación de impresora y consumos de las reposiciones, para dársela desde
   // /usuarios a quien no sea Operador de impresión ni Diseño. Aditivo.
   [
     'REPOSICION_ASIGNA_IMPRESORA',
-    'Reposiciones — Asigna la impresora',
+    'Reposiciones — Asigna impresora y consumos',
     [
       'costeo.reposicion.ver',
       'costeo.reposicion.asignar_impresora',
@@ -490,6 +490,7 @@ const DEPARTAMENTOS_COSTEO: Array<[codigo: string, nombre: string]> = [
   ['CORTE_LASER', 'Corte Láser'],
   ['BORDADOS', 'Bordados'],
   ['CONFECCION', 'Confección'],
+  ['PRECONFECCION', 'Preconfección'],
 ]
 
 // Plantas de las que salen las reposiciones de Digitexsa (2026-12-02). Dimensión DISTINTA del
@@ -878,7 +879,7 @@ const DESCRIPCIONES_PERMISOS: Record<string, string> = {
   'costeo.reposicion.configurar':
     'Configurar el flujo de reposiciones: modo transitorio sin validaciones, horarios de corte y minutos del semáforo',
   'costeo.reposicion.asignar_impresora':
-    'Asignar (o reasignar) la impresora de las reposiciones: es del equipo de impresión. Recibe el aviso de cada reposición nueva. El papel sale del rollo cuando están autorización e impresora; si la reposición ya estaba autorizada, descuenta al asignar',
+    'Asignar (o corregir) la impresora, la tela y las yardas de papel y tela de cada defecto de las reposiciones: es del equipo de impresión. Recibe el aviso de cada reposición nueva. El papel sale del rollo cuando están autorización y consumos; si la reposición ya estaba autorizada, descuenta al asignar',
   'costeo.pieza.administrar':
     'Agregar, renombrar y retirar piezas del catálogo (cuello, manga, frontal…) que se eligen al registrar una reposición',
 
@@ -1175,7 +1176,14 @@ async function main() {
     await prisma.areaReposicion.upsert({
       where: { idEmpresa_codigo: { idEmpresa: digitexsa.idEmpresa, codigo } },
       update: {},
-      create: { idEmpresa: digitexsa.idEmpresa, codigo, nombre, orden },
+      // DT1 es la planta cuyas reposiciones se copian a la hoja FR-RE-0002.
+      create: {
+        idEmpresa: digitexsa.idEmpresa,
+        codigo,
+        nombre,
+        orden,
+        hojaSolicitudes: codigo === 'DT1',
+      },
     })
   }
 

@@ -15,7 +15,7 @@ export const NOMBRE_PASO: Record<number, string> = {
   8: 'Preparación en bodega',
   9: 'Entrega al solicitante',
   // Paralelo a la secuencia: el equipo de impresión asigna la impresora cuando puede.
-  10: 'Asignación de impresora',
+  10: 'Asignación de consumos',
 }
 
 /** Quién puede asignar (o reasignar) la impresora de una reposición. */

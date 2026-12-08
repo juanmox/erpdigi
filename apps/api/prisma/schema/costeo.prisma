@@ -41,6 +41,7 @@ model Impresora {
   tipoPapelDefault TipoPapel?       @relation(fields: [idTipoPapelDefault], references: [idTipoPapel])
   montajes         MontajeRollo[]
   lineasProduccion LineaProduccion[]
+  reposicionDefectos ReposicionDefecto[]
   reposiciones     Reposicion[]
   consumosPapel    ConsumoPapel[]
 
@@ -72,6 +73,7 @@ model TipoPapel {
   rollos            RolloPapel[]
   lineasProduccion  LineaProduccion[]
   consumosPapel     ConsumoPapel[]
+  reposicionDefectos ReposicionDefecto[]
   reposiciones      Reposicion[]
 
   @@map("tipo_papel")
@@ -429,6 +431,8 @@ model MontajeRollo {
   impresora     Impresora      @relation(fields: [idImpresora], references: [idImpresora])
   consumosPapel ConsumoPapel[]
 
+  reposicionDefectos ReposicionDefecto[]
+
   @@map("montaje_rollo")
   @@schema("costeo")
 }
@@ -622,6 +626,16 @@ model Reposicion {
   /// El servidor la exige al crear/corregir cuando la empresa tiene áreas activas.
   idArea            Int?      @map("id_area")
 
+  /// Cuándo y quién asignó el consumo (impresora, tela y yardas por defecto). NULL = falta.
+  consumoAsignadoEn  DateTime? @map("consumo_asignado_en") @db.Timestamptz(3)
+  consumoAsignadoPor Int?      @map("consumo_asignado_por")
+  /// Datos que pide la hoja FR-RE-0002; solo en las plantas con `hojaSolicitudes`.
+  fechaExportacion   DateTime? @map("fecha_exportacion") @db.Date
+  prioridadDespacho  String?   @map("prioridad_despacho") @db.VarChar(40)
+  solicitante        String?   @db.VarChar(80)
+  /// Cuándo llegó a FR-RE-0002.
+  solicitudEnviadaEn DateTime? @map("solicitud_enviada_en") @db.Timestamptz(3)
+
   ordenProduccion OrdenProduccion @relation(fields: [idOrdenProduccion], references: [idOrdenProduccion])
   area            AreaReposicion? @relation(fields: [idArea], references: [idArea], onDelete: Restrict, onUpdate: Cascade)
   eventos         ReposicionEvento[]
@@ -665,6 +679,9 @@ model AreaReposicion {
   nombre    String  @db.VarChar(60)
   orden     Int     @default(0) @db.SmallInt
   activo    Boolean @default(true)
+
+  /// Sus reposiciones se copian además a la hoja FR-RE-0002 y piden sus datos.
+  hojaSolicitudes Boolean @default(false) @map("hoja_solicitudes")
 
   reposiciones Reposicion[]
 
@@ -875,12 +892,21 @@ model ReposicionDefecto {
   idEmpleado          Int?     @map("id_empleado")
   yardasPapel         Decimal  @default(0) @map("yardas_papel") @db.Decimal(12, 4)
   yardasTela          Decimal  @default(0) @map("yardas_tela") @db.Decimal(12, 4)
+  // Consumo propio de este defecto: lo asigna el equipo de impresión.
+  idInsumoTela        Int?     @map("id_insumo_tela")
+  idImpresora         Int?     @map("id_impresora")
+  idMontajeRollo      Int?     @map("id_montaje_rollo")
+  idTipoPapel         Int?     @map("id_tipo_papel")
   creadoEn            DateTime @default(now()) @map("creado_en") @db.Timestamptz(3)
 
   reposicion   Reposicion        @relation(fields: [idReposicion], references: [idReposicion], onDelete: Cascade, onUpdate: Cascade)
   defecto      Defecto           @relation(fields: [idDefecto], references: [idDefecto], onDelete: Restrict, onUpdate: Cascade)
   departamento Departamento      @relation(fields: [idDepartamento], references: [idDepartamento], onDelete: Restrict, onUpdate: Cascade)
   empleado     Empleado?         @relation(fields: [idEmpleado], references: [idEmpleado], onDelete: SetNull, onUpdate: Cascade)
+  insumoTela   Insumo?           @relation(fields: [idInsumoTela], references: [idInsumo], onDelete: Restrict, onUpdate: Cascade)
+  impresora    Impresora?        @relation(fields: [idImpresora], references: [idImpresora], onDelete: Restrict, onUpdate: Cascade)
+  montajeRollo MontajeRollo?     @relation(fields: [idMontajeRollo], references: [idMontajeRollo], onDelete: Restrict, onUpdate: Cascade)
+  tipoPapel    TipoPapel?        @relation(fields: [idTipoPapel], references: [idTipoPapel], onDelete: Restrict, onUpdate: Cascade)
   prendas      ReposicionPrenda[]
 
   // + SQL: CHECK (orden >= 1) y (yardas >= 0).
@@ -1058,5 +1084,18 @@ model MaterialOpHistorial {
   @@index([idMaterialOp, creadoEn])
   @@index([idEmpresa, creadoEn(sort: Desc)])
   @@map("material_op_historial")
+  @@schema("costeo")
+}
+
+/// Equivalencias de nombres del ERP con las listas de la hoja FR-RE-0002.
+// + SQL: CHECK (tipo IN ('DEFECTO','DEPARTAMENTO','PRENDA','TELA'))
+model EquivalenciaHoja {
+  idEquivalenciaHoja Int    @id @default(autoincrement()) @map("id_equivalencia_hoja")
+  tipo               String @db.VarChar(20)
+  clave              String @db.VarChar(120)
+  valor              String @db.VarChar(60)
+
+  @@unique([tipo, clave], map: "uq_equivalencia_hoja")
+  @@map("equivalencia_hoja")
   @@schema("costeo")
 }

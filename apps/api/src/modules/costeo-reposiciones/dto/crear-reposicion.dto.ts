@@ -9,6 +9,8 @@ import {
   IsNumber,
   IsOptional,
   IsString,
+  Matches,
+  MaxLength,
   Min,
   MinLength,
   ValidateNested,
@@ -16,6 +18,13 @@ import {
 
 export const TIPOS_REPOSICION = ['REIMPRESION', 'MATERIALES'] as const;
 export type TipoReposicion = (typeof TIPOS_REPOSICION)[number];
+
+/** Las opciones de la columna "DESPACHOS" de la hoja FR-RE-0002 (lista estricta allá). */
+export const PRIORIDADES_DESPACHO = [
+  'EXPORTACIÓN - PRIORIDAD 1',
+  'COSTURA - PRIORIDAD 2',
+  'PRECONFECCION - PRIORIDAD 3',
+] as const;
 
 /** Una línea de material de una reposición tipo MATERIALES. */
 export class MaterialReposicionDto {
@@ -62,13 +71,14 @@ export class PrendaReposicionDto {
 }
 
 /**
- * Un DEFECTO de la reposición, con su departamento, responsable, consumo y prendas.
- * Una reposición puede tener varios: el total a descontar es la SUMA de sus defectos
- * (la calcula el servidor, no se acepta del cliente).
+ * Un DEFECTO de la reposición, con su departamento, responsable y prendas.
  *
- * En una reposición de MATERIALES el defecto va sin yardas (el consumo son los
- * materiales) y las prendas son OPCIONALES: reponer una etiqueta no implica reemplazar
- * la prenda. En REIMPRESION, si la orden tiene ítems, cada defecto exige prendas.
+ * ⚠️ NO lleva tela, yardas ni impresora: eso lo asigna el equipo de impresión después
+ * (POST asignar-consumo), que es quien monta y sabe cuánto se gastó.
+ *
+ * En una reposición de MATERIALES las prendas son OPCIONALES: reponer una etiqueta no
+ * implica reemplazar la prenda. En REIMPRESION, si la orden tiene ítems, cada defecto
+ * exige prendas.
  */
 export class DefectoReposicionDto {
   @Type(() => Number)
@@ -83,18 +93,6 @@ export class DefectoReposicionDto {
   @Type(() => Number)
   @IsInt()
   idEmpleado?: number;
-
-  @IsOptional()
-  @Type(() => Number)
-  @IsNumber()
-  @Min(0)
-  yardasPapel?: number;
-
-  @IsOptional()
-  @Type(() => Number)
-  @IsNumber()
-  @Min(0)
-  yardasTela?: number;
 
   /** Tope de 50, defensivo: una requisición real lleva unas pocas. */
   @IsOptional()
@@ -153,19 +151,29 @@ export class CrearReposicionDto {
   @IsInt()
   idArea?: number;
 
-  // ⚠️ NO hay `idImpresora`: la asigna el equipo de impresión después
-  // (POST asignar-impresora), no quien crea. El rollo y el tipo de papel se resuelven
-  // cuando están autorización e impresora.
+  // Datos de la hoja FR-RE-0002: solo cuentan si la planta elegida la usa
+  // (`area_reposicion.hoja_solicitudes`); cuáles son obligatorios lo decide el servicio.
+  /** Día calendario `aaaa-mm-dd`. */
+  @IsOptional()
+  @Matches(/^\d{4}-\d{2}-\d{2}$/, {
+    message: 'La fecha de exportación no es válida.',
+  })
+  fechaExportacion?: string;
+
+  @IsOptional()
+  @IsIn(PRIORIDADES_DESPACHO)
+  prioridadDespacho?: string;
+
+  /** Quién pide la reposición (persona o área). */
+  @IsOptional()
+  @IsString()
+  @MaxLength(80)
+  solicitante?: string;
 
   @IsOptional()
   @Type(() => Number)
   @IsInt()
   idCalandra?: number;
-
-  @IsOptional()
-  @Type(() => Number)
-  @IsInt()
-  idInsumoTela?: number;
 
   /**
    * Las líneas de una reposición MATERIALES. El tope de 50 es defensivo: una

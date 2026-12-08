@@ -31,6 +31,7 @@ import {
   construirExcelSeguimiento,
 } from './reposiciones-excel';
 import { ReposicionesConfigService } from './reposiciones-config.service';
+import { consumoAsignado } from './consumo';
 
 export const ESTADOS_FILTRO = [
   'en_curso',
@@ -132,6 +133,10 @@ const INCLUDE_LISTADO = {
       defecto: { select: { nombre: true } },
       departamento: { select: { nombre: true } },
       empleado: { select: { nombres: true } },
+      idImpresora: true,
+      idInsumoTela: true,
+      impresora: { select: { codigo: true } },
+      insumoTela: { select: { codigo: true, descripcion: true } },
     },
     orderBy: { orden: 'asc' },
   },
@@ -236,11 +241,14 @@ export class ReposicionesSeguimientoService {
     return {
       anuladoEn: null,
       tipo: 'REIMPRESION',
-      yardasPapel: { gt: 0 },
       idMontajeRollo: null,
       OR: [
         { descuentoPendiente: true },
-        { idImpresora: null, estado: { in: ['EN_VALIDACION', 'DEVUELTA'] } },
+        {
+          consumoAsignadoEn: null,
+          idImpresora: null,
+          estado: { in: ['EN_VALIDACION', 'DEVUELTA'] },
+        },
       ],
     };
   }
@@ -314,7 +322,14 @@ export class ReposicionesSeguimientoService {
     if (f.sinArea) y.push({ idArea: null });
     else if (f.idArea) y.push({ idArea: f.idArea });
     if (f.tipo) y.push({ tipo: f.tipo });
-    if (f.idImpresora) y.push({ idImpresora: f.idImpresora });
+    // Cualquier defecto salido de esa impresora (o la de la cabecera, en las anteriores).
+    if (f.idImpresora)
+      y.push({
+        OR: [
+          { idImpresora: f.idImpresora },
+          { defectos: { some: { idImpresora: f.idImpresora } } },
+        ],
+      });
     if (f.producto)
       y.push({
         prendas: {
@@ -420,7 +435,16 @@ export class ReposicionesSeguimientoService {
         responsable: d.empleado?.nombres ?? null,
         yardasPapel: Number(d.yardasPapel),
         yardasTela: Number(d.yardasTela),
+        idImpresora: d.idImpresora,
+        impresora: d.impresora?.codigo ?? null,
+        idInsumoTela: d.idInsumoTela,
+        tela: d.insumoTela,
       })),
+      // Reimpresión a la que impresión todavía no le puso impresora, tela y yardas.
+      faltaConsumo: r.tipo === 'REIMPRESION' && !consumoAsignado(r),
+      fechaExportacion: r.fechaExportacion?.toISOString().slice(0, 10) ?? null,
+      prioridadDespacho: r.prioridadDespacho,
+      solicitante: r.solicitante,
       // Autorizada pero el papel todavía no salió del rollo (falta impresora o rollo).
       descuentoPendiente: r.descuentoPendiente,
       sinImpresora: r.tipo === 'REIMPRESION' && r.idImpresora == null,
@@ -488,6 +512,7 @@ export class ReposicionesSeguimientoService {
             (r.estado === 'EN_VALIDACION' && r.pasoPendiente === 2)),
         imprimir:
           vivo &&
+          (r.tipo !== 'REIMPRESION' || consumoAsignado(r)) &&
           ((u.permisos.includes(PERMISO_IMPRIMIR) &&
             [
               'POR_IMPRIMIR',
@@ -522,7 +547,6 @@ export class ReposicionesSeguimientoService {
           vivo &&
           u.permisos.includes(PERMISO_ASIGNAR_IMPRESORA) &&
           r.tipo === 'REIMPRESION' &&
-          Number(r.yardasPapel) > 0 &&
           r.idMontajeRollo == null &&
           (!(ESTADOS_AUTORIZADOS as string[]).includes(r.estado) ||
             r.descuentoPendiente),

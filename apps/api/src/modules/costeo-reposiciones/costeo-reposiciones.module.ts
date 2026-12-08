@@ -8,6 +8,7 @@ import { PiezasService } from './piezas.service';
 import { ReposicionesConfigService } from './reposiciones-config.service';
 import { ReposicionesFlujoService } from './reposiciones-flujo.service';
 import { ReposicionesSeguimientoService } from './reposiciones-seguimiento.service';
+import { ReposicionesSolicitudService } from './reposiciones-solicitud.service';
 
 @Module({
   imports: [AuditoriaModule, GoogleSheetsModule],
@@ -18,6 +19,7 @@ import { ReposicionesSeguimientoService } from './reposiciones-seguimiento.servi
     ReposicionesConfigService,
     ReposicionesFlujoService,
     ReposicionesSeguimientoService,
+    ReposicionesSolicitudService,
   ],
   exports: [CosteoReposicionesService],
 })

@@ -13,6 +13,8 @@ export interface AreaReposicion {
   idArea: number
   codigo: string
   nombre: string
+  /** Sus reposiciones se copian a la hoja FR-RE-0002: el formulario pide tres datos más. */
+  hojaSolicitudes?: boolean
 }
 
 export interface Defecto {
@@ -122,6 +124,10 @@ export interface ReposicionDefecto {
   defecto: Defecto
   departamento: Departamento
   empleado: { nombres: string } | null
+  /** Lo que asigna el equipo de impresión; vacío mientras no lo haga. */
+  insumoTela: { idInsumo: number; codigo: string; descripcion: string } | null
+  impresora: Impresora | null
+  tipoPapel: { nombre: string } | null
 }
 
 export interface Reposicion {
@@ -140,6 +146,12 @@ export interface Reposicion {
   motivoAnulacion: string | null
   /** Planta de origen. null = "Sin área" (anterior al campo, o empresa sin áreas). */
   area: AreaReposicion | null
+  /** Cuándo el equipo de impresión asignó impresora, tela y yardas. */
+  consumoAsignadoEn: string | null
+  /** Solo en las de plantas con hoja de solicitudes (`yyyy-mm-ddT00:00:00Z`). */
+  fechaExportacion: string | null
+  prioridadDespacho: string | null
+  solicitante: string | null
   /** El del defecto 1 ("principal"); el detalle de todos está en `defectos`. */
   departamento: Departamento
   defecto: Defecto
@@ -254,7 +266,17 @@ export interface FilaSeguimiento {
     responsable: string | null
     yardasPapel: number
     yardasTela: number
+    idImpresora: number | null
+    impresora: string | null
+    idInsumoTela: number | null
+    tela: { codigo: string; descripcion: string } | null
   }[]
+  /** Reimpresión a la que impresión todavía no le puso impresora, tela y yardas. */
+  faltaConsumo: boolean
+  /** `yyyy-mm-dd`. */
+  fechaExportacion: string | null
+  prioridadDespacho: string | null
+  solicitante: string | null
   /** Autorizada con el papel todavía sin descontar. */
   descuentoPendiente: boolean
   /** Reimpresión sin impresora asignada todavía. */

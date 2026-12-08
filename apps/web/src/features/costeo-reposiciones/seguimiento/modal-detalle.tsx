@@ -27,7 +27,7 @@ const ACCION: Record<string, { texto: string; clase: string }> = {
   DESPACHAR: { texto: 'Entregó al solicitante', clase: 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400' },
   ANULAR: { texto: 'Anuló', clase: 'border-destructive/40 bg-destructive/10 text-destructive' },
   SIN_VALIDACION: { texto: 'Autorizó sin validaciones', clase: 'border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-400' },
-  ASIGNAR_IMPRESORA: { texto: 'Asignó la impresora', clase: 'border-teal-500/40 bg-teal-500/10 text-teal-700 dark:text-teal-400' },
+  ASIGNAR_IMPRESORA: { texto: 'Asignó los consumos', clase: 'border-teal-500/40 bg-teal-500/10 text-teal-700 dark:text-teal-400' },
   EDITAR: { texto: 'Editó los datos', clase: 'border-sky-500/40 bg-sky-500/10 text-sky-700 dark:text-sky-400' },
 }
 
@@ -171,21 +171,31 @@ export function ModalDetalleReposicion({ fila, onCerrar }: { fila: FilaSeguimien
               {fila.tipo === 'REIMPRESION' && (
                 <>
                   <Dato
-                    etiqueta="Impresora"
-                    valor={fila.impresora ?? 'Pendiente: la asigna el equipo de impresión'}
+                    etiqueta={fila.defectos.length > 1 ? 'Papel (total)' : 'Papel'}
+                    valor={
+                      fila.faltaConsumo
+                        ? 'Pendiente: lo asigna el equipo de impresión'
+                        : `${fila.yardasPapel} yd${
+                            fila.tipoPapel
+                              ? ` · ${fila.tipoPapel}`
+                              : fila.descuentoPendiente
+                                ? ' · todavía sin descontar del rollo'
+                                : ' · (se resuelve al descontar)'
+                          }`
+                    }
                   />
                   <Dato
-                    etiqueta={fila.defectos.length > 1 ? 'Papel (total)' : 'Papel'}
-                    valor={`${fila.yardasPapel} yd${
-                      fila.tipoPapel
-                        ? ` · ${fila.tipoPapel}`
-                        : fila.descuentoPendiente
-                          ? ' · todavía sin descontar del rollo'
-                          : ' · (se resuelve al descontar)'
-                    }`}
+                    etiqueta={fila.defectos.length > 1 ? 'Tela (total)' : 'Tela'}
+                    valor={fila.faltaConsumo ? null : `${fila.yardasTela} yd`}
                   />
                   <Dato etiqueta="Calandra" valor={fila.calandra} />
-                  <Dato etiqueta={fila.defectos.length > 1 ? 'Tela (total)' : 'Tela'} valor={fila.tela ? `${fila.yardasTela} yd · ${fila.tela.codigo} ${fila.tela.descripcion}` : null} />
+                </>
+              )}
+              {fila.solicitante && (
+                <>
+                  <Dato etiqueta="Solicita" valor={fila.solicitante} />
+                  <Dato etiqueta="Prioridad de despacho" valor={fila.prioridadDespacho} />
+                  <Dato etiqueta="Fecha de exportación" valor={fila.fechaExportacion?.split('-').reverse().join('/') ?? null} />
                 </>
               )}
               {fila.corteEn && <Dato etiqueta="Corte" valor={fechaHoraGT(fila.corteEn)} />}
@@ -213,7 +223,12 @@ export function ModalDetalleReposicion({ fila, onCerrar }: { fila: FilaSeguimien
                     </div>
                     {fila.tipo === 'REIMPRESION' && (
                       <div className="text-xs text-ink-muted tabular-nums">
-                        {d.yardasPapel} yd papel · {d.yardasTela} yd tela
+                        {fila.faltaConsumo
+                          ? 'Consumos pendientes'
+                          : [
+                              `${d.yardasPapel} yd papel${d.impresora ? ` (${d.impresora})` : ''}`,
+                              `${d.yardasTela} yd tela${d.tela ? ` ${d.tela.codigo} ${d.tela.descripcion}` : ''}`,
+                            ].join(' · ')}
                       </div>
                     )}
                     {prendas.length > 0 && (

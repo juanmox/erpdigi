@@ -5,8 +5,6 @@ import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
-import { Badge } from '@/components/ui/badge'
 import { DialogoMotivo } from '@/components/shared/dialogo-motivo'
 import { useMarcaEmpresa } from '@/app/marca-empresa'
 import { useAuth } from '@/features/auth/auth-context'
@@ -18,6 +16,7 @@ import { costeoReposicionesApi, type FiltrosSeguimiento } from '../api'
 import { NOMBRE_PASO, PASOS_VALIDACION, PERMISO_ASIGNAR_IMPRESORA, PERMISO_PASO } from '../flujo'
 import { imprimirRequisiciones } from '../imprimir'
 import type { FallaLote, FilaSeguimiento, ResultadoLote } from '../types'
+import { DialogoConsumo } from './dialogo-consumo'
 import { TablaSeguimiento } from './tabla-seguimiento'
 
 type Cola = { clave: string; texto: string; paso?: number; estado: string }
@@ -59,7 +58,7 @@ export function TabPorValidar({ onVer }: { onVer: (f: FilaSeguimiento) => void }
       })),
       // La cola del equipo de impresión: no es un paso de la secuencia, corre en paralelo.
       ...(tienePermiso(PERMISO_ASIGNAR_IMPRESORA)
-        ? [{ clave: 'asig', texto: 'Por asignar impresora', estado: 'por_asignar' }]
+        ? [{ clave: 'asig', texto: 'Por asignar consumos', estado: 'por_asignar' }]
         : []),
       ...(tienePermiso('costeo.reposicion.imprimir_requisicion') ? [{ clave: 'imp', texto: '7. Por imprimir', estado: 'por_imprimir' }] : []),
       ...(tienePermiso('costeo.reposicion.despachar')
@@ -90,11 +89,12 @@ export function TabPorValidar({ onVer }: { onVer: (f: FilaSeguimiento) => void }
   }, [clave])
 
   const esAsignacion = cola?.estado === 'por_asignar'
-  const [idImpresora, setIdImpresora] = useState('')
+  // Las reposiciones que se están recorriendo en el diálogo de consumos (null = cerrado).
+  const [asignando, setAsignando] = useState<FilaSeguimiento[] | null>(null)
   const filtros: FiltrosSeguimiento = esAsignacion
     ? { porAsignar: true, porPagina: 200, pagina: 1 }
     : { porValidar: true, estado: cola?.estado, paso: cola?.paso, porPagina: 200, pagina: 1 }
-  // Qué impresoras tienen rollo ahora: es lo que decide si el papel sale en el acto.
+  // Las impresoras y cuáles tienen rollo ahora: eso decide si el papel sale en el acto.
   const { data: panelRollos } = useQuery({
     queryKey: ['costeo-rollos', 'panel'],
     queryFn: () => costeoRollosApi.panel(),
@@ -157,23 +157,6 @@ export function TabPorValidar({ onVer }: { onVer: (f: FilaSeguimiento) => void }
       terminar(await costeoReposicionesApi.validar([...seleccion], cola.paso), cola.paso === 6 ? 'autorizada(s)' : 'validada(s)')
     } catch (e) {
       avisarError(e instanceof ApiError ? e.message : 'No se pudo validar')
-    } finally {
-      setPendiente(false)
-    }
-  }
-
-  // El equipo de impresión asigna la impresora. Si la reposición ya estaba autorizada, el papel
-  // sale del rollo montado en esa impresora en este mismo momento.
-  async function asignar() {
-    if (!idImpresora) return
-    setPendiente(true)
-    try {
-      terminar(
-        await costeoReposicionesApi.asignarImpresora([...seleccion].map((id) => ({ idReposicion: id, idImpresora: Number(idImpresora) }))),
-        'con impresora asignada',
-      )
-    } catch (e) {
-      avisarError(e instanceof ApiError ? e.message : 'No se pudo asignar la impresora')
     } finally {
       setPendiente(false)
     }
@@ -258,9 +241,9 @@ export function TabPorValidar({ onVer }: { onVer: (f: FilaSeguimiento) => void }
 
       <p className="text-xs text-ink-faint">
         {esAsignacion
-          ? 'Reposiciones que todavía no tienen impresora (o cuya impresora no tiene rollo). Elegí la impresora y asignala: si la reposición ya está autorizada, el papel sale del rollo y se escribe en los Google Sheets; si no, sale cuando se autorice. En las registradas sin validaciones se usa el rollo que estaba montado cuando se registraron; en las demás, el montado ahora.'
+          ? 'Reposiciones sin sus consumos (o cuya impresora no tenía rollo). Seleccionalas y cargá impresora, tela y yardas de cada defecto: si la reposición ya está autorizada, el papel sale del rollo y se escribe en los Google Sheets; si no, sale cuando se autorice. En las registradas sin validaciones se usa el rollo que estaba montado cuando se registraron; en las demás, el montado ahora.'
           : cola?.paso === 6
-          ? 'Al autorizar se descuenta el papel del rollo montado ahora en la impresora asignada. Si todavía no tiene impresora, queda autorizada y el papel sale cuando el equipo de impresión la asigne.'
+          ? 'Al autorizar se descuenta el papel del rollo montado ahora en la impresora asignada. Si todavía no tiene sus consumos, queda autorizada y el papel sale cuando el equipo de impresión los asigne.'
           : cola?.estado === 'por_imprimir'
             ? 'La primera impresión le asigna su número de requisición (RQ) y la deja en bodega. Volver a imprimirla sale como COPIA.'
             : cola?.estado === 'por_despachar'
@@ -279,19 +262,16 @@ export function TabPorValidar({ onVer }: { onVer: (f: FilaSeguimiento) => void }
           <p className="text-xs font-medium text-ink-muted">Impresoras con rollo montado ahora</p>
           <div className="flex flex-wrap gap-1">
             {(panelRollos ?? []).map((p) => (
-              <button
+              <span
                 key={p.impresora.idImpresora}
-                type="button"
-                onClick={() => setIdImpresora(String(p.impresora.idImpresora))}
                 className={cn(
                   'rounded-md border px-2 py-1 text-xs',
                   p.montaje ? 'border-emerald-500/50 bg-emerald-500/10' : 'border-border text-ink-faint',
-                  String(p.impresora.idImpresora) === idImpresora && 'ring-2 ring-primary',
                 )}
               >
                 {p.impresora.codigo}
                 {!p.montaje && ' · sin rollo'}
-              </button>
+              </span>
             ))}
             {!panelRollos && <span className="text-xs text-ink-faint">No se pudo cargar el estado de los rollos.</span>}
           </div>
@@ -316,29 +296,13 @@ export function TabPorValidar({ onVer }: { onVer: (f: FilaSeguimiento) => void }
           </>
         )}
         {esAsignacion && (
-          <>
-            <Select value={idImpresora} onValueChange={setIdImpresora}>
-              <SelectTrigger className="h-8 w-40">
-                <SelectValue placeholder="Impresora…" />
-              </SelectTrigger>
-              <SelectContent>
-                {(panelRollos ?? []).map((p) => (
-                  <SelectItem key={p.impresora.idImpresora} value={String(p.impresora.idImpresora)}>
-                    {p.impresora.codigo}
-                    {!p.montaje && ' · sin rollo'}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            <Button size="sm" disabled={sel === 0 || !idImpresora || pendiente} onClick={asignar}>
-              {pendiente ? 'Aplicando…' : `Asignar impresora (${sel})`}
-            </Button>
-            {idImpresora && panelRollos && !panelRollos.find((p) => String(p.impresora.idImpresora) === idImpresora)?.montaje && (
-              <Badge variant="outline" className="border-amber-500/50 text-amber-700">
-                Sin rollo ahora: solo saldrán las que lo tenían al registrarse
-              </Badge>
-            )}
-          </>
+          <Button
+            size="sm"
+            disabled={sel === 0}
+            onClick={() => setAsignando(filas.filter((f) => seleccion.has(f.idReposicion)))}
+          >
+            Asignar consumos ({sel})
+          </Button>
         )}
         {cola?.estado === 'por_imprimir' && (
           <Button size="sm" disabled={sel === 0 || pendiente} onClick={imprimir}>
@@ -374,6 +338,17 @@ export function TabPorValidar({ onVer }: { onVer: (f: FilaSeguimiento) => void }
       )}
       {data && data.total > filas.length && (
         <p className="text-xs text-ink-faint">Se muestran las {filas.length} más antiguas de {data.total}.</p>
+      )}
+
+      {asignando && (
+        <DialogoConsumo
+          filas={asignando}
+          panelRollos={panelRollos}
+          onCerrar={() => {
+            setAsignando(null)
+            setSeleccion(new Set())
+          }}
+        />
       )}
 
       <DialogoMotivo

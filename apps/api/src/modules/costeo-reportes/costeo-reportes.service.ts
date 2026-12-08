@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import { ESTADOS_AUTORIZADOS } from '../costeo-reposiciones/flujo';
 import * as ExcelJS from 'exceljs';
 import { etiquetaItem, resumirPrendas } from '../../common/prendas-texto';
@@ -108,6 +109,49 @@ export function resumirMateriales(
     .join(' · ');
 }
 
+/** Reposiciones con algún defecto salido de esa impresora (o la de la cabecera). */
+const condicionImpresora = (idImpresora: number) => ({
+  OR: [{ idImpresora }, { defectos: { some: { idImpresora } } }],
+});
+
+/**
+ * Con filtro de impresora, de una reposición repartida entre varias cuenta SOLO lo de la
+ * pedida: sus defectos, las prendas de esos defectos y sus yardas.
+ */
+function parteDeImpresora<
+  T extends {
+    idImpresora: number | null;
+    yardasPapel: Prisma.Decimal;
+    yardasTela: Prisma.Decimal;
+    defectos: {
+      idReposicionDefecto: number;
+      idImpresora: number | null;
+      yardasPapel: Prisma.Decimal;
+      yardasTela: Prisma.Decimal;
+    }[];
+    prendas: { idReposicionDefecto: number }[];
+  },
+>(r: T, idImpresora: number): T {
+  const defectos = r.defectos.filter(
+    (d) => (d.idImpresora ?? r.idImpresora) === idImpresora,
+  );
+  if (defectos.length === r.defectos.length) return r;
+  const ids = new Set(defectos.map((d) => d.idReposicionDefecto));
+  const suma = (v: Prisma.Decimal[]) =>
+    v.reduce((a, x) => a.plus(x), new Prisma.Decimal(0));
+  return {
+    ...r,
+    defectos,
+    prendas: r.prendas.filter((p) => ids.has(p.idReposicionDefecto)),
+    yardasPapel: suma(defectos.map((d) => d.yardasPapel)),
+    yardasTela: suma(defectos.map((d) => d.yardasTela)),
+  };
+}
+
+/** Valores distintos en el orden en que aparecen, para una sola celda. */
+const unicos = (valores: (string | null | undefined)[]) =>
+  [...new Set(valores.filter((v): v is string => !!v))].join(' | ') || null;
+
 @Injectable()
 export class CosteoReportesService {
   constructor(private readonly prisma: PrismaService) {}
@@ -184,15 +228,30 @@ export class CosteoReportesService {
         estado: { in: ESTADOS_AUTORIZADOS },
         fecha: rangoFecha,
         idOrdenProduccion: { in: ops.mezcladas },
-        ...(idImpresora ? { idImpresora } : {}),
+        ...(idImpresora ? condicionImpresora(idImpresora) : {}),
       },
-      select: { yardasPapel: true, yardasTela: true },
+      select: {
+        idImpresora: true,
+        yardasPapel: true,
+        yardasTela: true,
+        defectos: {
+          select: { idImpresora: true, yardasPapel: true, yardasTela: true },
+        },
+      },
     });
     if (filas.length === 0) return null;
+    // Con filtro de impresora cuentan solo los defectos salidos de ella.
+    const partes = idImpresora
+      ? filas.flatMap((r) =>
+          r.defectos.filter(
+            (d) => (d.idImpresora ?? r.idImpresora) === idImpresora,
+          ),
+        )
+      : filas;
     return {
       cantidad: filas.length,
-      papelYd: F4(filas.reduce((a, r) => a + Number(r.yardasPapel), 0)),
-      telaYd: F4(filas.reduce((a, r) => a + Number(r.yardasTela), 0)),
+      papelYd: F4(partes.reduce((a, r) => a + Number(r.yardasPapel), 0)),
+      telaYd: F4(partes.reduce((a, r) => a + Number(r.yardasTela), 0)),
     };
   }
 
@@ -298,7 +357,7 @@ export class CosteoReportesService {
       ? await this.ordenesDeUnSoloSubcliente(idEmpresa, f.idSubcliente)
       : null;
 
-    const [consumos, reposiciones] = await Promise.all([
+    const [consumos, reposicionesEncontradas] = await Promise.all([
       this.prisma.consumoPapel.findMany({
         where: {
           anuladoEn: null,
@@ -343,7 +402,7 @@ export class CosteoReportesService {
           estado: { in: ESTADOS_AUTORIZADOS },
           fecha: rangoFecha,
           ordenProduccion: ordenDeLaEmpresa,
-          ...(f.idImpresora ? { idImpresora: f.idImpresora } : {}),
+          ...(f.idImpresora ? condicionImpresora(f.idImpresora) : {}),
           ...(opsDelSubcliente
             ? { idOrdenProduccion: { in: opsDelSubcliente.inequivocas } }
             : {}),
@@ -362,6 +421,12 @@ export class CosteoReportesService {
               defecto: { select: { nombre: true } },
               departamento: { select: { nombre: true } },
               empleado: { select: { nombres: true } },
+              // Cada defecto con su propia impresora, tela y rollo.
+              idImpresora: true,
+              idMontajeRollo: true,
+              impresora: { select: { codigo: true } },
+              tipoPapel: { select: { nombre: true } },
+              insumoTela: { select: { codigo: true, descripcion: true } },
             },
             orderBy: { orden: 'asc' },
           },
@@ -400,6 +465,9 @@ export class CosteoReportesService {
         orderBy: [{ fecha: 'asc' }, { idReposicion: 'asc' }],
       }),
     ]);
+    const reposiciones = f.idImpresora
+      ? reposicionesEncontradas.map((r) => parteDeImpresora(r, f.idImpresora!))
+      : reposicionesEncontradas;
 
     // ── Opciones de filtro, del rango completo ──────────────────────
     const [ordenesDelRango, impresorasDelRango, subclientesDelRango] =
@@ -668,7 +736,10 @@ export class CosteoReportesService {
       ...new Set(
         [
           ...consumos.map((c) => c.idMontajeRollo),
-          ...reposiciones.map((r) => r.idMontajeRollo),
+          ...reposiciones.flatMap((r) => [
+            r.idMontajeRollo,
+            ...r.defectos.map((d) => d.idMontajeRollo),
+          ]),
         ].filter((x): x is number => x != null),
       ),
     ];
@@ -748,12 +819,28 @@ export class CosteoReportesService {
         responsable: d.empleado?.nombres ?? null,
         yardasPapel: Number(d.yardasPapel),
         yardasTela: Number(d.yardasTela),
+        impresora: d.impresora?.codigo ?? null,
+        tela: d.insumoTela?.descripcion ?? null,
+        rollo: rolloDe(d.idMontajeRollo),
       })),
-      impresora: rp.impresora?.codigo ?? null,
-      tipoPapel: rp.tipoPapel?.nombre ?? null,
-      rollo: rolloDe(rp.idMontajeRollo),
+      // En la fila de la reposición van juntos los de todos sus defectos; los de la
+      // cabecera quedan para las que no los tienen por defecto.
+      impresora:
+        unicos(rp.defectos.map((d) => d.impresora?.codigo)) ??
+        rp.impresora?.codigo ??
+        null,
+      tipoPapel:
+        unicos(rp.defectos.map((d) => d.tipoPapel?.nombre)) ??
+        rp.tipoPapel?.nombre ??
+        null,
+      rollo:
+        unicos(rp.defectos.map((d) => rolloDe(d.idMontajeRollo))) ??
+        rolloDe(rp.idMontajeRollo),
       yardasPapel: Number(rp.yardasPapel),
-      tela: rp.insumoTela?.descripcion ?? null,
+      tela:
+        unicos(rp.defectos.map((d) => d.insumoTela?.descripcion)) ??
+        rp.insumoTela?.descripcion ??
+        null,
       yardasTela: Number(rp.yardasTela),
       /**
        * Los materiales requisados, cada uno en la unidad de su catalogo.
@@ -1265,6 +1352,9 @@ export class CosteoReportesService {
       'Responsable',
       'Yardas papel',
       'Yardas tela',
+      'Impresora',
+      'Tela',
+      'Rollo',
     ]);
     encDef.eachCell((c) => Object.assign(c, negrita));
     for (const x of d.detalleReposiciones)
@@ -1280,11 +1370,16 @@ export class CosteoReportesService {
           df.responsable ?? '',
           df.yardasPapel,
           df.yardasTela,
+          df.impresora ?? '',
+          df.tela ?? '',
+          df.rollo ?? '',
         ]);
     defs.views = [{ state: 'frozen', ySplit: 1 }];
-    defs.autoFilter = { from: 'A1', to: 'J1' };
+    defs.autoFilter = { from: 'A1', to: 'M1' };
     defs.columns.forEach(
-      (c, i) => (c.width = i === 2 || i === 5 || i === 6 || i === 7 ? 24 : 14),
+      (c, i) =>
+        (c.width =
+          i === 2 || i === 5 || i === 6 || i === 7 || i === 11 ? 24 : 14),
     );
 
     // Una fila por PRENDA repuesta: es la hoja pensada para agrupar por

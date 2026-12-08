@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
@@ -19,7 +19,7 @@ import { normalizarCodigoCosteo } from '@/lib/codigos-costeo'
 import { cn } from '@/lib/utils'
 import { resumirMateriales } from '@/lib/materiales'
 import { etiquetaItem, resumirPrendas } from '@/lib/prendas'
-import { costeoReposicionesApi } from './api'
+import { costeoReposicionesApi, PRIORIDADES_DESPACHO } from './api'
 import { ModalAnular } from './components/modal-anular'
 import { SeccionMateriales, type LineaMaterial } from './components/seccion-materiales'
 import { ModalPiezas } from './components/modal-piezas'
@@ -37,27 +37,17 @@ const HORA_LOCAL = () => {
   return ahora.toISOString().slice(0, 16)
 }
 
-/**
- * Categoria del catalogo de insumos que corresponde a este campo. Por nombre
- * y no por id: los ids de catalogo difieren entre local y produccion.
- */
-const CATEGORIA_TELA = 'Telas'
-
 const SIN_VALOR = '__ninguno__'
 
 /**
- * Un defecto de la reposición con su departamento, su consumo y sus prendas. Una reposición
- * puede tener varios; lo que se descuenta es la SUMA (el servidor la calcula).
+ * Un defecto de la reposición con su departamento y sus prendas. Una reposición puede tener
+ * varios; la tela, la impresora y las yardas de cada uno las carga el equipo de impresión.
  */
 interface DefectoForm {
   /** Identidad estable de la tarjeta (no el índice: quitar una no debe mover las demás). */
   clave: number
   idDefecto: string
   idDepartamento: string
-  yardasPapel: string
-  yardasTela: string
-  /** Las yardas de tela igualan a las de papel hasta que alguien las edite. */
-  telaTocada: boolean
   prendas: LineaPrenda[]
 }
 
@@ -66,9 +56,6 @@ const defectoVacio = (): DefectoForm => ({
   clave: ++secuenciaDefecto,
   idDefecto: '',
   idDepartamento: '',
-  yardasPapel: '',
-  yardasTela: '',
-  telaTocada: false,
   prendas: [],
 })
 
@@ -81,12 +68,15 @@ function campoVacio() {
     idArea: '',
     bodegaSac: '',
     idCalandra: '',
-    idInsumoTela: '',
     comentario: '',
+    // Solo para las plantas con hoja de solicitudes (DT1).
+    fechaExportacion: '',
+    prioridadDespacho: '',
+    solicitante: '',
   }
 }
 
-/** Marca de un control para el "falta completar": `d3:idDefecto`, `idInsumoTela`, `materiales`. */
+/** Marca de un control para el "falta completar": `d3:idDefecto`, `solicitante`, `materiales`. */
 const marca = (clave: number, campo: string) => `d${clave}:${campo}`
 
 export function ReposicionesPage() {
@@ -114,7 +104,7 @@ export function ReposicionesPage() {
   const [ordenInfo, setOrdenInfo] = useState<{ idOrdenProduccion: number; cliente: string | null; estilos: string[] } | null>(null)
 
   const [campos, setCampos] = useState(campoVacio())
-  // Los defectos (mínimo uno). Cada uno con su departamento, consumo y prendas.
+  // Los defectos (mínimo uno). Cada uno con su departamento y sus prendas.
   const [defectosForm, setDefectosForm] = useState<DefectoForm[]>(() => [defectoVacio()])
   // REIMPRESION (papel + tela) o MATERIALES (N insumos). Son excluyentes: el
   // CHECK `ck_reposicion_tipo_regla` las separa en la base, así que una mezcla
@@ -153,17 +143,6 @@ export function ReposicionesPage() {
   const { data: calandras } = useQuery({ queryKey: ['costeo-reposiciones', 'calandras'], queryFn: () => costeoReposicionesApi.calandras() })
   const { data: todosLosInsumos } = useQuery({ queryKey: ['costeo-reposiciones', 'insumos'], queryFn: () => costeoReposicionesApi.insumos() })
 
-  // `/inventario/insumos` devuelve el catálogo completo, así que el selector
-  // ofrecía también hilos, elásticos, etiquetas y herrajes — reportado por el
-  // usuario. El campo es "Insumo de tela", así que solo van las telas.
-  //
-  // Se filtra por NOMBRE de categoría y no por `idCategoria`: los ids de los
-  // catálogos no son los mismos en local y en producción (la talla `2XS-XS` es
-  // 440 en una y 298 en la otra), y acá se filtraría mal sin que nada avise.
-  const insumosTela = useMemo(
-    () => (todosLosInsumos ?? []).filter((i) => i.categoria === CATEGORIA_TELA),
-    [todosLosInsumos],
-  )
   const { data: siguienteNumero } = useQuery({
     queryKey: ['costeo-reposiciones', 'siguiente-numero', opBuscada],
     queryFn: () => costeoReposicionesApi.siguienteNumero(opBuscada!),
@@ -210,8 +189,10 @@ export function ReposicionesPage() {
           idArea: r.area ? String(r.area.idArea) : '',
           bodegaSac: r.bodegaSac ?? '',
           idCalandra: r.calandra ? String(r.calandra.idCalandra) : '',
-          idInsumoTela: r.insumoTela ? String(r.insumoTela.idInsumo) : '',
           comentario: r.comentario ?? '',
+          fechaExportacion: r.fechaExportacion?.slice(0, 10) ?? '',
+          prioridadDespacho: r.prioridadDespacho ?? '',
+          solicitante: r.solicitante ?? '',
         })
         setEsMateriales(r.tipo === 'MATERIALES')
         setMateriales(
@@ -228,30 +209,23 @@ export function ReposicionesPage() {
         const lista = r.defectos.length > 0 ? r.defectos : []
         setDefectosForm(
           lista.length > 0
-            ? lista.map((d) => {
-                const yp = String(Number(d.yardasPapel) || '')
-                const yt = r.insumoTela ? String(Number(d.yardasTela)) : ''
-                return {
-                  clave: ++secuenciaDefecto,
-                  idDefecto: String(d.defecto.idDefecto),
-                  idDepartamento: String(d.departamento.idDepartamento),
-                  yardasPapel: yp,
-                  yardasTela: yt,
-                  telaTocada: yt !== yp,
-                  prendas: r.prendas
-                    .filter((p) => p.idReposicionDefecto === d.idReposicionDefecto && p.lineaProduccion)
-                    .map((p) => ({
-                      idLineaProduccion: p.lineaProduccion!.idLineaProduccion,
-                      codigoLine: p.lineaProduccion!.codigoLine,
-                      codigo: p.producto.codigo,
-                      idTalla: p.talla.idTalla,
-                      talla: p.talla.nombre,
-                      idPieza: p.pieza.idPieza,
-                      pieza: p.pieza.nombre,
-                      cantidad: p.cantidad,
-                    })),
-                }
-              })
+            ? lista.map((d) => ({
+                clave: ++secuenciaDefecto,
+                idDefecto: String(d.defecto.idDefecto),
+                idDepartamento: String(d.departamento.idDepartamento),
+                prendas: r.prendas
+                  .filter((p) => p.idReposicionDefecto === d.idReposicionDefecto && p.lineaProduccion)
+                  .map((p) => ({
+                    idLineaProduccion: p.lineaProduccion!.idLineaProduccion,
+                    codigoLine: p.lineaProduccion!.codigoLine,
+                    codigo: p.producto.codigo,
+                    idTalla: p.talla.idTalla,
+                    talla: p.talla.nombre,
+                    idPieza: p.pieza.idPieza,
+                    pieza: p.pieza.nombre,
+                    cantidad: p.cantidad,
+                  })),
+              }))
             : [defectoVacio()],
         )
         const dev = [...eventos].reverse().find((e) => e.accion === 'DEVOLVER')
@@ -318,17 +292,6 @@ export function ReposicionesPage() {
     setDefectosForm((prev) => prev.map((d) => (d.clave === clave ? { ...d, ...parche } : d)))
   }
 
-  /** Las yardas de papel arrastran a las de tela mientras nadie las edite. */
-  function setYardasPapel(clave: number, valor: string) {
-    setDefectosForm((prev) =>
-      prev.map((d) =>
-        d.clave === clave ? { ...d, yardasPapel: valor, yardasTela: d.telaTocada ? d.yardasTela : valor } : d,
-      ),
-    )
-    limpiarInvalido(marca(clave, 'yardasPapel'))
-    limpiarInvalido(marca(clave, 'yardasTela'))
-  }
-
   function agregarDefecto() {
     setDefectosForm((prev) => [...prev, defectoVacio()])
   }
@@ -342,9 +305,9 @@ export function ReposicionesPage() {
     if (lineas.length > 0) limpiarInvalido('materiales')
   }
 
-  // Lo que se va a descontar: solo para MOSTRAR, el servidor recalcula la suma.
-  const totalPapel = defectosForm.reduce((a, d) => a + (Number(d.yardasPapel) || 0), 0)
-  const totalTela = defectosForm.reduce((a, d) => a + (Number(d.yardasTela) || 0), 0)
+  // Las plantas con hoja de solicitudes piden tres datos más (no aplica a materiales).
+  const areaElegida = areas?.find((a) => String(a.idArea) === campos.idArea)
+  const pideSolicitud = !esMateriales && !!areaElegida?.hojaSolicitudes
   const tieneItems = siguienteNumero?.tieneItems ?? true
 
   /**
@@ -359,6 +322,11 @@ export function ReposicionesPage() {
     // exige acá: el servidor la pide igual, con un mensaje que dice cuáles son.
     if (areas && areas.length > 0 && !campos.idArea)
       faltan.push({ campo: 'idArea', seccion: 'Datos de la reposición', etiqueta: `Planta de origen (${areas.map((a) => a.codigo).join(' o ')})` })
+    if (pideSolicitud) {
+      const seccion = 'Datos de la reposición'
+      if (!campos.prioridadDespacho) faltan.push({ campo: 'prioridadDespacho', seccion, etiqueta: 'Prioridad de despacho' })
+      if (!campos.solicitante.trim()) faltan.push({ campo: 'solicitante', seccion, etiqueta: 'Quién solicita' })
+    }
     defectosForm.forEach((d, i) => {
       const seccion = `Defecto ${i + 1}`
       if (!d.idDepartamento)
@@ -368,24 +336,9 @@ export function ReposicionesPage() {
       // MATERIALES: reponer una etiqueta no implica reemplazar la prenda. El servidor revalida.
       if (!esMateriales && tieneItems && siguienteNumero && d.prendas.length === 0)
         faltan.push({ campo: marca(d.clave, 'prendas'), seccion, etiqueta: 'Agregar al menos una prenda' })
-      if (!esMateriales) {
-        if (!(Number(d.yardasPapel) > 0))
-          faltan.push({ campo: marca(d.clave, 'yardasPapel'), seccion, etiqueta: 'Yardas de papel' })
-        // A diferencia del papel, 0 es un valor válido acá: a veces se usan
-        // retazos de tela y el consumo real es cero. Lo que falta es que el
-        // campo esté vacío o con algo que no sea un número (negativo incluido),
-        // no que valga 0 — por eso no se puede usar `Number(x) > 0` como con
-        // yardasPapel, que sí exige una cantidad positiva.
-        if (d.yardasTela.trim() === '' || !(Number(d.yardasTela) >= 0))
-          faltan.push({ campo: marca(d.clave, 'yardasTela'), seccion, etiqueta: 'Yardas de tela' })
-      }
     })
-    if (esMateriales) {
-      if (materiales.length === 0)
-        faltan.push({ campo: 'materiales', seccion: 'Materiales', etiqueta: 'Agregar al menos un material' })
-    } else if (!campos.idInsumoTela) {
-      faltan.push({ campo: 'idInsumoTela', seccion: 'Tela', etiqueta: 'Insumo de tela' })
-    }
+    if (esMateriales && materiales.length === 0)
+      faltan.push({ campo: 'materiales', seccion: 'Materiales', etiqueta: 'Agregar al menos un material' })
     return faltan
   }
 
@@ -406,9 +359,8 @@ export function ReposicionesPage() {
     setCamposInvalidos(new Set())
     setGuardando(true)
     try {
-      // Los campos del otro tipo no se mandan vacíos sino que no se mandan:
-      // el servidor exige que una MATERIALES no traiga nada de papel ni tela.
-      // La impresora NO se manda: la asigna el equipo de impresión después.
+      // Los campos del otro tipo no se mandan vacíos sino que no se mandan. Impresora,
+      // tela y yardas NO viajan acá: las asigna el equipo de impresión después.
       const cuerpo = {
         fecha: new Date(campos.fecha).toISOString(),
         tipo: esMateriales ? ('MATERIALES' as const) : ('REIMPRESION' as const),
@@ -418,9 +370,6 @@ export function ReposicionesPage() {
         defectos: defectosForm.map((d) => ({
           idDefecto: Number(d.idDefecto),
           idDepartamento: Number(d.idDepartamento),
-          ...(esMateriales
-            ? {}
-            : { yardasPapel: Number(d.yardasPapel), yardasTela: Number(d.yardasTela) }),
           ...(d.prendas.length > 0
             ? {
                 prendas: d.prendas.map((p) => ({
@@ -441,8 +390,14 @@ export function ReposicionesPage() {
             }
           : {
               idCalandra: campos.idCalandra ? Number(campos.idCalandra) : undefined,
-              idInsumoTela: Number(campos.idInsumoTela),
             }),
+        ...(pideSolicitud
+          ? {
+              fechaExportacion: campos.fechaExportacion || undefined,
+              prioridadDespacho: campos.prioridadDespacho,
+              solicitante: campos.solicitante.trim(),
+            }
+          : {}),
       }
       if (enCorreccion) {
         const r = await costeoReposicionesApi.corregir(enCorreccion.idReposicion, { ...cuerpo, nota: nota.trim() || undefined })
@@ -453,17 +408,17 @@ export function ReposicionesPage() {
         return
       }
       const resultado = await costeoReposicionesApi.crear({ ...cuerpo, codigoOp: opBuscada })
-      const sinImpresora = resultado.tipo === 'REIMPRESION' && !resultado.impresora
-      if (resultado.estado === 'HISTORICA') {
+      if (resultado.estado === 'HISTORICA' && resultado.tipo === 'MATERIALES') {
         // Modo sin validaciones: quedó autorizada y se imprime como siempre.
+        avisarExito(`Reposición ${resultado.codigoRepo} registrada correctamente.`, {
+          etiqueta: 'Imprimir',
+          onClick: () => imprimirReposicion(resultado, usuario?.nombreCompleto ?? '', marcaEmpresa),
+        })
+      } else if (resultado.estado === 'HISTORICA') {
+        // Autorizada, pero sin impresora, tela ni yardas todavía no hay qué imprimir.
         avisarExito(
-          `Reposición ${resultado.codigoRepo} registrada correctamente.${
-            sinImpresora ? ' El papel se descuenta cuando el equipo de impresión asigne la impresora.' : ''
-          }`,
-          {
-            etiqueta: 'Imprimir',
-            onClick: () => imprimirReposicion(resultado, usuario?.nombreCompleto ?? '', marcaEmpresa),
-          },
+          `Reposición ${resultado.codigoRepo} registrada. Se podrá imprimir cuando impresión le cargue los consumos.`,
+          { etiqueta: 'Ver seguimiento', onClick: () => navigate('/costeo/reposiciones/seguimiento') },
         )
       } else {
         // Con el flujo activo no se imprime al registrar: la requisición sale
@@ -654,10 +609,7 @@ export function ReposicionesPage() {
                   // haria que el servidor rechace la reposicion por mezclar
                   // los dos tipos, que son excluyentes.
                   if (marcado) {
-                    setCampos((prev) => ({ ...prev, idCalandra: '', idInsumoTela: '' }))
-                    setDefectosForm((prev) =>
-                      prev.map((d) => ({ ...d, yardasPapel: '', yardasTela: '', telaTocada: false })),
-                    )
+                    setCampos((prev) => ({ ...prev, idCalandra: '' }))
                   } else {
                     setMateriales([])
                   }
@@ -674,13 +626,62 @@ export function ReposicionesPage() {
 
             {!esMateriales && (
               <p className="text-ink-faint rounded-md bg-black/[0.03] px-3 py-2 text-xs dark:bg-white/[0.04]">
-                La impresora no se elige acá: la asigna el equipo de impresión (Diseño) en cuanto
-                recibe el aviso. El papel sale del rollo cuando la reposición está autorizada y
-                tiene impresora.
+                La impresora, la tela y las yardas no se cargan acá: las asigna el equipo de
+                impresión (Diseño) para cada defecto en cuanto recibe el aviso. El papel sale del
+                rollo cuando la reposición está autorizada y tiene sus consumos.
               </p>
             )}
 
-            {/* ── Defectos: cada uno con su departamento, consumo y prendas ── */}
+            {pideSolicitud && (
+              <div className="space-y-3 rounded-md border border-border p-3">
+                <p className="text-xs font-medium text-ink-muted">
+                  Datos para la hoja de solicitudes de {areaElegida!.codigo}
+                </p>
+                <div className="grid gap-3 sm:grid-cols-3">
+                  <div>
+                    <Label className="mb-1 block text-xs">Fecha de exportación (opcional)</Label>
+                    <Input
+                      data-campo="fechaExportacion"
+                      type="date"
+                      value={campos.fechaExportacion}
+                      onChange={(e) => set('fechaExportacion', e.target.value)}
+                    />
+                  </div>
+                  <div>
+                    <Label className="mb-1 block text-xs">Prioridad de despacho</Label>
+                    <Select value={campos.prioridadDespacho} onValueChange={(v) => set('prioridadDespacho', v)}>
+                      <SelectTrigger
+                        data-campo="prioridadDespacho"
+                        aria-invalid={invalido('prioridadDespacho')}
+                        className="w-full"
+                      >
+                        <SelectValue placeholder="Seleccionar…" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {PRIORIDADES_DESPACHO.map((p) => (
+                          <SelectItem key={p} value={p}>
+                            {p}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <div>
+                    <Label className="mb-1 block text-xs">Quién solicita</Label>
+                    <Input
+                      data-campo="solicitante"
+                      aria-invalid={invalido('solicitante')}
+                      value={campos.solicitante}
+                      maxLength={80}
+                      placeholder="Ej.: CALIDAD FINAL"
+                      onChange={(e) => set('solicitante', e.target.value)}
+                    />
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* ── Defectos: cada uno con su departamento y sus prendas ── */}
             <div className="space-y-3">
               {defectosForm.map((d, i) => (
                 <div key={d.clave} className="space-y-3 rounded-md border border-border p-3">
@@ -752,51 +753,6 @@ export function ReposicionesPage() {
                     </div>
                   </div>
 
-                  {!esMateriales && (
-                    <div className="grid gap-3 sm:grid-cols-2">
-                      <div>
-                        <Label className="mb-1 block text-xs">Yardas papel</Label>
-                        <Input
-                          data-campo={marca(d.clave, 'yardasPapel')}
-                          aria-invalid={invalido(marca(d.clave, 'yardasPapel'))}
-                          type="number"
-                          inputMode="decimal"
-                          min={0}
-                          value={d.yardasPapel}
-                          onChange={(e) => setYardasPapel(d.clave, e.target.value)}
-                        />
-                      </div>
-                      <div>
-                        <Label className="mb-1 block text-xs">Yardas tela</Label>
-                        <Input
-                          data-campo={marca(d.clave, 'yardasTela')}
-                          aria-invalid={invalido(marca(d.clave, 'yardasTela'))}
-                          type="number"
-                          inputMode="decimal"
-                          min={0}
-                          value={d.yardasTela}
-                          onChange={(e) => {
-                            actualizarDefecto(d.clave, { telaTocada: true, yardasTela: e.target.value })
-                            limpiarInvalido(marca(d.clave, 'yardasTela'))
-                          }}
-                        />
-                        {d.telaTocada && d.yardasPapel && d.yardasTela !== d.yardasPapel ? (
-                          <button
-                            type="button"
-                            className="mt-1 text-[11px] text-ink-faint underline underline-offset-2"
-                            onClick={() => actualizarDefecto(d.clave, { telaTocada: false, yardasTela: d.yardasPapel })}
-                          >
-                            Igualar a las yardas de papel ({d.yardasPapel})
-                          </button>
-                        ) : (
-                          <p className="mt-1 text-[11px] text-ink-faint">
-                            Se copia de las yardas de papel. Editala si esta vez no coinciden.
-                          </p>
-                        )}
-                      </div>
-                    </div>
-                  )}
-
                   <div
                     data-campo={marca(d.clave, 'prendas')}
                     tabIndex={-1}
@@ -847,7 +803,6 @@ export function ReposicionesPage() {
               </div>
             ) : (
               <div className="rounded-md border border-border p-3">
-                <p className="mb-2 text-xs font-medium text-ink-muted">Calandra y tela (de toda la reposición)</p>
                 <div className="grid gap-3 sm:grid-cols-2">
                   <div>
                     <Label className="mb-1 block text-xs">Calandra (opcional)</Label>
@@ -860,29 +815,6 @@ export function ReposicionesPage() {
                         {calandras?.map((c) => (
                           <SelectItem key={c.idCalandra} value={String(c.idCalandra)}>
                             {c.codigo}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  </div>
-                  <div>
-                    <Label className="mb-1 block text-xs">Insumo de tela</Label>
-                    <Select value={campos.idInsumoTela || SIN_VALOR} onValueChange={(v) => set('idInsumoTela', v === SIN_VALOR ? '' : v)}>
-                      <SelectTrigger
-                        data-campo="idInsumoTela"
-                        aria-invalid={invalido('idInsumoTela')}
-                        className="w-full"
-                      >
-                        <SelectValue placeholder="Seleccionar…" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value={SIN_VALOR}>Seleccionar…</SelectItem>
-                        {/* El código adelante es solo visual: lo que se guarda
-                            sigue siendo el id. Los operarios identifican la tela
-                            por su código antes que por la descripción. */}
-                        {insumosTela.map((i) => (
-                          <SelectItem key={i.idInsumo} value={String(i.idInsumo)}>
-                            {i.codigo} - {i.descripcion}
                           </SelectItem>
                         ))}
                       </SelectContent>
@@ -913,18 +845,10 @@ export function ReposicionesPage() {
               </div>
             )}
 
-            {/* Total a descontar: solo informativo, el servidor lo recalcula. Fijo al pie
-                para verlo mientras se llenan los defectos. */}
+            {/* Fijo al pie para tenerlo a mano mientras se llenan los defectos. */}
             <div className="sticky bottom-2 z-10 space-y-2 rounded-md border border-border bg-background p-3 shadow-md">
               <p className="text-sm text-ink">
                 <b>{defectosForm.length}</b> {defectosForm.length === 1 ? 'defecto' : 'defectos'}
-                {!esMateriales && (
-                  <>
-                    {' · '}Total a descontar: <b className="tabular-nums">{totalPapel.toFixed(2)} yd papel</b>
-                    {' · '}
-                    <b className="tabular-nums">{totalTela.toFixed(2)} yd tela</b>
-                  </>
-                )}
               </p>
               {enCorreccion ? (
                 <div className="flex gap-2">
@@ -948,7 +872,7 @@ export function ReposicionesPage() {
               {sinValidacion && !esMateriales && (
                 <p className="text-[11px] text-ink-faint">
                   Modo sin validaciones: queda autorizada al registrar; el papel sale del rollo en
-                  cuanto el equipo de impresión le asigne la impresora.
+                  cuanto el equipo de impresión le asigne los consumos.
                 </p>
               )}
             </div>
@@ -1011,9 +935,9 @@ export function ReposicionesPage() {
                               unidad: m.insumo.unidad.nombre,
                             })),
                           )
-                        : `${r.yardasPapel} yd papel · ${r.yardasTela} yd tela${
-                            !r.anuladoEn && !r.impresora ? ' · impresora pendiente' : ''
-                          }`}
+                        : r.consumoAsignadoEn || r.impresora
+                          ? `${r.yardasPapel} yd papel · ${r.yardasTela} yd tela`
+                          : 'Consumos pendientes'}
                     </TableCell>
                     <TableCell>
                       <Badge variant="outline" className={`whitespace-nowrap ${claseEstado(r)}`}>
@@ -1024,7 +948,9 @@ export function ReposicionesPage() {
                       <div className="flex gap-1">
                         {/* Las anteriores al flujo se imprimen como siempre; las del
                             flujo, solo desde su requisición (después de autorizar). */}
-                        {r.estado === 'HISTORICA' && !r.anuladoEn && (
+                        {r.estado === 'HISTORICA' &&
+                          !r.anuladoEn &&
+                          (r.tipo === 'MATERIALES' || r.consumoAsignadoEn || r.impresora) && (
                           <Button variant="ghost" size="sm" onClick={() => imprimirReposicion(r, usuario?.nombreCompleto ?? '', marcaEmpresa)}>
                             Imprimir
                           </Button>

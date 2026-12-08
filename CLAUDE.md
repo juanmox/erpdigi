@@ -1421,6 +1421,11 @@ sigue siendo de administradores (`costeo.rollo.exportar`: en producción solo lo
   Medido: 85 mil filas ≈ 5 s de armado, 7.5 MB, 350 MB de memoria; 300 mil ≈ 19 s y 750 MB.
 - En su detalle las reposiciones van en la columna "Reposiciones (yd)"; en el informe completo caen en "Impresión (yd)".
 - El modal es el mismo componente con `variante="consumos"`: sin los filtros de montaje.
+- ✅ **Desplegado el 2026-12-04 17:06 (`1f9077d`), sin MES.** Respaldo de `core`
+  `~/backups/core-antes-consumos-20261204-170543.sql`; sin migraciones; **la API no respondió ~1.5 s** y la web no
+  falló. Seed: ADMIN y ADMIN_IT_COSTEO ganaron el permiso y nació `ROLLOS_CONSUMOS`. Generado sobre los datos reales
+  en un proceso aparte y de solo lectura: 84,771 registros en 5.8 s, 7.7 MB, y el total cuadra con la base.
+- Pendiente de decisión: el informe completo recorta su detalle en 50,000 filas y producción ya lo supera.
 
 ### Reposiciones que "no aparecen" en el turno nocturno, y edición de datos (2026-12-04)
 Reporte: lo que Marjorie registró de noche no salía en Seguimiento ni en Sheets. **No se perdió nada**: con el
@@ -1463,6 +1468,40 @@ empresa y se perdía el formulario. Se volvió visible desde que el refresh func
   y la web no falló. Seed: solo ADMIN y ADMIN_IT_COSTEO ganaron `costeo.reposicion.editar`.
 - Visto en los logs: algunas escrituras a Google Sheets fallan (11 entre el 15/10 y el 03/12, casi todas en "Datos") y
   **no se reintentan**: pendiente de decidir un reintento.
+
+## Reposiciones: consumos por defecto y copia a la hoja FR-RE-0002 (2026-12-07)
+- **Quien crea ya no pone tela ni yardas.** El equipo de impresión carga **impresora, tela, yardas de papel y de tela
+  por cada defecto** (`POST /costeo/reposiciones/asignar-consumo`, reemplaza a `asignar-impresora`; mismo permiso
+  `costeo.reposicion.asignar_impresora`; diálogo `seguimiento/dialogo-consumo.tsx`). La cabecera guarda el resumen
+  (suma de yardas; tela, impresora y montaje del primer defecto con papel) y `consumo_asignado_en` marca que está
+  completo. El papel sale con autorización + consumos, un `consumo_papel` por rollo, todo o nada. Sin consumos la
+  requisición no se imprime. Corregir conserva el consumo solo de los defectos que no cambiaron.
+- Migración `20261207120000_reposicion_consumo_por_defecto` (+ rollback).
+- **Sheets**: "Registro" (DT1 y DT2) una fila por defecto con SU tela, impresora y rollo; "Datos" una fila por rollo.
+  Se escriben al descontar el papel, ya no al registrar.
+- **FR-RE-0002** (`GOOGLE_SHEETS_ID_SOLICITUDES`, solo áreas con `hoja_solicitudes` = DT1): una fila B..Y por
+  defecto cuando está completa. El formulario pide para DT1 prioridad y solicitante, y la fecha de exportación **opcional** (B queda vacía). Columna
+  nueva Y "COMENTARIOS". ESTATUS se escribe "Montado". **U = consumo de tela (número), V = tela con su nombre registrado en el ERP (sin equivalencia), W = impresora**
+  (decidido por el usuario; a mano iban "0,81 J220" juntos en U y la impresora en V). Las filas viejas no se tocan.
+  Los encabezados U1/V1/W1 los cambia el usuario (fila 1 protegida). ⚠️ La lista desplegable de DEPARTAMENTO (J)
+  sale de `U2:U59` de la misma pestaña, la de Q de `V2:V999` y la de T de `W2:W2995`: no mover ni borrar esas
+  celdas. `insertarFilas()` **inserta** después de la última OP (la columna A es fórmula: `append` no sirve) y copia
+  formato, listas y fórmula de la **primera fila vacía**, no de la anterior (las tecleadas traen colores a mano y a
+  veces perdieron listas). Q (responsable) queda vacía: el ERP no lo captura. Lo que falle queda con `solicitud_enviada_en` vacío y sale con el
+  siguiente envío. Sin la variable, inerte.
+- **Departamento nuevo "Preconfección"** (seed; en la hoja va como "13. PRECONFECCION" por equivalencia).
+- Solo se envían las reposiciones **con solicitante**: las registradas antes del cambio ya se teclearon a mano. Por lo
+  mismo, una DT2 que un administrador pase a DT1 con "Editar datos" no se envía.
+- **Equivalencias** (`costeo.equivalencia_hoja`, solo defectos, departamentos y prendas; vacía hasta cargarla): `docs/equivalencias-hoja-solicitudes.xlsx`
+  (propuesta, **por revisar**) y `node apps/api/scripts/cargar-equivalencias-hoja.mjs <archivo> [--aplicar]`.
+- **Decidido**: en DEPARTAMENTO va el del ERP (dónde se originó el defecto), aunque a mano casi siempre se anotaba
+  CONFECCION/PRECONFECCION.
+- La escritura se **probó el 2026-12-07 en la copia "PRUEBA REPOS"**; la cuenta de servicio ya es Editor de la
+  original. Sin fecha de exportación, la fórmula de la columna A (estado) queda vacía.
+- Fecha de exportación, prioridad y solicitante **solo van a FR-RE-0002**: "Registro" (17 columnas, A..Q) y "Datos"
+  no cambian (hay spec).
+- ⚠️ **Antes de desplegar**: definir la variable en el `.env` del servidor; cargar las equivalencias; correr el seed; dejar de teclear DT1 a
+  mano en la hoja; todos recargan la página (cambió el contrato del formulario).
 
 ## Insumos pasan a Inventario, con el costo aparte (2026-11-26, SOLO LOCAL, sin commitear)
 Un bodeguero quería dar de alta 4 insumos y para eso había que darle acceso a Recetas, donde hay costos y

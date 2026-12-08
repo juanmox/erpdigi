@@ -22,7 +22,7 @@ import { GuardarCortesDto, SemaforoDto } from './dto/configuracion-cortes.dto';
 import { CrearReposicionDto } from './dto/crear-reposicion.dto';
 import { EditarDatosReposicionDto } from './dto/editar-datos-reposicion.dto';
 import {
-  AsignarImpresoraDto,
+  AsignarConsumoDto,
   AutorizarDirectoDto,
   ConfigurarReposicionesDto,
   CorregirReposicionDto,
@@ -151,6 +151,12 @@ export class CosteoReposicionesController {
     return this.service.listarCalandras();
   }
 
+  @RequirePermissions('costeo.reposicion.ver')
+  @Get('telas')
+  telas() {
+    return this.service.listarTelas();
+  }
+
   // ── Seguimiento y métricas (rutas fijas, antes de `:id`) ──────────────
 
   @RequirePermissions('costeo.reposicion.ver')
@@ -273,16 +279,16 @@ export class CosteoReposicionesController {
     return this.flujo.autorizarDirectoLote(dto.ids, usuario, idEmpresa);
   }
 
-  // La hace el equipo de impresión (Operador de impresión, Diseño…), no quien crea ni quien
-  // valida: son quienes saben qué impresora tiene el rollo para esa reposición.
+  // La hace el equipo de impresión, no quien crea ni quien valida: son quienes montan y
+  // saben con qué impresora, qué tela y cuántas yardas se repuso cada defecto.
   @RequirePermissions('costeo.reposicion.asignar_impresora')
-  @Post('asignar-impresora')
-  asignarImpresora(
-    @Body() dto: AsignarImpresoraDto,
+  @Post('asignar-consumo')
+  asignarConsumo(
+    @Body() dto: AsignarConsumoDto,
     @CurrentUser() usuario: JwtPayload,
     @EmpresaActual() idEmpresa: number,
   ) {
-    return this.flujo.asignarImpresoraLote(dto, usuario, idEmpresa);
+    return this.flujo.asignarConsumoLote(dto, usuario, idEmpresa);
   }
 
   @RequirePermissions('costeo.reposicion.ver')

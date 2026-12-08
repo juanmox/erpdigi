@@ -33,6 +33,26 @@ export const INCLUDE_REPOSICION = {
       defecto: true,
       departamento: true,
       empleado: true,
+      // El consumo propio de cada defecto.
+      insumoTela: {
+        select: { idInsumo: true, codigo: true, descripcion: true },
+      },
+      impresora: { select: { idImpresora: true, codigo: true } },
+      tipoPapel: { select: { nombre: true } },
+      // ⚠️ `select` y no `include`: el rollo y su factura llevan el COSTO del papel, y esto
+      // viaja al navegador de cualquiera que pueda ver reposiciones.
+      montajeRollo: {
+        select: {
+          rolloPapel: {
+            select: {
+              secuencia: true,
+              facturaPapel: {
+                select: { numeroFactura: true, totalRollos: true },
+              },
+            },
+          },
+        },
+      },
     },
     orderBy: { orden: 'asc' },
   },
@@ -48,6 +68,7 @@ export const INCLUDE_REPOSICION = {
           idProducto: true,
           codigo: true,
           descripcion: true,
+          deporte: true,
           estilo: { select: { nombre: true } },
         },
       },

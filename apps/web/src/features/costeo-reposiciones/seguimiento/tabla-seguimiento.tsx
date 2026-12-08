@@ -29,17 +29,22 @@ const textoDefecto = (f: FilaSeguimiento) =>
 const titleDefectos = (f: FilaSeguimiento) =>
   f.defectos.length > 1 ? f.defectos.map((d) => `${d.defecto} (${d.departamento})`).join('\n') : undefined
 
-const textoImpresora = (f: FilaSeguimiento) => (f.impresora ? ` (${f.impresora})` : '')
+/** Los valores distintos de los defectos (impresoras, telas…), en una sola línea. */
+const distintos = (valores: (string | null | undefined)[]) => [...new Set(valores.filter(Boolean))].join(', ')
 
-const resumenMaterial = (f: FilaSeguimiento) =>
-  f.tipo === 'MATERIALES'
-    ? f.materiales.map((m) => `${m.codigo} × ${m.cantidad} ${m.unidad.toLowerCase()}`).join(' · ')
-    : [
-        f.yardasPapel ? `${f.yardasPapel} yd papel${textoImpresora(f)}` : null,
-        f.tela ? `${f.yardasTela} yd ${f.tela.codigo}` : null,
-      ]
-        .filter(Boolean)
-        .join(' · ')
+function resumenMaterial(f: FilaSeguimiento) {
+  if (f.tipo === 'MATERIALES')
+    return f.materiales.map((m) => `${m.codigo} × ${m.cantidad} ${m.unidad.toLowerCase()}`).join(' · ')
+  if (f.faltaConsumo) return 'Consumos pendientes'
+  const impresoras = distintos(f.defectos.map((d) => d.impresora)) || f.impresora
+  const telas = distintos(f.defectos.map((d) => d.tela?.codigo)) || f.tela?.codigo
+  return [
+    f.yardasPapel ? `${f.yardasPapel} yd papel${impresoras ? ` (${impresoras})` : ''}` : null,
+    telas ? `${f.yardasTela} yd ${telas}` : null,
+  ]
+    .filter(Boolean)
+    .join(' · ')
+}
 
 /**
  * El semáforo del corte: antes del corte no tiene color (esperar es lo esperado); desde
@@ -81,7 +86,7 @@ function Falta({ f }: { f: FilaSeguimiento }) {
   if (!f.esperaImpresora) return null
   return (
     <Badge variant="outline" className="border-amber-500/50 bg-amber-500/10 whitespace-nowrap text-amber-700 dark:text-amber-400">
-      {f.impresora ? 'Esperando rollo' : 'Esperando impresora'}
+      {f.faltaConsumo ? 'Esperando consumos' : 'Esperando rollo'}
     </Badge>
   )
 }

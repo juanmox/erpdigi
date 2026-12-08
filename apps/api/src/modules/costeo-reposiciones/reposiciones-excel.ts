@@ -90,7 +90,7 @@ const ETIQUETA_ACCION: Record<string, string> = {
   DESPACHAR: 'Entregó al solicitante',
   SIN_VALIDACION: 'Registró sin validaciones',
   ANULAR: 'Anuló',
-  ASIGNAR_IMPRESORA: 'Asignó la impresora',
+  ASIGNAR_IMPRESORA: 'Asignó los consumos',
   EDITAR: 'Editó los datos',
 };
 
@@ -208,11 +208,15 @@ export async function construirExcelSeguimiento(d: {
       f.defectos.map((d) => d.defecto).join(' | '),
       unicos(f.defectos.map((d) => d.responsable)),
       textoPrendas(f.prendas),
-      f.impresora,
+      unicos(f.defectos.map((d) => d.impresora)) ?? f.impresora,
       f.descuentoPendiente ? 'Sí' : null,
       f.tipoPapel,
       f.yardasPapel || null,
-      f.tela ? `${f.tela.codigo} ${f.tela.descripcion}` : null,
+      unicos(
+        f.defectos.map((d) =>
+          d.tela ? `${d.tela.codigo} ${d.tela.descripcion}` : null,
+        ),
+      ) ?? (f.tela ? `${f.tela.codigo} ${f.tela.descripcion}` : null),
       f.tela ? f.yardasTela : null,
       f.materiales
         .map((m) => `${m.codigo} × ${m.cantidad} ${m.unidad}`)
@@ -250,6 +254,8 @@ export async function construirExcelSeguimiento(d: {
       { h: 'Yardas papel', w: 11, fmt: '0.00' },
       { h: 'Yardas tela', w: 11, fmt: '0.00' },
       { h: 'Prendas', w: 56 },
+      { h: 'Impresora', w: 11 },
+      { h: 'Tela', w: 32 },
     ],
     d.filas.flatMap((f) =>
       f.defectos.map((df) => [
@@ -270,6 +276,8 @@ export async function construirExcelSeguimiento(d: {
             (p) => p.idReposicionDefecto === df.idReposicionDefecto,
           ),
         ),
+        df.impresora,
+        df.tela ? `${df.tela.codigo} ${df.tela.descripcion}` : null,
       ]),
     ),
   );

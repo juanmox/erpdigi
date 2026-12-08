@@ -231,6 +231,8 @@ model Insumo {
 
   desarrolloInsumos DesarrolloInsumo[]
 
+  reposicionDefectosTela ReposicionDefecto[]
+
   @@map("insumos")
   @@schema("recetas")
 }

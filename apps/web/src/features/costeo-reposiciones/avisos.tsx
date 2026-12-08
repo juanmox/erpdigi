@@ -190,10 +190,10 @@ export function AvisosReposiciones() {
     id: 'avisos-reposiciones-por-asignar',
     cantidad: porAsignar,
     masReciente: data?.porAsignarImpresora.masReciente ?? null,
-    titulo: `${plural(porAsignar, 'reposición espera', 'reposiciones esperan')} que le asignen impresora`,
-    cuerpo: 'Elegí la impresora de cada una. La validación sigue sin esperarte, pero el papel no sale del rollo hasta que la asignes.',
-    texto: 'Elegí la impresora de cada una. La validación sigue sin esperarte, pero el papel no sale del rollo hasta que la asignes.',
-    etiquetaIr: 'Asignar impresoras',
+    titulo: `${plural(porAsignar, 'reposición espera', 'reposiciones esperan')} que le asignen consumos`,
+    cuerpo: 'Cargá impresora, tela y yardas de cada defecto. La validación sigue sin esperarte, pero el papel no sale del rollo hasta que lo hagas.',
+    texto: 'Cargá impresora, tela y yardas de cada defecto. La validación sigue sin esperarte, pero el papel no sale del rollo hasta que lo hagas.',
+    etiquetaIr: 'Asignar consumos',
     ruta: `${RUTA}?tab=por-validar&cola=asig`,
   })
 
@@ -206,7 +206,7 @@ export function AvisosReposiciones() {
     id: 'avisos-reposiciones-sin-impresora',
     cantidad: atrasadas,
     masReciente: data?.sinImpresoraAtrasada?.masReciente ?? null,
-    titulo: `${plural(atrasadas, 'reposición lleva', 'reposiciones llevan')} más de ${horas} h esperando impresora`,
+    titulo: `${plural(atrasadas, 'reposición lleva', 'reposiciones llevan')} más de ${horas} h esperando consumos`,
     cuerpo: textoAtraso,
     texto: textoAtraso,
     etiquetaIr: 'Ver cuáles',

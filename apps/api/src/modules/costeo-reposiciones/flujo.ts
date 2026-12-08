@@ -1,5 +1,6 @@
 import { Prisma } from '@prisma/client';
 import type { PrismaService } from '../../prisma/prisma.service';
+import { consumoAsignado } from './consumo';
 
 /**
  * Flujo de validaciones de una reposición (2026-11-17). ÚNICA fuente de la
@@ -117,25 +118,24 @@ export const PERMISO_CONFIGURAR = 'costeo.reposicion.configurar';
 export const HORAS_AVISO_SIN_IMPRESORA = 2;
 
 /**
- * El papel todavía no salió del rollo porque falta la impresora (o la asignada no
- * tenía rollo). Misma regla que la cola "Por asignar impresora" del equipo.
+ * El papel todavía no salió del rollo porque falta que impresión asigne el consumo (o la
+ * impresora asignada no tenía rollo). Misma regla que la cola "Por asignar consumos".
  */
 export function esperaImpresora(r: {
   anuladoEn: Date | null;
   tipo: string;
-  yardasPapel: unknown;
   idMontajeRollo: number | null;
   descuentoPendiente: boolean;
+  consumoAsignadoEn: Date | null;
   idImpresora: number | null;
   estado: string;
 }) {
   return (
     !r.anuladoEn &&
     r.tipo === 'REIMPRESION' &&
-    Number(r.yardasPapel) > 0 &&
     r.idMontajeRollo == null &&
     (r.descuentoPendiente ||
-      (r.idImpresora == null &&
+      (!consumoAsignado(r) &&
         (r.estado === 'EN_VALIDACION' || r.estado === 'DEVUELTA')))
   );
 }
@@ -146,7 +146,7 @@ export const NOMBRE_PASO: Record<number, string> = {
   7: 'Impresión de requisición',
   8: 'Preparación en bodega',
   9: 'Entrega al solicitante',
-  10: 'Asignación de impresora',
+  10: 'Asignación de consumos',
 };
 
 export const permisoDelPaso = (paso: number) =>

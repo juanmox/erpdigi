@@ -39,7 +39,7 @@ export function SeguimientoReposicionesPage() {
     Object.values(PERMISO_PASO).some(tienePermiso) ||
     tienePermiso('costeo.reposicion.imprimir_requisicion') ||
     tienePermiso('costeo.reposicion.despachar') ||
-    // El equipo de impresión tiene su cola ("Por asignar impresora") en la misma pestaña.
+    // El equipo de impresión tiene su cola ("Por asignar consumos") en la misma pestaña.
     tienePermiso(PERMISO_ASIGNAR_IMPRESORA)
   const veMetricas = tienePermiso('costeo.reposicion.metricas')
   const tabs = ['reposiciones', ...(validaAlgo ? ['por-validar'] : []), ...(veMetricas ? ['tiempos'] : [])]

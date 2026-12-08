@@ -20,7 +20,7 @@ const TODOS = '__todos__'
 
 const ESTADOS: [string, string][] = [
   ['en_curso', 'En curso (todo lo pendiente)'],
-  ['esperan_impresora', 'Esperando impresora'],
+  ['esperan_impresora', 'Esperando consumos'],
   ['en_validacion', 'En validación'],
   ['devueltas', 'Devueltas'],
   ['por_imprimir', 'Por imprimir'],
@@ -167,7 +167,7 @@ export function TabReposiciones({
   const chips: { texto: string; n: number; estado: string; paso?: string; soloMias?: boolean; activo: boolean }[] = r
     ? [
         // De todo el equipo: el contador y lo que se abre tienen que coincidir.
-        { texto: 'Esperan impresora', n: r.esperanImpresora, estado: 'esperan_impresora', soloMias: false, activo: aplicados.estado === 'esperan_impresora' },
+        { texto: 'Esperan consumos', n: r.esperanImpresora, estado: 'esperan_impresora', soloMias: false, activo: aplicados.estado === 'esperan_impresora' },
         ...r.porPaso.map((p) => ({
           texto: `${p.paso}. ${p.nombre}`,
           n: p.cantidad,

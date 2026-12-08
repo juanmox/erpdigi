@@ -47,6 +47,9 @@ export const envSchema = z.object({
   GOOGLE_SHEETS_CREDENTIALS_PATH: z.string().optional(),
   GOOGLE_SHEETS_ID_REGISTRO: z.string().optional(),
   GOOGLE_SHEETS_ID_CONSUMOS: z.string().optional(),
+  // Hoja FR-RE-0002 (solicitudes de reposición). Sin definir no se envía nada y las
+  // pendientes salen cuando se configure.
+  GOOGLE_SHEETS_ID_SOLICITUDES: z.string().optional(),
   // Tableros incrustados (Apache Superset). Todas opcionales a propósito: sin
   // ellas el módulo `bi` queda inerte (el menú "Tableros" no aparece) y el resto
   // del ERP no se entera. Declaradas acá por la misma razón de arriba.

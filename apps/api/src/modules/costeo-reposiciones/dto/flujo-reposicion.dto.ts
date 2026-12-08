@@ -6,6 +6,7 @@ import {
   IsArray,
   IsBoolean,
   IsInt,
+  IsNumber,
   IsOptional,
   IsString,
   Max,
@@ -133,26 +134,56 @@ export class ConfigurarReposicionesDto {
   sinValidacion!: boolean;
 }
 
-/** Una asignación de impresora (la hace el equipo de impresión). */
-export class AsignacionImpresoraDto {
+/** El consumo de UN defecto: lo captura el equipo de impresión. */
+export class ConsumoDefectoDto {
+  @Type(() => Number)
+  @IsInt()
+  idReposicionDefecto!: number;
+
+  /** Obligatoria si el defecto gastó papel (lo valida el servicio). */
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  idImpresora?: number;
+
+  @Type(() => Number)
+  @IsInt()
+  idInsumoTela!: number;
+
+  @Type(() => Number)
+  @IsNumber()
+  @Min(0)
+  yardasPapel!: number;
+
+  @Type(() => Number)
+  @IsNumber()
+  @Min(0)
+  yardasTela!: number;
+}
+
+export class AsignacionConsumoDto {
   @Type(() => Number)
   @IsInt()
   idReposicion!: number;
 
-  @Type(() => Number)
-  @IsInt()
-  idImpresora!: number;
+  /** TODOS los defectos de la reposición. */
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(50)
+  @ValidateNested({ each: true })
+  @Type(() => ConsumoDefectoDto)
+  defectos!: ConsumoDefectoDto[];
 }
 
 /**
- * Asignar (o reasignar) la impresora de varias reposiciones. Vale mientras el papel no
- * haya salido del rollo; si la reposición ya está autorizada, descuenta en el acto.
+ * Asignar (o reasignar) el consumo de una o varias reposiciones. Vale mientras el papel
+ * no haya salido del rollo; si la reposición ya está autorizada, descuenta en el acto.
  */
-export class AsignarImpresoraDto {
+export class AsignarConsumoDto {
   @IsArray()
   @ArrayMinSize(1)
   @ArrayMaxSize(TOPE_LOTE)
   @ValidateNested({ each: true })
-  @Type(() => AsignacionImpresoraDto)
-  items!: AsignacionImpresoraDto[];
+  @Type(() => AsignacionConsumoDto)
+  items!: AsignacionConsumoDto[];
 }

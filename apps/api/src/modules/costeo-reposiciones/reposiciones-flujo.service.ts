@@ -11,8 +11,10 @@ import { GoogleSheetsService } from '../../common/google-sheets/google-sheets.se
 import { PrismaService } from '../../prisma/prisma.service';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { nombreParaHistorial } from '../costeo-materiales/materiales-historial';
+import { cabeceraDeConsumo, consumoAsignado, redondear4 } from './consumo';
 import {
-  AsignarImpresoraDto,
+  AsignarConsumoDto,
+  ConsumoDefectoDto,
   DevolverReposicionesDto,
   EntregarRequisicionesDto,
   ValidarReposicionesDto,
@@ -33,6 +35,7 @@ import {
 } from './flujo';
 import { espejarReposicionEnSheets } from './reposiciones-espejo';
 import { INCLUDE_REPOSICION } from './reposiciones-include';
+import { ReposicionesSolicitudService } from './reposiciones-solicitud.service';
 
 type TxCliente = Parameters<Parameters<PrismaService['$transaction']>[0]>[0];
 
@@ -42,6 +45,18 @@ export interface FallaLote {
   motivo: string;
   /** La impresora no tiene rollo montado ahora: se puede reintentar con otra. */
   sinRollo?: boolean;
+}
+
+/** El consumo de un defecto en una línea, para la línea de tiempo. */
+function textoConsumo(
+  impresora: string | undefined,
+  tela: string | undefined,
+  papel: number,
+  yardasTela: number,
+): string | null {
+  return tela
+    ? `${impresora ?? 'sin impresora'} · ${tela} · ${papel} yd papel · ${yardasTela} yd tela`
+    : null;
 }
 
 /** Texto de un error para el resumen del lote. */
@@ -80,6 +95,7 @@ export class ReposicionesFlujoService {
     private readonly prisma: PrismaService,
     private readonly auditoria: AuditoriaService,
     private readonly googleSheets: GoogleSheetsService,
+    private readonly solicitudes: ReposicionesSolicitudService,
   ) {}
 
   /** Bloquea la fila y la devuelve, solo si es de la empresa. */
@@ -141,7 +157,7 @@ export class ReposicionesFlujoService {
     const ids = [...new Set(dto.ids)];
     const codigos = await this.codigos(ids);
     const hechas: number[] = [];
-    const autorizadas: { idReposicion: number; nrollo: string }[] = [];
+    const autorizadas: number[] = [];
     const fallidas: FallaLote[] = [];
 
     for (const id of ids) {
@@ -152,10 +168,9 @@ export class ReposicionesFlujoService {
           { timeout: 20_000 },
         );
         hechas.push(id);
-        // Solo se espeja lo que de verdad salió del rollo: una autorizada sin impresora
-        // (o con una sin rollo) se espeja cuando el equipo de impresión la asigne.
-        if (r.autorizada && r.descontada)
-          autorizadas.push({ idReposicion: id, nrollo: r.nrollo });
+        // Solo se espeja lo que de verdad salió del rollo: una autorizada sin consumo
+        // (o sin rollo) se espeja cuando el equipo de impresión lo asigne.
+        if (r.autorizada && r.descontada) autorizadas.push(id);
       } catch (e) {
         fallidas.push({
           idReposicion: id,
@@ -194,7 +209,7 @@ export class ReposicionesFlujoService {
     usuario: { sub: number; permisos: string[] },
     usuarioNombre: string,
     idEmpresa: number,
-  ): Promise<{ autorizada: boolean; nrollo: string; descontada: boolean }> {
+  ): Promise<{ autorizada: boolean; descontada: boolean }> {
     const r = await this.bloquear(tx, id, idEmpresa);
     const motivo = motivoNoPuedeValidar(
       r,
@@ -208,7 +223,6 @@ export class ReposicionesFlujoService {
     const ahora = new Date();
     const desde = r.estadoDesde ?? r.creadoEn;
     const cambios: CambioReposicion[] = [];
-    let nrollo = '';
     let descontada = false;
 
     if (dto.paso < PASO_AUTORIZACION) {
@@ -217,15 +231,14 @@ export class ReposicionesFlujoService {
         data: { pasoPendiente: dto.paso + 1, estadoDesde: ahora },
       });
     } else {
-      // ── Paso 6: autorización. El papel sale del rollo si la impresora ya está
-      // asignada y tiene rollo; si no, queda pendiente y NO frena la autorización:
-      // lo resuelve el equipo de impresión al asignarla. ──
+      // ── Paso 6: autorización. El papel sale del rollo si el consumo ya está
+      // asignado y hay rollo; si no, queda pendiente y NO frena la autorización:
+      // lo resuelve el equipo de impresión al asignarlo. ──
       const aut = await this.autorizarEnTx(tx, r, {
         idUsuario: usuario.sub,
         ahora,
         estadoFinal: 'POR_IMPRIMIR',
       });
-      nrollo = aut.nrollo;
       descontada = aut.descontada;
       cambios.push(...aut.cambios);
     }
@@ -243,12 +256,13 @@ export class ReposicionesFlujoService {
         usuarioNombre,
       },
     ]);
-    return { autorizada: dto.paso === PASO_AUTORIZACION, nrollo, descontada };
+    return { autorizada: dto.paso === PASO_AUTORIZACION, descontada };
   }
 
   /**
-   * Resuelve el rollo montado en la impresora y descuenta el papel (crea el
-   * `consumo_papel`). Devuelve `ok: false` si esa impresora no tiene rollo.
+   * Resuelve el rollo montado en cada impresora y descuenta el papel (un `consumo_papel`
+   * por rollo, con la suma de los defectos que salieron de él). Es TODO O NADA: si una
+   * impresora no tiene rollo, no se descuenta ninguna y se devuelve cuál fue.
    *
    * Nunca contra la fecha que se tecleó en la reposición. En el flujo se usa `ahora`:
    * se reimprime después de autorizar. En las que se autorizaron AL REGISTRAR (sin
@@ -261,57 +275,106 @@ export class ReposicionesFlujoService {
     r: {
       idReposicion: number;
       idOrdenProduccion: number;
-      yardasPapel: Prisma.Decimal | number;
       idImpresora: number | null;
     },
     o: { idUsuario: number; ahora: Date; registradaEn?: Date },
   ): Promise<
     | {
         ok: true;
+        /** Rollos usados, en texto: el NRollo de los Sheets. */
         nrollo: string;
-        idMontajeRollo: number;
-        idTipoPapel: number;
+        /** Los del defecto principal, para la cabecera (null si no hubo papel). */
+        idMontajeRollo: number | null;
+        idTipoPapel: number | null;
         alRegistrar: boolean;
       }
-    | { ok: false }
+    | { ok: false; idImpresora: number }
   > {
-    const idImpresora = r.idImpresora!;
-    const montadoEn = async (momento: Date) => {
+    const defectos = await tx.reposicionDefecto.findMany({
+      where: { idReposicion: r.idReposicion, yardasPapel: { gt: 0 } },
+      select: {
+        idReposicionDefecto: true,
+        idImpresora: true,
+        yardasPapel: true,
+      },
+      orderBy: { orden: 'asc' },
+    });
+    const porImpresora = new Map<number, { ids: number[]; yardas: number }>();
+    for (const d of defectos) {
+      const id = (d.idImpresora ?? r.idImpresora)!;
+      const g = porImpresora.get(id) ?? { ids: [], yardas: 0 };
+      g.ids.push(d.idReposicionDefecto);
+      g.yardas = redondear4(g.yardas + Number(d.yardasPapel));
+      porImpresora.set(id, g);
+    }
+
+    const montadoEn = async (idImpresora: number, momento: Date) => {
       const res = await tx.$queryRaw<{ id_montaje: number | null }[]>`
         SELECT costeo.fn_rollo_en(${idImpresora}, ${momento}::timestamptz) AS id_montaje`;
       return res[0]?.id_montaje ?? null;
     };
-    let momento = o.registradaEn ?? o.ahora;
-    let idMontajeRollo = await montadoEn(momento);
-    if (idMontajeRollo == null && o.registradaEn) {
-      momento = o.ahora;
-      idMontajeRollo = await montadoEn(momento);
+    // Primero se resuelven TODOS los rollos: o salen todos o ninguno.
+    const resueltos: {
+      idImpresora: number;
+      idMontajeRollo: number;
+      momento: Date;
+      ids: number[];
+      yardas: number;
+    }[] = [];
+    for (const [idImpresora, g] of porImpresora) {
+      let momento = o.registradaEn ?? o.ahora;
+      let idMontajeRollo = await montadoEn(idImpresora, momento);
+      if (idMontajeRollo == null && o.registradaEn) {
+        momento = o.ahora;
+        idMontajeRollo = await montadoEn(idImpresora, momento);
+      }
+      if (idMontajeRollo == null) return { ok: false, idImpresora };
+      resueltos.push({ idImpresora, idMontajeRollo, momento, ...g });
     }
-    if (idMontajeRollo == null) return { ok: false };
-    const montaje = await tx.montajeRollo.findUniqueOrThrow({
-      where: { idMontajeRollo },
-      include: { rolloPapel: { include: { facturaPapel: true } } },
-    });
-    await tx.consumoPapel.create({
-      data: {
-        fecha: momento,
-        origen: 'REPOSICION',
-        idOrdenProduccion: r.idOrdenProduccion,
-        idReposicion: r.idReposicion,
-        idImpresora,
-        idMontajeRollo,
-        idTipoPapel: montaje.rolloPapel.idTipoPapel,
-        consumoYd: r.yardasPapel,
-        creadoPor: o.idUsuario,
-      },
-    });
+
+    const codigos: string[] = [];
+    let principal: { idMontajeRollo: number; idTipoPapel: number } | null =
+      null;
+    for (const x of resueltos) {
+      const montaje = await tx.montajeRollo.findUniqueOrThrow({
+        where: { idMontajeRollo: x.idMontajeRollo },
+        include: { rolloPapel: { include: { facturaPapel: true } } },
+      });
+      const idTipoPapel = montaje.rolloPapel.idTipoPapel;
+      await tx.consumoPapel.create({
+        data: {
+          fecha: x.momento,
+          origen: 'REPOSICION',
+          idOrdenProduccion: r.idOrdenProduccion,
+          idReposicion: r.idReposicion,
+          idImpresora: x.idImpresora,
+          idMontajeRollo: x.idMontajeRollo,
+          idTipoPapel,
+          consumoYd: x.yardas,
+          creadoPor: o.idUsuario,
+        },
+      });
+      await tx.reposicionDefecto.updateMany({
+        where: { idReposicionDefecto: { in: x.ids } },
+        data: {
+          idImpresora: x.idImpresora,
+          idMontajeRollo: x.idMontajeRollo,
+          idTipoPapel,
+        },
+      });
+      // `resueltos` va en el orden de los defectos: el primero es el principal.
+      principal ??= { idMontajeRollo: x.idMontajeRollo, idTipoPapel };
+      // Mismo formato que costeo.v_rollo_codigo.
+      codigos.push(
+        `${montaje.rolloPapel.facturaPapel.numeroFactura}-${montaje.rolloPapel.facturaPapel.totalRollos}-${montaje.rolloPapel.secuencia}`,
+      );
+    }
     return {
       ok: true,
-      // Mismo formato que costeo.v_rollo_codigo (el NRollo de los Sheets).
-      nrollo: `${montaje.rolloPapel.facturaPapel.numeroFactura}-${montaje.rolloPapel.facturaPapel.totalRollos}-${montaje.rolloPapel.secuencia}`,
-      idMontajeRollo,
-      idTipoPapel: montaje.rolloPapel.idTipoPapel,
-      alRegistrar: momento !== o.ahora,
+      nrollo: codigos.join(', '),
+      idMontajeRollo: principal?.idMontajeRollo ?? null,
+      idTipoPapel: principal?.idTipoPapel ?? null,
+      alRegistrar: resueltos.some((x) => x.momento !== o.ahora),
     };
   }
 
@@ -329,10 +392,10 @@ export class ReposicionesFlujoService {
    * comparten el paso 6 del flujo (estado `POR_IMPRIMIR`) y el modo sin validaciones
    * (estado `HISTORICA`, que se imprime y se anula como siempre).
    *
-   * ⚠️ AUTORIZAR NUNCA FALLA por la impresora: la asigna el equipo de impresión y puede
-   * tardar. Si falta impresora, o la asignada no tiene rollo montado, la reposición se
+   * ⚠️ AUTORIZAR NUNCA FALLA por el consumo: lo asigna el equipo de impresión y puede
+   * tardar. Si todavía falta, o una impresora no tiene rollo montado, la reposición se
    * autoriza igual y queda con `descuentoPendiente`; el papel sale del rollo cuando se
-   * asigne (ver `asignarImpresoraLote`). Es lo que evita que Diseño frene el flujo.
+   * asigne (ver `asignarConsumoLote`). Es lo que evita que impresión frene el flujo.
    */
   async autorizarEnTx(
     tx: TxCliente,
@@ -340,7 +403,7 @@ export class ReposicionesFlujoService {
       idReposicion: number;
       idOrdenProduccion: number;
       tipo: string;
-      yardasPapel: Prisma.Decimal | number;
+      consumoAsignadoEn: Date | null;
       idImpresora: number | null;
     },
     o: {
@@ -349,30 +412,27 @@ export class ReposicionesFlujoService {
       estadoFinal: 'POR_IMPRIMIR' | 'HISTORICA';
     },
   ): Promise<{
-    nrollo: string;
     descontada: boolean;
     cambios: CambioReposicion[];
   }> {
     const cambios: CambioReposicion[] = [];
-    let nrollo = '';
     let descontada = false;
     const datos: Prisma.ReposicionUncheckedUpdateInput = {
       estado: o.estadoFinal,
       pasoPendiente: null,
       estadoDesde: o.ahora,
     };
-    if (r.tipo === 'REIMPRESION' && Number(r.yardasPapel) > 0) {
-      if (r.idImpresora == null) {
+    if (r.tipo === 'REIMPRESION') {
+      if (!consumoAsignado(r)) {
         datos.descuentoPendiente = true;
         cambios.push({
           campo: 'Papel',
           antes: null,
-          despues: 'Pendiente: falta asignar la impresora',
+          despues: 'Pendiente: falta que impresión asigne el consumo',
         });
       } else {
         const d = await this.descontarEnTx(tx, r, o);
         if (d.ok) {
-          nrollo = d.nrollo;
           descontada = true;
           datos.idMontajeRollo = d.idMontajeRollo;
           datos.idTipoPapel = d.idTipoPapel;
@@ -380,7 +440,7 @@ export class ReposicionesFlujoService {
         } else {
           datos.descuentoPendiente = true;
           const imp = await tx.impresora.findUnique({
-            where: { idImpresora: r.idImpresora },
+            where: { idImpresora: d.idImpresora },
           });
           cambios.push({
             campo: 'Papel',
@@ -394,7 +454,7 @@ export class ReposicionesFlujoService {
       where: { idReposicion: r.idReposicion },
       data: datos,
     });
-    return { nrollo, descontada, cambios };
+    return { descontada, cambios };
   }
 
   /** ¿La empresa tiene prendido el modo transitorio sin validaciones? */
@@ -425,7 +485,7 @@ export class ReposicionesFlujoService {
     const unicos = [...new Set(ids)];
     const codigos = await this.codigos(unicos);
     const hechas: number[] = [];
-    const autorizadas: { idReposicion: number; nrollo: string }[] = [];
+    const autorizadas: number[] = [];
     const fallidas: FallaLote[] = [];
 
     for (const id of unicos) {
@@ -466,8 +526,7 @@ export class ReposicionesFlujoService {
           { timeout: 20_000 },
         );
         hechas.push(id);
-        if (res.descontada)
-          autorizadas.push({ idReposicion: id, nrollo: res.nrollo });
+        if (res.descontada) autorizadas.push(id);
       } catch (e) {
         fallidas.push({
           idReposicion: id,
@@ -491,40 +550,39 @@ export class ReposicionesFlujoService {
     return { hechas: hechas.length, idsHechas: hechas, fallidas };
   }
 
-  // ── Asignar la impresora (equipo de impresión) ────────────────────────
+  // ── Asignar el consumo (equipo de impresión) ──────────────────────────
 
   /**
-   * Asigna (o reasigna) la impresora de varias reposiciones. La hace el EQUIPO DE
-   * IMPRESIÓN —no quien crea ni quien valida— y vale en cualquier estado salvo anulada,
-   * mientras el papel todavía no haya salido del rollo.
+   * Asigna (o reasigna) el consumo de una o varias reposiciones: por cada defecto, la
+   * impresora, la tela y las yardas de papel y tela. Lo hace el EQUIPO DE IMPRESIÓN
+   * —no quien crea ni quien valida— y vale en cualquier estado salvo anulada, mientras
+   * el papel todavía no haya salido del rollo.
    *
    * Si la reposición ya estaba autorizada con el descuento pendiente, descuenta en el
    * acto (contra qué rollo: ver `descontarEnTx`) y recién ahí se espeja a Sheets.
-   * Si esa impresora no tiene rollo montado se rechaza y NO se asigna: asignar sin poder
-   * descontar dejaría el dato a medias.
+   * Si una impresora no tiene rollo montado se rechaza y NO se guarda nada: dejar el
+   * consumo asignado sin poder descontarlo dejaría el dato a medias.
    *
-   * Cambiar la impresora de una reposición ya descontada no se permite: movería el papel
+   * Cambiar el consumo de una reposición ya descontada no se permite: movería el papel
    * de un rollo a otro, y Sheets quedaría con la fila vieja (el espejo solo agrega).
    */
-  async asignarImpresoraLote(
-    dto: AsignarImpresoraDto,
+  async asignarConsumoLote(
+    dto: AsignarConsumoDto,
     usuario: { sub: number },
     idEmpresa: number,
   ) {
     const usuarioNombre = await nombreParaHistorial(this.prisma, usuario.sub);
     // Si una reposición viene dos veces, vale la última.
-    const porId = new Map(
-      dto.items.map((i) => [i.idReposicion, i.idImpresora]),
-    );
+    const porId = new Map(dto.items.map((i) => [i.idReposicion, i.defectos]));
     const ids = [...porId.keys()];
     const codigos = await this.codigos(ids);
     const hechas: number[] = [];
-    const espejables: { idReposicion: number; nrollo: string }[] = [];
+    const espejables: number[] = [];
     const fallidas: FallaLote[] = [];
 
     for (const id of ids) {
       try {
-        const nrollo = await this.prisma.$transaction(
+        const descontada = await this.prisma.$transaction(
           (tx) =>
             this.asignarUna(
               tx,
@@ -537,7 +595,7 @@ export class ReposicionesFlujoService {
           { timeout: 20_000 },
         );
         hechas.push(id);
-        if (nrollo != null) espejables.push({ idReposicion: id, nrollo });
+        if (descontada) espejables.push(id);
       } catch (e) {
         fallidas.push({
           idReposicion: id,
@@ -554,53 +612,133 @@ export class ReposicionesFlujoService {
         entidad: 'costeo.reposicion',
         idEntidad: hechas.join(','),
         accion: 'UPDATE',
-        datosNuevos: { impresoraAsignada: hechas.length },
+        datosNuevos: { consumoAsignado: hechas.length },
       });
     if (espejables.length > 0) void this.espejar(espejables, idEmpresa);
 
     return { hechas: hechas.length, idsHechas: hechas, fallidas };
   }
 
-  /** Devuelve el NRollo si descontó el papel, o null si solo quedó asignada. */
+  /** Devuelve true si además descontó el papel del rollo. */
   private async asignarUna(
     tx: TxCliente,
     id: number,
-    idImpresora: number,
+    consumos: ConsumoDefectoDto[],
     idUsuario: number,
     usuarioNombre: string,
     idEmpresa: number,
-  ): Promise<string | null> {
+  ): Promise<boolean> {
     const r = await this.bloquear(tx, id, idEmpresa);
     if (r.anuladoEn) throw new ConflictException('La reposición está anulada.');
-    if (r.tipo !== 'REIMPRESION' || Number(r.yardasPapel) <= 0)
+    if (r.tipo !== 'REIMPRESION')
       throw new ConflictException(
-        'Esta reposición no lleva papel: no necesita impresora.',
+        'Una reposición de materiales no lleva papel ni tela.',
       );
     const autorizada = (ESTADOS_AUTORIZADOS as string[]).includes(r.estado);
     if (r.idMontajeRollo != null || (autorizada && !r.descuentoPendiente))
       throw new ConflictException(
-        'El papel de esta reposición ya salió del rollo: para cambiar la impresora hay que anularla y registrarla de nuevo.',
+        'El papel de esta reposición ya salió del rollo: para cambiar el consumo hay que anularla y registrarla de nuevo.',
       );
-    const [antes, despues] = await Promise.all([
-      r.idImpresora != null
-        ? tx.impresora.findUnique({ where: { idImpresora: r.idImpresora } })
-        : null,
-      tx.impresora.findUnique({ where: { idImpresora } }),
+
+    const defectos = await tx.reposicionDefecto.findMany({
+      where: { idReposicion: id },
+      orderBy: { orden: 'asc' },
+      include: {
+        impresora: { select: { codigo: true } },
+        insumoTela: { select: { codigo: true } },
+      },
+    });
+    const porDefecto = new Map(consumos.map((c) => [c.idReposicionDefecto, c]));
+    if (
+      porDefecto.size !== defectos.length ||
+      defectos.some((d) => !porDefecto.has(d.idReposicionDefecto))
+    )
+      throw new ConflictException(
+        'Los defectos no coinciden con los de la reposición: recargá y volvé a intentar.',
+      );
+
+    const [impresoras, telas] = await Promise.all([
+      tx.impresora.findMany({
+        where: {
+          idImpresora: { in: consumos.flatMap((c) => c.idImpresora ?? []) },
+          activo: true,
+        },
+        select: { idImpresora: true, codigo: true },
+      }),
+      tx.insumo.findMany({
+        where: {
+          idInsumo: { in: consumos.map((c) => c.idInsumoTela) },
+          activo: true,
+          categoria: { nombre: 'Telas' },
+        },
+        select: { idInsumo: true, codigo: true },
+      }),
     ]);
-    if (!despues || !despues.activo)
-      throw new ConflictException('Esa impresora no existe o está retirada.');
-    if (r.idImpresora === idImpresora && !r.descuentoPendiente) return null;
+
+    const nuevos = defectos.map((d, i) => {
+      const c = porDefecto.get(d.idReposicionDefecto)!;
+      const yardasPapel = redondear4(c.yardasPapel);
+      const impresora = impresoras.find((x) => x.idImpresora === c.idImpresora);
+      const tela = telas.find((x) => x.idInsumo === c.idInsumoTela);
+      if (c.idImpresora != null && !impresora)
+        throw new ConflictException(
+          `Defecto ${i + 1}: esa impresora no existe o está retirada.`,
+        );
+      if (yardasPapel > 0 && !impresora)
+        throw new ConflictException(`Defecto ${i + 1}: falta la impresora.`);
+      if (!tela)
+        throw new ConflictException(
+          `Defecto ${i + 1}: la tela no existe, está retirada o no es de la categoría Telas.`,
+        );
+      return {
+        idReposicionDefecto: d.idReposicionDefecto,
+        idImpresora: impresora?.idImpresora ?? null,
+        idInsumoTela: tela.idInsumo,
+        yardasPapel,
+        yardasTela: redondear4(c.yardasTela),
+        antes: textoConsumo(
+          d.impresora?.codigo,
+          d.insumoTela?.codigo,
+          Number(d.yardasPapel),
+          Number(d.yardasTela),
+        ),
+        despues: textoConsumo(
+          impresora?.codigo,
+          tela.codigo,
+          yardasPapel,
+          redondear4(c.yardasTela),
+        ),
+      };
+    });
+    const cabecera = cabeceraDeConsumo(nuevos);
+    if (cabecera.yardasPapel <= 0)
+      throw new ConflictException(
+        'Faltan las yardas de papel: al menos un defecto tiene que haber gastado.',
+      );
+
+    for (const n of nuevos)
+      await tx.reposicionDefecto.update({
+        where: { idReposicionDefecto: n.idReposicionDefecto },
+        data: {
+          idImpresora: n.idImpresora,
+          idInsumoTela: n.idInsumoTela,
+          yardasPapel: n.yardasPapel,
+          yardasTela: n.yardasTela,
+        },
+      });
 
     const ahora = new Date();
-    const cambios: CambioReposicion[] = [
-      {
-        campo: 'Impresora',
-        antes: antes?.codigo ?? null,
-        despues: despues.codigo,
-      },
-    ];
-    const datos: Prisma.ReposicionUncheckedUpdateInput = { idImpresora };
-    let nrollo: string | null = null;
+    const cambios: CambioReposicion[] = nuevos.map((n, i) => ({
+      campo: `Defecto ${i + 1}`,
+      antes: n.antes,
+      despues: n.despues,
+    }));
+    const datos: Prisma.ReposicionUncheckedUpdateInput = {
+      ...cabecera,
+      consumoAsignadoEn: ahora,
+      consumoAsignadoPor: idUsuario,
+    };
+    let descontada = false;
     if (autorizada && r.descuentoPendiente) {
       const alRegistrar = await tx.reposicionEvento.findFirst({
         where: { idReposicion: id, accion: 'SIN_VALIDACION' },
@@ -609,14 +747,14 @@ export class ReposicionesFlujoService {
       });
       const d = await this.descontarEnTx(
         tx,
-        { ...r, idImpresora },
+        { ...r, idImpresora: cabecera.idImpresora },
         { idUsuario, ahora, registradaEn: alRegistrar?.creadoEn },
       );
-      if (!d.ok) throw await this.errorSinRollo(tx, idImpresora);
+      if (!d.ok) throw await this.errorSinRollo(tx, d.idImpresora);
       datos.idMontajeRollo = d.idMontajeRollo;
       datos.idTipoPapel = d.idTipoPapel;
       datos.descuentoPendiente = false;
-      nrollo = d.nrollo;
+      descontada = true;
       cambios.push({
         campo: 'Papel',
         antes: 'Pendiente de descontar',
@@ -639,36 +777,27 @@ export class ReposicionesFlujoService {
         usuarioNombre,
       },
     ]);
-    return nrollo;
+    return descontada;
   }
 
-  async espejar(
-    autorizadas: { idReposicion: number; nrollo: string }[],
-    idEmpresa: number,
-  ) {
+  /** Copia a los Google Sheets lo que ya salió del rollo. Nunca lanza. */
+  async espejar(ids: number[], idEmpresa: number) {
     try {
       const empresa = await this.prisma.empresa.findUnique({
         where: { idEmpresa },
         select: { espejaSheets: true },
       });
       if (!empresa?.espejaSheets) return;
-      const nrollos = new Map(
-        autorizadas.map((a) => [a.idReposicion, a.nrollo]),
-      );
       const detalles = await this.prisma.reposicion.findMany({
-        where: { idReposicion: { in: autorizadas.map((a) => a.idReposicion) } },
+        where: { idReposicion: { in: ids } },
         include: INCLUDE_REPOSICION,
         orderBy: { idReposicion: 'asc' },
       });
       // ⚠️ Las de MATERIALES NO se espejan (decisión del usuario, 2026-10-19):
       // la hoja "Registro" no tiene columnas de material.
       for (const d of detalles.filter((x) => x.tipo !== 'MATERIALES'))
-        await espejarReposicionEnSheets(
-          this.prisma,
-          this.googleSheets,
-          d,
-          nrollos.get(d.idReposicion) ?? '',
-        );
+        await espejarReposicionEnSheets(this.prisma, this.googleSheets, d);
+      await this.solicitudes.enviarPendientes(idEmpresa);
     } catch (e) {
       this.logger.error(`Espejo de reposiciones autorizadas: ${mensajeDe(e)}`);
     }
@@ -836,6 +965,10 @@ export class ReposicionesFlujoService {
       if (soloCopias)
         throw new ConflictException(
           'Todavía no tiene número de requisición: la numera quien imprime.',
+        );
+      if (r.tipo === 'REIMPRESION' && !consumoAsignado(r))
+        throw new ConflictException(
+          'Falta que impresión asigne el consumo (impresora, tela y yardas): sin eso la requisición saldría sin materiales.',
         );
       if (r.estado !== 'POR_IMPRIMIR')
         throw new ConflictException(

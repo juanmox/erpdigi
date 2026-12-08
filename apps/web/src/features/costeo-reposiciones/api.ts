@@ -35,14 +35,28 @@ export interface PrendaBody {
   cantidad: number
 }
 
-/** Un defecto con su departamento, responsable, consumo y prendas. El total es la SUMA. */
+/** Un defecto con su departamento, responsable y prendas. El consumo lo asigna impresión. */
 export interface DefectoBody {
   idDefecto: number
   idDepartamento: number
   idEmpleado?: number
-  yardasPapel?: number
-  yardasTela?: number
   prendas?: PrendaBody[]
+}
+
+/** Prioridades de despacho tal como las lista la hoja FR-RE-0002. */
+export const PRIORIDADES_DESPACHO = [
+  'EXPORTACIÓN - PRIORIDAD 1',
+  'COSTURA - PRIORIDAD 2',
+  'PRECONFECCION - PRIORIDAD 3',
+] as const
+
+/** El consumo de UN defecto, capturado por el equipo de impresión. */
+export interface ConsumoDefectoBody {
+  idReposicionDefecto: number
+  idImpresora?: number
+  idInsumoTela: number
+  yardasPapel: number
+  yardasTela: number
 }
 
 export interface CrearReposicionBody {
@@ -53,11 +67,14 @@ export interface CrearReposicionBody {
   bodegaSac?: string
   /** Planta de origen. Obligatoria si la empresa tiene áreas; el servidor lo exige. */
   idArea?: number
-  // Sin impresora: la asigna el equipo de impresión después.
+  // Sin impresora, tela ni yardas: las asigna el equipo de impresión después.
   idCalandra?: number
-  idInsumoTela?: number
   materiales?: MaterialBody[]
   comentario?: string
+  /** Para las plantas con hoja de solicitudes; la fecha de exportación es opcional. */
+  fechaExportacion?: string
+  prioridadDespacho?: string
+  solicitante?: string
 }
 
 export const costeoReposicionesApi = {
@@ -67,6 +84,7 @@ export const costeoReposicionesApi = {
   piezas: () => apiFetch<Pieza[]>('/costeo/reposiciones/piezas'),
   calandras: () => apiFetch<Calandra[]>('/costeo/reposiciones/calandras'),
   insumos: () => apiFetch<InsumoTela[]>('/inventario/insumos'),
+  telas: () => apiFetch<InsumoTela[]>('/costeo/reposiciones/telas'),
   siguienteNumero: (codigoOp: string) =>
     apiFetch<SiguienteNumero>(`/costeo/reposiciones/siguiente-numero?codigoOp=${encodeURIComponent(codigoOp)}`),
   listar: (idOrdenProduccion?: number) =>
@@ -113,10 +131,10 @@ export const costeoReposicionesApi = {
       method: 'POST',
       body: JSON.stringify({ ids, paso }),
     }),
-  // Equipo de impresión: asignar (o reasignar) la impresora. Si la reposición ya estaba
-  // autorizada, descuenta el papel del rollo en el acto.
-  asignarImpresora: (items: { idReposicion: number; idImpresora: number }[]) =>
-    apiFetch<ResultadoLote>('/costeo/reposiciones/asignar-impresora', {
+  // Equipo de impresión: impresora, tela y yardas de cada defecto. Si la reposición ya
+  // estaba autorizada, descuenta el papel del rollo en el acto.
+  asignarConsumo: (items: { idReposicion: number; defectos: ConsumoDefectoBody[] }[]) =>
+    apiFetch<ResultadoLote>('/costeo/reposiciones/asignar-consumo', {
       method: 'POST',
       body: JSON.stringify({ items }),
     }),
