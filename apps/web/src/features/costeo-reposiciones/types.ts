@@ -331,6 +331,8 @@ export interface FilaSeguimiento {
     anular: boolean
     /** Corregir datos que no mueven papel (administradores). */
     editar: boolean
+    /** Anotar o corregir el número de talonario de su requisición. */
+    editarTalonario: boolean
   }
 }
 

@@ -17,6 +17,7 @@ import { PERMISO_ASIGNAR_IMPRESORA, PERMISO_PASO } from '../flujo'
 import { imprimirReposicion, imprimirRequisiciones } from '../imprimir'
 import type { FilaSeguimiento, Reposicion } from '../types'
 import { DialogoConsumo } from './dialogo-consumo'
+import { DialogoTalonario, type ItemTalonario } from './dialogo-talonario'
 import { ModalDetalleReposicion } from './modal-detalle'
 import { TabPorValidar } from './tab-por-validar'
 import { TabReposiciones } from './tab-reposiciones'
@@ -38,6 +39,9 @@ export function SeguimientoReposicionesPage() {
   const [editar, setEditar] = useState<FilaSeguimiento | null>(null)
   // La reposición que se está pasando de "con validaciones" a "sin validaciones".
   const [sinValidar, setSinValidar] = useState<FilaSeguimiento | null>(null)
+  // La requisición cuyo talonario se está anotando o corrigiendo.
+  const [talonarioDe, setTalonarioDe] = useState<ItemTalonario | null>(null)
+  const [guardandoTalonario, setGuardandoTalonario] = useState(false)
   // Qué impresoras tienen rollo ahora: el papel sale en el acto al pasarla de ruta.
   const { data: panelRollos } = useQuery({
     queryKey: ['costeo-rollos', 'panel'],
@@ -70,6 +74,22 @@ export function SeguimientoReposicionesPage() {
       qc.invalidateQueries({ queryKey: ['costeo-reposiciones'] })
     } catch (e) {
       avisarError(e instanceof ApiError ? e.message : 'No se pudo imprimir')
+    }
+  }
+
+  async function guardarTalonario(numeros: { idReposicion: number; numeroTalonario: string }[]) {
+    const n = numeros[0]
+    if (!n) return
+    setGuardandoTalonario(true)
+    try {
+      await costeoReposicionesApi.editarTalonario(n.idReposicion, n.numeroTalonario)
+      avisarExito(`Talonario ${n.numeroTalonario} anotado.`)
+      setTalonarioDe(null)
+      qc.invalidateQueries({ queryKey: ['costeo-reposiciones'] })
+    } catch (e) {
+      avisarError(e instanceof ApiError ? e.message : 'No se pudo anotar el talonario')
+    } finally {
+      setGuardandoTalonario(false)
     }
   }
 
@@ -107,6 +127,21 @@ export function SeguimientoReposicionesPage() {
           {f.estado === 'HISTORICA' ? 'Imprimir' : 'Reimprimir'}
         </Button>
       ) : null}
+      {f.acciones.editarTalonario && f.requisicion && (
+        <Button
+          size="sm"
+          variant="ghost"
+          onClick={() =>
+            setTalonarioDe({
+              idReposicion: f.idReposicion,
+              etiqueta: `RQ-${String(f.requisicion!.numero).padStart(6, '0')}`,
+              valorInicial: f.requisicion!.numeroTalonario,
+            })
+          }
+        >
+          Talonario
+        </Button>
+      )}
       {f.acciones.editar && (
         <Button size="sm" variant="ghost" onClick={() => setEditar(f)}>
           Editar
@@ -154,6 +189,15 @@ export function SeguimientoReposicionesPage() {
       </Tabs>
 
       <ModalDetalleReposicion fila={detalle} onCerrar={() => setDetalle(null)} />
+      <DialogoTalonario
+        items={talonarioDe ? [talonarioDe] : null}
+        titulo="Nº de talonario"
+        descripcion="El número del talonario físico de esta requisición. Queda en el historial quién lo anotó."
+        textoConfirmar="Guardar"
+        pendiente={guardandoTalonario}
+        onCerrar={() => setTalonarioDe(null)}
+        onConfirmar={guardarTalonario}
+      />
       <ModalEditarDatos fila={editar} onCerrar={() => setEditar(null)} onGuardada={() => qc.invalidateQueries({ queryKey: ['costeo-reposiciones'] })} />
       {sinValidar && (
         <DialogoConsumo filas={[sinValidar]} panelRollos={panelRollos} modo="sinValidacion" onCerrar={() => setSinValidar(null)} />

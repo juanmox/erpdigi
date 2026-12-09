@@ -73,6 +73,17 @@ export class DevolverReposicionesDto {
   motivo!: string;
 }
 
+/** El número del talonario físico que corresponde a una requisición (se anota al imprimirla). */
+export class TalonarioItemDto {
+  @Type(() => Number)
+  @IsInt()
+  idReposicion!: number;
+
+  @IsString()
+  @MaxLength(30)
+  numeroTalonario!: string;
+}
+
 export class ImprimirRequisicionesDto {
   @IsArray()
   @ArrayMinSize(1)
@@ -80,6 +91,25 @@ export class ImprimirRequisicionesDto {
   @Type(() => Number)
   @IsInt({ each: true })
   ids!: number[];
+
+  /**
+   * Talonario de cada requisición que se numera por primera vez. Opcional en el
+   * servidor (una pestaña con la versión anterior no lo manda); la pantalla lo pide.
+   */
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(TOPE_LOTE)
+  @ValidateNested({ each: true })
+  @Type(() => TalonarioItemDto)
+  talonarios?: TalonarioItemDto[];
+}
+
+/** Anotar o corregir el talonario de una requisición ya numerada. */
+export class EditarTalonarioDto {
+  @IsString()
+  @MinLength(1)
+  @MaxLength(30)
+  numeroTalonario!: string;
 }
 
 /** Bodega deja listas las requisiciones y avisa a quienes las pidieron (paso 8). */
@@ -96,12 +126,6 @@ export class EntregaItemDto {
   @Type(() => Number)
   @IsInt()
   idReposicion!: number;
-
-  /** Número del talonario físico, opcional: por ahora conviven los dos. */
-  @IsOptional()
-  @IsString()
-  @MaxLength(30)
-  numeroTalonario?: string;
 
   /** Quién recogió físicamente, opcional (texto libre). */
   @IsOptional()

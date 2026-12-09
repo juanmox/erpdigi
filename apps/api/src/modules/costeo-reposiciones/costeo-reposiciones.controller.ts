@@ -28,6 +28,7 @@ import {
   CorregirReposicionDto,
   DevolverReposicionesDto,
   EntregarRequisicionesDto,
+  EditarTalonarioDto,
   ImprimirRequisicionesDto,
   PasarSinValidacionDto,
   PrepararRequisicionesDto,
@@ -330,6 +331,33 @@ export class CosteoReposicionesController {
       usuario.sub,
       idEmpresa,
       !usuario.permisos.includes(PERMISO_IMPRIMIR),
+      dto.talonarios ?? [],
+    );
+  }
+
+  // Anotar o corregir el talonario de una requisición ya numerada: quien imprime
+  // (o un administrador con `editar`). Regla O entre permisos, se resuelve acá.
+  @RequirePermissions('costeo.reposicion.ver')
+  @Patch(':id/talonario')
+  editarTalonario(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() dto: EditarTalonarioDto,
+    @CurrentUser() usuario: JwtPayload,
+    @EmpresaActual() idEmpresa: number,
+  ) {
+    if (
+      ![PERMISO_IMPRIMIR, 'costeo.reposicion.editar'].some((p) =>
+        usuario.permisos.includes(p),
+      )
+    )
+      throw new ForbiddenException(
+        'No tenés permiso para anotar el talonario.',
+      );
+    return this.flujo.editarTalonario(
+      id,
+      dto.numeroTalonario,
+      usuario.sub,
+      idEmpresa,
     );
   }
 

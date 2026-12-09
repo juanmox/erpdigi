@@ -531,6 +531,13 @@ export class ReposicionesSeguimientoService {
               ['POR_DESPACHAR', 'POR_RECOGER', 'DESPACHADA'].includes(
                 r.estado,
               ))),
+        // Anotar o corregir el talonario de una requisición ya numerada (el respaldo
+        // de quien cerró el modal de impresión sin escribirlo).
+        editarTalonario:
+          vivo &&
+          r.requisicion != null &&
+          (u.permisos.includes(PERMISO_IMPRIMIR) ||
+            u.permisos.includes(PERMISO_EDITAR)),
         // Bodega: dejar lista (y avisar) y, cuando el solicitante llega, entregar.
         // Entregar también vale desde POR_DESPACHAR: la persona ya está en bodega.
         preparar:

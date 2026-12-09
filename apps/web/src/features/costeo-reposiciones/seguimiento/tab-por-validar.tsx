@@ -17,6 +17,7 @@ import { NOMBRE_PASO, PASOS_VALIDACION, PERMISO_ASIGNAR_IMPRESORA, PERMISO_PASO 
 import { imprimirRequisiciones } from '../imprimir'
 import type { FallaLote, FilaSeguimiento, ResultadoLote } from '../types'
 import { DialogoConsumo } from './dialogo-consumo'
+import { DialogoTalonario, type ItemTalonario } from './dialogo-talonario'
 import { TablaSeguimiento } from './tabla-seguimiento'
 
 type Cola = { clave: string; texto: string; paso?: number; estado: string }
@@ -80,7 +81,8 @@ export function TabPorValidar({ onVer }: { onVer: (f: FilaSeguimiento) => void }
   const [pendiente, setPendiente] = useState(false)
   const [devolviendo, setDevolviendo] = useState(false)
   const [entregando, setEntregando] = useState(false)
-  const [talonarios, setTalonarios] = useState<Record<number, string>>({})
+  // Las requisiciones por numerar que se están por imprimir: piden su talonario (null = cerrado).
+  const [pidiendoTalonario, setPidiendoTalonario] = useState<ItemTalonario[] | null>(null)
   const [recibidos, setRecibidos] = useState<Record<number, string>>({})
 
   useEffect(() => {
@@ -175,10 +177,21 @@ export function TabPorValidar({ onVer }: { onVer: (f: FilaSeguimiento) => void }
     }
   }
 
-  async function imprimir() {
+  // La cola "Por imprimir" solo trae requisiciones sin numerar: la primera impresión
+  // pide el talonario de cada una y recién con eso sigue.
+  function pedirTalonario() {
+    setPidiendoTalonario(
+      filas
+        .filter((f) => seleccion.has(f.idReposicion))
+        .map((f) => ({ idReposicion: f.idReposicion, etiqueta: f.codigo })),
+    )
+  }
+
+  async function imprimir(talonarios: { idReposicion: number; numeroTalonario: string }[]) {
     setPendiente(true)
     try {
-      const res = await costeoReposicionesApi.imprimirRequisiciones([...seleccion])
+      const res = await costeoReposicionesApi.imprimirRequisiciones([...seleccion], talonarios)
+      setPidiendoTalonario(null)
       setFallidas(res.fallidas)
       if (res.reposiciones.length > 0) {
         imprimirRequisiciones(res.reposiciones, usuario?.nombreCompleto ?? '', marca)
@@ -210,12 +223,10 @@ export function TabPorValidar({ onVer }: { onVer: (f: FilaSeguimiento) => void }
     try {
       const items = [...seleccion].map((id) => ({
         idReposicion: id,
-        numeroTalonario: talonarios[id]?.trim() || undefined,
         recibidoPor: recibidos[id]?.trim() || undefined,
       }))
       terminar(await costeoReposicionesApi.entregar(items), 'entregada(s) al solicitante')
       setEntregando(false)
-      setTalonarios({})
       setRecibidos({})
     } catch (e) {
       avisarError(e instanceof ApiError ? e.message : 'No se pudo marcar la entrega')
@@ -245,7 +256,7 @@ export function TabPorValidar({ onVer }: { onVer: (f: FilaSeguimiento) => void }
           : cola?.paso === 6
           ? 'Al autorizar se descuenta el papel del rollo montado ahora en la impresora asignada. Si todavía no tiene sus consumos, queda autorizada y el papel sale cuando el equipo de impresión los asigne.'
           : cola?.estado === 'por_imprimir'
-            ? 'La primera impresión le asigna su número de requisición (RQ) y la deja en bodega. Volver a imprimirla sale como COPIA.'
+            ? 'Al imprimir se pide el número del talonario físico de cada una; con él se le asigna su número de requisición (RQ) y queda en bodega. Volver a imprimirla sale como COPIA.'
             : cola?.estado === 'por_despachar'
               ? 'Cuando la requisición esté lista, marcala y se le avisa a quien la pidió y a su encargado de área: desde ahí el tiempo corre a cargo de ellos. Si la persona ya está en bodega, entregala directo.'
               : cola?.estado === 'por_recoger'
@@ -305,7 +316,7 @@ export function TabPorValidar({ onVer }: { onVer: (f: FilaSeguimiento) => void }
           </Button>
         )}
         {cola?.estado === 'por_imprimir' && (
-          <Button size="sm" disabled={sel === 0 || pendiente} onClick={imprimir}>
+          <Button size="sm" disabled={sel === 0 || pendiente} onClick={pedirTalonario}>
             Imprimir requisiciones ({sel})
           </Button>
         )}
@@ -362,12 +373,22 @@ export function TabPorValidar({ onVer }: { onVer: (f: FilaSeguimiento) => void }
         onConfirmar={devolver}
       />
 
+      <DialogoTalonario
+        items={pidiendoTalonario}
+        titulo={`Imprimir ${pidiendoTalonario?.length ?? 0} requisición(es)`}
+        descripcion="Escribí el número del talonario físico de cada una. Con eso se imprime. Si cerrás esto sin escribirlo, no se imprime nada: podés volver a intentarlo, o anotarlo después con «Talonario» en Reposiciones."
+        textoConfirmar="Imprimir"
+        pendiente={pendiente}
+        onCerrar={() => setPidiendoTalonario(null)}
+        onConfirmar={imprimir}
+      />
+
       <Dialog open={entregando} onOpenChange={(v) => !v && !pendiente && setEntregando(false)}>
         <DialogContent className="max-h-[85svh] max-w-lg overflow-y-auto">
           <DialogHeader>
             <DialogTitle>Marcar {sel} como entregada(s)</DialogTitle>
             <DialogDescription>
-              Quién recogió y el número del talonario físico, si lo usan (los dos son opcionales).
+              Quién recogió, si querés dejarlo anotado (es opcional).
               {cola?.estado === 'por_despachar' && ' Se dejan listas y entregadas en el mismo momento.'}
             </DialogDescription>
           </DialogHeader>
@@ -375,7 +396,7 @@ export function TabPorValidar({ onVer }: { onVer: (f: FilaSeguimiento) => void }
             {filas
               .filter((f) => seleccion.has(f.idReposicion))
               .map((f) => (
-                <div key={f.idReposicion} className="grid grid-cols-[7.5rem_1fr_7rem] items-center gap-2">
+                <div key={f.idReposicion} className="grid grid-cols-[7.5rem_1fr] items-center gap-2">
                   <span className="truncate font-mono text-xs" title={f.codigo}>
                     {f.requisicion ? `RQ-${String(f.requisicion.numero).padStart(6, '0')}` : f.codigo}
                   </span>
@@ -385,13 +406,6 @@ export function TabPorValidar({ onVer }: { onVer: (f: FilaSeguimiento) => void }
                     placeholder="Recibió"
                     maxLength={80}
                     aria-label={`Quién recibió ${f.codigo}`}
-                  />
-                  <Input
-                    value={talonarios[f.idReposicion] ?? ''}
-                    onChange={(e) => setTalonarios((t) => ({ ...t, [f.idReposicion]: e.target.value }))}
-                    placeholder="Nº talonario"
-                    maxLength={30}
-                    aria-label={`Talonario de ${f.codigo}`}
                   />
                 </div>
               ))}

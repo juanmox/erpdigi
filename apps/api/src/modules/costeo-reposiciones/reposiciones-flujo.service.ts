@@ -1037,12 +1037,16 @@ export class ReposicionesFlujoService {
     idUsuario: number,
     idEmpresa: number,
     soloCopias = false,
+    talonarios: { idReposicion: number; numeroTalonario: string }[] = [],
   ) {
     const usuarioNombre = await nombreParaHistorial(this.prisma, idUsuario);
     const unicos = [...new Set(ids)];
     const codigos = await this.codigos(unicos);
     const hechas: number[] = [];
     const fallidas: FallaLote[] = [];
+    const talonarioDe = new Map(
+      talonarios.map((t) => [t.idReposicion, t.numeroTalonario.trim() || null]),
+    );
 
     for (const id of unicos) {
       // Dos personas imprimiendo a la vez pueden calcular el mismo número: el
@@ -1057,6 +1061,7 @@ export class ReposicionesFlujoService {
               usuarioNombre,
               idEmpresa,
               soloCopias,
+              talonarioDe.get(id) ?? null,
             ),
           );
           hechas.push(id);
@@ -1096,6 +1101,7 @@ export class ReposicionesFlujoService {
     usuarioNombre: string,
     idEmpresa: number,
     soloCopias = false,
+    talonario: string | null = null,
   ) {
     const r = await this.bloquear(tx, id, idEmpresa);
     if (r.anuladoEn) throw new ConflictException('La reposición está anulada.');
@@ -1131,6 +1137,7 @@ export class ReposicionesFlujoService {
           impresaEn: ahora,
           impresaPor: idUsuario,
           ultimaImpresionEn: ahora,
+          numeroTalonario: talonario,
         },
       });
       await tx.reposicion.update({
@@ -1145,6 +1152,9 @@ export class ReposicionesFlujoService {
           paso: PASO_IMPRESION,
           desde: r.estadoDesde ?? r.creadoEn,
           ahora,
+          cambios: talonario
+            ? [{ campo: 'Nº talonario', antes: null, despues: talonario }]
+            : undefined,
           idUsuario,
           usuarioNombre,
         },
@@ -1169,6 +1179,72 @@ export class ReposicionesFlujoService {
         usuarioNombre,
       },
     ]);
+  }
+
+  /**
+   * Anota (o corrige) el número del talonario físico de una requisición ya numerada.
+   * Es el respaldo de quien cerró el modal de la impresión sin escribirlo: se puede
+   * hacer en cualquier momento, incluso después de entregada.
+   */
+  async editarTalonario(
+    id: number,
+    numeroTalonario: string,
+    idUsuario: number,
+    idEmpresa: number,
+  ) {
+    const talonario = numeroTalonario.trim();
+    if (!talonario)
+      throw new BadRequestException('Escribí el número del talonario.');
+    const usuarioNombre = await nombreParaHistorial(this.prisma, idUsuario);
+    const cambio = await this.prisma.$transaction(async (tx) => {
+      const r = await this.bloquear(tx, id, idEmpresa);
+      if (r.anuladoEn)
+        throw new ConflictException('La reposición está anulada.');
+      const req = await tx.requisicionReposicion.findUnique({
+        where: { idReposicion: id },
+      });
+      if (!req)
+        throw new ConflictException(
+          'Todavía no tiene requisición: el talonario se anota al imprimirla.',
+        );
+      if (req.numeroTalonario === talonario) return null;
+      await tx.requisicionReposicion.update({
+        where: { idReposicion: id },
+        data: { numeroTalonario: talonario },
+      });
+      const ahora = new Date();
+      await crearEventosReposicion(tx, [
+        {
+          idEmpresa,
+          idReposicion: id,
+          accion: 'EDITAR',
+          paso: PASO_IMPRESION,
+          desde: ahora,
+          ahora,
+          cambios: [
+            {
+              campo: 'Nº talonario',
+              antes: req.numeroTalonario,
+              despues: talonario,
+            },
+          ],
+          idUsuario,
+          usuarioNombre,
+        },
+      ]);
+      return { antes: req.numeroTalonario, despues: talonario };
+    });
+    if (cambio)
+      await this.auditoria.registrar({
+        idUsuario,
+        entidad: 'costeo.reposicion',
+        idEntidad: String(id),
+        accion: 'UPDATE',
+        datosNuevos: {
+          talonario: `${cambio.antes ?? '—'} → ${cambio.despues}`,
+        },
+      });
+    return { numeroTalonario: talonario, modificado: cambio !== null };
   }
 
   /** Las reposiciones con su requisición y la cadena de validaciones, para imprimir. */
@@ -1334,14 +1410,12 @@ export class ReposicionesFlujoService {
             );
             desde = ahora;
           }
-          const talonario = item.numeroTalonario?.trim() || null;
           const recibidoPor = item.recibidoPor?.trim() || null;
           await tx.requisicionReposicion.update({
             where: { idReposicion: id },
             data: {
               despachadaEn: ahora,
               despachadaPor: idUsuario,
-              numeroTalonario: talonario,
               recibidoPor,
             },
           });
@@ -1350,12 +1424,6 @@ export class ReposicionesFlujoService {
             data: { estado: 'DESPACHADA', estadoDesde: ahora },
           });
           const cambios: CambioReposicion[] = [];
-          if (talonario)
-            cambios.push({
-              campo: 'Nº talonario',
-              antes: null,
-              despues: talonario,
-            });
           if (recibidoPor)
             cambios.push({
               campo: 'Recibido por',

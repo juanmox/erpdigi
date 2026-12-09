@@ -173,18 +173,24 @@ export const costeoReposicionesApi = {
       method: 'POST',
       body: JSON.stringify({ ids, paso, motivo }),
     }),
-  imprimirRequisiciones: (ids: number[]) =>
+  imprimirRequisiciones: (ids: number[], talonarios?: { idReposicion: number; numeroTalonario: string }[]) =>
     apiFetch<{ reposiciones: ReposicionParaImprimir[]; fallidas: FallaLote[] }>(
       '/costeo/reposiciones/requisiciones/imprimir',
-      { method: 'POST', body: JSON.stringify({ ids }) },
+      { method: 'POST', body: JSON.stringify({ ids, ...(talonarios?.length ? { talonarios } : {}) }) },
     ),
+  // Anotar o corregir el talonario de una requisición ya numerada (quien imprime, o un administrador).
+  editarTalonario: (idReposicion: number, numeroTalonario: string) =>
+    apiFetch<{ numeroTalonario: string; modificado: boolean }>(`/costeo/reposiciones/${idReposicion}/talonario`, {
+      method: 'PATCH',
+      body: JSON.stringify({ numeroTalonario }),
+    }),
   // Bodega: dejar lista la requisición (avisa a quien la pidió) y marcar la entrega.
   preparar: (ids: number[]) =>
     apiFetch<ResultadoLote>('/costeo/reposiciones/requisiciones/preparar', {
       method: 'POST',
       body: JSON.stringify({ ids }),
     }),
-  entregar: (items: { idReposicion: number; numeroTalonario?: string; recibidoPor?: string }[]) =>
+  entregar: (items: { idReposicion: number; recibidoPor?: string }[]) =>
     apiFetch<ResultadoLote>('/costeo/reposiciones/requisiciones/entregar', {
       method: 'POST',
       body: JSON.stringify({ items }),
