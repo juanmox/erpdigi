@@ -35,12 +35,19 @@ export interface PrendaBody {
   cantidad: number
 }
 
-/** Un defecto con su departamento, responsable y prendas. El consumo lo asigna impresión. */
+/**
+ * Un defecto con su departamento, responsable y prendas. El consumo (impresora, tela,
+ * yardas) solo viaja en la ruta "sin validaciones": con validaciones lo asigna impresión.
+ */
 export interface DefectoBody {
   idDefecto: number
   idDepartamento: number
   idEmpleado?: number
   prendas?: PrendaBody[]
+  idImpresora?: number
+  idInsumoTela?: number
+  yardasPapel?: number
+  yardasTela?: number
 }
 
 /** Prioridades de despacho tal como las lista la hoja FR-RE-0002. */
@@ -63,6 +70,11 @@ export interface CrearReposicionBody {
   fecha: string
   codigoOp: string
   tipo?: TipoReposicion
+  /**
+   * true = se autoriza al registrar (con consumos, descuenta papel y copia a Sheets);
+   * false = pasa por las validaciones. Solo con `costeo.reposicion.sin_validacion`.
+   */
+  sinValidacion?: boolean
   defectos: DefectoBody[]
   bodegaSac?: string
   /** Planta de origen. Obligatoria si la empresa tiene áreas; el servidor lo exige. */
@@ -138,6 +150,12 @@ export const costeoReposicionesApi = {
       method: 'POST',
       body: JSON.stringify({ items }),
     }),
+  // Se registró con validaciones pero debía ir sin ellas: descuenta y copia a Sheets en el acto.
+  pasarSinValidacion: (idReposicion: number, body: { motivo: string; defectos?: ConsumoDefectoBody[] }) =>
+    apiFetch<{ idReposicion: number; descontada: boolean }>(
+      `/costeo/reposiciones/${idReposicion}/pasar-sin-validacion`,
+      { method: 'POST', body: JSON.stringify(body) },
+    ),
   // Modo transitorio sin validaciones.
   configuracion: () => apiFetch<ConfiguracionReposiciones>('/costeo/reposiciones/configuracion'),
   configurar: (sinValidacion: boolean) =>

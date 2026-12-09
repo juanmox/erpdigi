@@ -1469,7 +1469,7 @@ empresa y se perdía el formulario. Se volvió visible desde que el refresh func
 - Visto en los logs: algunas escrituras a Google Sheets fallan (11 entre el 15/10 y el 03/12, casi todas en "Datos") y
   **no se reintentan**: pendiente de decidir un reintento.
 
-## Reposiciones: consumos por defecto y copia a la hoja FR-RE-0002 (2026-12-07)
+## Reposiciones: consumos por defecto y copia a la hoja FR-RE-0002 (2026-12-07, desplegado el 2026-12-08)
 - **Quien crea ya no pone tela ni yardas.** El equipo de impresión carga **impresora, tela, yardas de papel y de tela
   por cada defecto** (`POST /costeo/reposiciones/asignar-consumo`, reemplaza a `asignar-impresora`; mismo permiso
   `costeo.reposicion.asignar_impresora`; diálogo `seguimiento/dialogo-consumo.tsx`). La cabecera guarda el resumen
@@ -1500,8 +1500,44 @@ empresa y se perdía el formulario. Se volvió visible desde que el refresh func
   original. Sin fecha de exportación, la fórmula de la columna A (estado) queda vacía.
 - Fecha de exportación, prioridad y solicitante **solo van a FR-RE-0002**: "Registro" (17 columnas, A..Q) y "Datos"
   no cambian (hay spec).
-- ⚠️ **Antes de desplegar**: definir la variable en el `.env` del servidor; cargar las equivalencias; correr el seed; dejar de teclear DT1 a
-  mano en la hoja; todos recargan la página (cambió el contrato del formulario).
+- ✅ **Desplegado el 2026-12-08 02:35 (`5ad5c8a`), sin MES.** Respaldo de `core`, `costeo` y `analitica` en
+  `~/backups/repos-hoja-antes-20261208-023400.sql` (y del `.env` en `env-api-antes-…`). Sin actividad en los 30 min previos;
+  **la API no respondió 1.2 s** y la web no falló. Migración, seed (solo Preconfección y el nombre del rol), 82
+  equivalencias cargadas tal como estaban propuestas y `GOOGLE_SHEETS_ID_SOLICITUDES` apuntando a la hoja **real**.
+  Asignan consumos: edson, gabriela y marjorie. Al desplegar había 8 DT2 esperando impresora.
+- Pendiente de personas: dejar de teclear DT1 en la hoja; cambiar los encabezados U1/V1/W1; recargar el ERP (F5);
+  revisar las filas "Revisar" del Excel de equivalencias (se recargan con el script, sin desplegar) y vigilar la primera
+  fila DT1 real en FR-RE-0002.
+
+## Reposiciones: la ruta (con o sin validaciones) se elige en cada reposición (2026-12-08, SOLO LOCAL, sin commitear)
+El mismo día del arranque en producción se vio que la ruta dependía del USUARIO (permiso `costeo.reposicion.sin_validacion`): para
+alternar, la gente tenía dos usuarios (`marjoriesv`, `edsonsv`) y Marjorie registró 8 con validación que debían ir sin ella
+(se anularon como "Duplicado" y se recapturaron). **No hay regla fija: decide quien captura, caso por caso.**
+- **Un usuario por persona.** Con el permiso (rol aditivo `REPOSICION_SIN_VALIDACION`, se da desde /usuarios o /roles) el formulario
+  muestra dos botones, "Con validaciones" / "Sin validaciones", **sin valor por defecto** (rojo si falta) y que se conservan tras
+  "Registrar y capturar otra". `CrearReposicionDto.sinValidacion`: `true` sin permiso → 403; sin el campo (pestaña vieja) queda lo
+  de antes. El modo transitorio de la empresa sigue mandando y no muestra la elección. ADMIN no trae el permiso a propósito.
+- **Sin validaciones**: los consumos (impresora, tela, yardas de papel y tela por defecto) se capturan **en el formulario**
+  (`components/campos-consumo.tsx`, compartido con el diálogo de Seguimiento) y `crear()` hace TODO en una transacción: crea,
+  escribe los consumos (`flujo.escribirConsumos`, extraído de `asignarUna`), autoriza (`autorizarEnTx`, `HISTORICA`) y descuenta del
+  rollo montado AHORA. **Si una impresora no tiene rollo: 409 `SIN_ROLLO_MONTADO` y no se registra nada** (el formulario conserva lo
+  escrito y marca la impresora). Recién confirmada se espeja a Sheets (Registro, Datos y FR-RE-0002). MATERIALES sin validación: sin papel.
+  Estas ya no caen en "Por asignar impresora". Consumos mandados con validaciones → 400.
+- **Con validaciones**: el consumo lo asigna impresión como siempre y el papel sale **solo al autorizar (paso 6)**; verificado que asignar
+  el consumo antes NO crea `consumo_papel`. Seguimiento lo dice ("Consumo listo · se descuenta al autorizar",
+  `consumoListoEnValidacion`) para que nadie crea que ya descontó.
+- **Corregir la ruta sin anular — solo con → sin**: acción "Pasar a sin validaciones" (`POST /costeo/reposiciones/:id/pasar-sin-validacion`,
+  `flujo.pasarASinValidacion`, quien tenga `sin_validacion` o `editar`; motivo obligatorio, consumos con los mismos controles; si falta rollo
+  no cambia nada; queda en la línea de tiempo con el motivo). **Sin → con NO existe**: el papel ya salió y lo escrito en Sheets no se
+  deshace (el espejo solo agrega); un error en ese sentido se corrige anulando (el papel vuelve al rollo y la fila de Sheets se limpia a mano).
+- Sin migración ni seed: se reutilizan los eventos `SIN_VALIDACION`/`ASIGNAR_IMPRESORA`. Probado en instancia aislada (hojas falsas) con
+  usuarios desechables borrados por id: 33 comprobaciones de API (incluida una sola escritura a Sheets por reposición descontada y ninguna
+  en las rechazadas ni en las con validación) y el formulario y Seguimiento en navegador a 1500/820/390 px con consola limpia.
+- ⚠️ Quien usa la ruta "sin validaciones" necesita `costeo.rollo.ver` (lista de impresoras con rollo) y `costeo.reposicion.ver` (telas): ya
+  los trae su rol de creación (`OPERADOR_TRANSFERENCIA`); el rol aditivo `REPOSICION_SIN_VALIDACION` por sí solo NO los trae.
+- **Al desplegar**: sin migración, sin seed y sin volver a entrar; las pestañas abiertas siguen como hoy hasta el F5. Después: dar
+  `REPOSICION_SIN_VALIDACION` a marjorie, gabriela y quien corresponda, y **desactivar (no borrar)** `marjoriesv`/`edsonsv` tras revisar que
+  no tengan devueltas pendientes.
 
 ## Insumos pasan a Inventario, con el costo aparte (2026-11-26, SOLO LOCAL, sin commitear)
 Un bodeguero quería dar de alta 4 insumos y para eso había que darle acceso a Recetas, donde hay costos y

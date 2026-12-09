@@ -3,6 +3,7 @@ import {
   ArrayMaxSize,
   ArrayMinSize,
   IsArray,
+  IsBoolean,
   IsDateString,
   IsIn,
   IsInt,
@@ -73,8 +74,11 @@ export class PrendaReposicionDto {
 /**
  * Un DEFECTO de la reposición, con su departamento, responsable y prendas.
  *
- * ⚠️ NO lleva tela, yardas ni impresora: eso lo asigna el equipo de impresión después
- * (POST asignar-consumo), que es quien monta y sabe cuánto se gastó.
+ * Impresora, tela y yardas SOLO viajan al registrar SIN validaciones, donde quien registra
+ * los captura en el mismo formulario y el papel sale del rollo en ese acto. Con
+ * validaciones no se mandan: los asigna el equipo de impresión después
+ * (POST asignar-consumo), que es quien monta y sabe cuánto se gastó. El servidor rechaza
+ * (400) los consumos que llegan por la ruta con validaciones.
  *
  * En una reposición de MATERIALES las prendas son OPCIONALES: reponer una etiqueta no
  * implica reemplazar la prenda. En REIMPRESION, si la orden tiene ítems, cada defecto
@@ -93,6 +97,29 @@ export class DefectoReposicionDto {
   @Type(() => Number)
   @IsInt()
   idEmpleado?: number;
+
+  /** Obligatoria si el defecto gastó papel (la valida el servicio). */
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  idImpresora?: number;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  idInsumoTela?: number;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber()
+  @Min(0)
+  yardasPapel?: number;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber()
+  @Min(0)
+  yardasTela?: number;
 
   /** Tope de 50, defensivo: una requisición real lleva unas pocas. */
   @IsOptional()
@@ -191,4 +218,16 @@ export class CrearReposicionDto {
   @IsOptional()
   @IsString()
   comentario?: string;
+
+  /**
+   * La ruta que eligió quien registra: `true` = SIN validaciones (el papel sale del rollo y
+   * se copia a Sheets al registrar, con los consumos de cada defecto); `false` = con
+   * validaciones. Solo la puede pedir `true` quien tenga `costeo.reposicion.sin_validacion`
+   * (403 si no). Sin este campo (una pestaña con la versión anterior) se mantiene el
+   * comportamiento previo: quien tiene el permiso registra sin validaciones y el consumo
+   * lo asigna impresión después.
+   */
+  @IsOptional()
+  @IsBoolean()
+  sinValidacion?: boolean;
 }

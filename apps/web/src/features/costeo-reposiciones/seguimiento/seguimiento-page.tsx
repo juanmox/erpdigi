@@ -1,10 +1,11 @@
-import { useQueryClient } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { Button } from '@/components/ui/button'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useMarcaEmpresa } from '@/app/marca-empresa'
 import { useAuth } from '@/features/auth/auth-context'
+import { costeoRollosApi } from '@/features/costeo-rollos/api'
 import { ApiError } from '@/lib/api'
 import { avisarError, avisarExito } from '@/lib/avisos'
 import { costeoReposicionesApi } from '../api'
@@ -15,6 +16,7 @@ import { AvisoModoSinValidacion, InterruptorModoSinValidacion } from '../compone
 import { PERMISO_ASIGNAR_IMPRESORA, PERMISO_PASO } from '../flujo'
 import { imprimirReposicion, imprimirRequisiciones } from '../imprimir'
 import type { FilaSeguimiento, Reposicion } from '../types'
+import { DialogoConsumo } from './dialogo-consumo'
 import { ModalDetalleReposicion } from './modal-detalle'
 import { TabPorValidar } from './tab-por-validar'
 import { TabReposiciones } from './tab-reposiciones'
@@ -34,6 +36,14 @@ export function SeguimientoReposicionesPage() {
   const [detalle, setDetalle] = useState<FilaSeguimiento | null>(null)
   const [anular, setAnular] = useState<FilaSeguimiento | null>(null)
   const [editar, setEditar] = useState<FilaSeguimiento | null>(null)
+  // La reposición que se está pasando de "con validaciones" a "sin validaciones".
+  const [sinValidar, setSinValidar] = useState<FilaSeguimiento | null>(null)
+  // Qué impresoras tienen rollo ahora: el papel sale en el acto al pasarla de ruta.
+  const { data: panelRollos } = useQuery({
+    queryKey: ['costeo-rollos', 'panel'],
+    queryFn: () => costeoRollosApi.panel(),
+    enabled: !!sinValidar && tienePermiso('costeo.rollo.ver'),
+  })
 
   const validaAlgo =
     Object.values(PERMISO_PASO).some(tienePermiso) ||
@@ -80,6 +90,11 @@ export function SeguimientoReposicionesPage() {
       {f.acciones.autorizarDirecto && (
         <Button size="sm" variant="outline" onClick={() => autorizarSinValidacion(f)}>
           Autorizar sin validación
+        </Button>
+      )}
+      {f.acciones.pasarSinValidacion && (
+        <Button size="sm" variant="outline" onClick={() => setSinValidar(f)}>
+          Pasar a sin validaciones
         </Button>
       )}
       {f.acciones.corregir && (
@@ -140,6 +155,9 @@ export function SeguimientoReposicionesPage() {
 
       <ModalDetalleReposicion fila={detalle} onCerrar={() => setDetalle(null)} />
       <ModalEditarDatos fila={editar} onCerrar={() => setEditar(null)} onGuardada={() => qc.invalidateQueries({ queryKey: ['costeo-reposiciones'] })} />
+      {sinValidar && (
+        <DialogoConsumo filas={[sinValidar]} panelRollos={panelRollos} modo="sinValidacion" onCerrar={() => setSinValidar(null)} />
+      )}
       <ModalAnular
         // El modal solo usa el id y el código.
         reposicion={anular ? ({ idReposicion: anular.idReposicion, codigoRepo: anular.codigo } as Reposicion) : null}

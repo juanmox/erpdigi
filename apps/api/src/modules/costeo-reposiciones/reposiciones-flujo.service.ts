@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   ConflictException,
   ForbiddenException,
   HttpException,
@@ -17,6 +18,7 @@ import {
   ConsumoDefectoDto,
   DevolverReposicionesDto,
   EntregarRequisicionesDto,
+  PasarSinValidacionDto,
   ValidarReposicionesDto,
 } from './dto/flujo-reposicion.dto';
 import {
@@ -31,6 +33,7 @@ import {
   PASO_ENTREGA,
   PASO_IMPRESION,
   PASO_PREPARACION,
+  PERMISO_SIN_VALIDACION,
   permisoDelPaso,
 } from './flujo';
 import { espejarReposicionEnSheets } from './reposiciones-espejo';
@@ -410,6 +413,12 @@ export class ReposicionesFlujoService {
       idUsuario: number;
       ahora: Date;
       estadoFinal: 'POR_IMPRIMIR' | 'HISTORICA';
+      /**
+       * Registrar sin validaciones con los consumos ya capturados: si una impresora no
+       * tiene rollo montado se LANZA (`SIN_ROLLO_MONTADO`) en vez de dejar el papel
+       * pendiente, y quien llama está en una transacción, así que no se registra nada.
+       */
+      exigirRollo?: boolean;
     },
   ): Promise<{
     descontada: boolean;
@@ -437,6 +446,13 @@ export class ReposicionesFlujoService {
           datos.idMontajeRollo = d.idMontajeRollo;
           datos.idTipoPapel = d.idTipoPapel;
           datos.descuentoPendiente = false;
+          cambios.push({
+            campo: 'Papel',
+            antes: null,
+            despues: `Descontado del rollo ${d.nrollo}`,
+          });
+        } else if (o.exigirRollo) {
+          throw await this.errorSinRollo(tx, d.idImpresora);
         } else {
           datos.descuentoPendiente = true;
           const imp = await tx.impresora.findUnique({
@@ -550,6 +566,111 @@ export class ReposicionesFlujoService {
     return { hechas: hechas.length, idsHechas: hechas, fallidas };
   }
 
+  /**
+   * Pasa a SIN validaciones una reposición que se registró CON validaciones y todavía
+   * está en el flujo (se eligió mal la ruta al registrarla). En vez de anularla y
+   * capturarla de nuevo: se autoriza ya mismo, con los consumos que se indican, y el
+   * papel sale del rollo y se copia a Sheets en ese acto.
+   *
+   * Es la mitad de "elegir la ruta" que sí se puede deshacer. El otro sentido (de sin
+   * validaciones a con validaciones) NO existe: el papel ya salió del rollo y lo
+   * escrito en Sheets no se puede retirar (las anulaciones no se reflejan allá).
+   *
+   * Lo pueden hacer quienes eligen la ruta (`costeo.reposicion.sin_validacion`) y los
+   * administradores (`costeo.reposicion.editar`). Con motivo obligatorio. Si una
+   * impresora no tiene rollo montado se rechaza y no cambia nada.
+   */
+  async pasarASinValidacion(
+    id: number,
+    dto: PasarSinValidacionDto,
+    usuario: { sub: number; permisos: string[] },
+    idEmpresa: number,
+  ) {
+    if (
+      !usuario.permisos.includes(PERMISO_SIN_VALIDACION) &&
+      !usuario.permisos.includes('costeo.reposicion.editar')
+    )
+      throw new ForbiddenException(
+        'No tenés permiso para pasar una reposición a sin validaciones.',
+      );
+    const usuarioNombre = await nombreParaHistorial(this.prisma, usuario.sub);
+    const motivo = dto.motivo.trim();
+
+    const aut = await this.prisma.$transaction(
+      async (tx) => {
+        const r = await this.bloquear(tx, id, idEmpresa);
+        if (r.anuladoEn)
+          throw new ConflictException('La reposición está anulada.');
+        if (r.estado === 'DEVUELTA')
+          throw new ConflictException(
+            'Está devuelta: corregila primero y después se pasa a sin validaciones.',
+          );
+        if (r.estado !== 'EN_VALIDACION')
+          throw new ConflictException('Ya no está esperando validación.');
+
+        const ahora = new Date();
+        const cambios: CambioReposicion[] = [];
+        let actual: typeof r = r;
+        if (r.tipo === 'REIMPRESION') {
+          if (!dto.defectos || dto.defectos.length === 0)
+            throw new BadRequestException(
+              'Faltan los consumos de cada defecto: impresora, tela y yardas.',
+            );
+          const c = await this.escribirConsumos(tx, id, dto.defectos);
+          cambios.push(...c.cambios);
+          actual = {
+            ...r,
+            ...(await tx.reposicion.update({
+              where: { idReposicion: id },
+              data: {
+                ...c.cabecera,
+                consumoAsignadoEn: ahora,
+                consumoAsignadoPor: usuario.sub,
+              },
+            })),
+          };
+        } else if (dto.defectos && dto.defectos.length > 0) {
+          throw new BadRequestException(
+            'Una reposición de materiales no lleva papel ni tela.',
+          );
+        }
+
+        const resultado = await this.autorizarEnTx(tx, actual, {
+          idUsuario: usuario.sub,
+          ahora,
+          estadoFinal: 'HISTORICA',
+          exigirRollo: true,
+        });
+        await crearEventosReposicion(tx, [
+          {
+            idEmpresa,
+            idReposicion: id,
+            accion: 'SIN_VALIDACION',
+            paso: PASO_AUTORIZACION,
+            desde: r.estadoDesde ?? r.creadoEn,
+            ahora,
+            motivo: `Pasada a sin validaciones: ${motivo}`,
+            cambios: [...cambios, ...resultado.cambios],
+            idUsuario: usuario.sub,
+            usuarioNombre,
+          },
+        ]);
+        return resultado;
+      },
+      { timeout: 20_000 },
+    );
+
+    await this.auditoria.registrar({
+      idUsuario: usuario.sub,
+      entidad: 'costeo.reposicion',
+      idEntidad: String(id),
+      accion: 'UPDATE',
+      datosNuevos: { pasadaASinValidacion: true, motivo },
+    });
+    if (aut.descontada) void this.espejar([id], idEmpresa);
+    return { idReposicion: id, descontada: aut.descontada };
+  }
+
   // ── Asignar el consumo (equipo de impresión) ──────────────────────────
 
   /**
@@ -619,29 +740,25 @@ export class ReposicionesFlujoService {
     return { hechas: hechas.length, idsHechas: hechas, fallidas };
   }
 
-  /** Devuelve true si además descontó el papel del rollo. */
-  private async asignarUna(
+  /**
+   * Valida y escribe el consumo de CADA defecto de una reposición: impresora, tela y
+   * yardas. Lo comparten la asignación del equipo de impresión (`asignarUna`) y el
+   * registro sin validaciones, donde la persona lo captura en el propio formulario.
+   *
+   * No toca la cabecera ni el estado: devuelve lo que la cabecera debe guardar y los
+   * cambios para la línea de tiempo. Si algo no cuadra lanza, y quien llama está dentro
+   * de una transacción, así que no queda nada a medias.
+   */
+  async escribirConsumos(
     tx: TxCliente,
-    id: number,
+    idReposicion: number,
     consumos: ConsumoDefectoDto[],
-    idUsuario: number,
-    usuarioNombre: string,
-    idEmpresa: number,
-  ): Promise<boolean> {
-    const r = await this.bloquear(tx, id, idEmpresa);
-    if (r.anuladoEn) throw new ConflictException('La reposición está anulada.');
-    if (r.tipo !== 'REIMPRESION')
-      throw new ConflictException(
-        'Una reposición de materiales no lleva papel ni tela.',
-      );
-    const autorizada = (ESTADOS_AUTORIZADOS as string[]).includes(r.estado);
-    if (r.idMontajeRollo != null || (autorizada && !r.descuentoPendiente))
-      throw new ConflictException(
-        'El papel de esta reposición ya salió del rollo: para cambiar el consumo hay que anularla y registrarla de nuevo.',
-      );
-
+  ): Promise<{
+    cabecera: ReturnType<typeof cabeceraDeConsumo>;
+    cambios: CambioReposicion[];
+  }> {
     const defectos = await tx.reposicionDefecto.findMany({
-      where: { idReposicion: id },
+      where: { idReposicion },
       orderBy: { orden: 'asc' },
       include: {
         impresora: { select: { codigo: true } },
@@ -727,12 +844,38 @@ export class ReposicionesFlujoService {
         },
       });
 
-    const ahora = new Date();
     const cambios: CambioReposicion[] = nuevos.map((n, i) => ({
       campo: `Defecto ${i + 1}`,
       antes: n.antes,
       despues: n.despues,
     }));
+    return { cabecera, cambios };
+  }
+
+  /** Devuelve true si además descontó el papel del rollo. */
+  private async asignarUna(
+    tx: TxCliente,
+    id: number,
+    consumos: ConsumoDefectoDto[],
+    idUsuario: number,
+    usuarioNombre: string,
+    idEmpresa: number,
+  ): Promise<boolean> {
+    const r = await this.bloquear(tx, id, idEmpresa);
+    if (r.anuladoEn) throw new ConflictException('La reposición está anulada.');
+    if (r.tipo !== 'REIMPRESION')
+      throw new ConflictException(
+        'Una reposición de materiales no lleva papel ni tela.',
+      );
+    const autorizada = (ESTADOS_AUTORIZADOS as string[]).includes(r.estado);
+    if (r.idMontajeRollo != null || (autorizada && !r.descuentoPendiente))
+      throw new ConflictException(
+        'El papel de esta reposición ya salió del rollo: para cambiar el consumo hay que anularla y registrarla de nuevo.',
+      );
+
+    const { cabecera, cambios } = await this.escribirConsumos(tx, id, consumos);
+
+    const ahora = new Date();
     const datos: Prisma.ReposicionUncheckedUpdateInput = {
       ...cabecera,
       consumoAsignadoEn: ahora,

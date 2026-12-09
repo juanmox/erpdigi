@@ -273,6 +273,8 @@ export interface FilaSeguimiento {
   }[]
   /** Reimpresión a la que impresión todavía no le puso impresora, tela y yardas. */
   faltaConsumo: boolean
+  /** Impresión ya cargó el consumo; el papel sale del rollo recién al autorizar (paso 6). */
+  consumoListoEnValidacion: boolean
   /** `yyyy-mm-dd`. */
   fechaExportacion: string | null
   prioridadDespacho: string | null
@@ -324,6 +326,8 @@ export interface FilaSeguimiento {
     autorizarDirecto: boolean
     /** El equipo de impresión puede asignar (o reasignar) la impresora. */
     asignarImpresora: boolean
+    /** Con validaciones por error: pasarla a sin validaciones (descuenta y copia a Sheets). */
+    pasarSinValidacion: boolean
     anular: boolean
     /** Corregir datos que no mueven papel (administradores). */
     editar: boolean

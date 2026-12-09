@@ -29,6 +29,7 @@ import {
   DevolverReposicionesDto,
   EntregarRequisicionesDto,
   ImprimirRequisicionesDto,
+  PasarSinValidacionDto,
   PrepararRequisicionesDto,
   ValidarReposicionesDto,
 } from './dto/flujo-reposicion.dto';
@@ -429,6 +430,20 @@ export class CosteoReposicionesController {
     @EmpresaActual() idEmpresa: number,
   ) {
     return this.service.editarDatos(id, dto, usuario.sub, idEmpresa);
+  }
+
+  // Pasar a sin validaciones lo que se registró con validaciones por error de ruta. Puede
+  // hacerlo quien tiene `sin_validacion` o `editar`: son permisos alternativos (el
+  // decorador exige TODOS los que lista), así que los verifica el servicio.
+  @RequirePermissions('costeo.reposicion.ver')
+  @Post(':id/pasar-sin-validacion')
+  pasarSinValidacion(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() dto: PasarSinValidacionDto,
+    @CurrentUser() usuario: JwtPayload,
+    @EmpresaActual() idEmpresa: number,
+  ) {
+    return this.flujo.pasarASinValidacion(id, dto, usuario, idEmpresa);
   }
 
   @RequirePermissions('costeo.reposicion.anular')

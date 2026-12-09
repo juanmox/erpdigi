@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -31,6 +32,18 @@ import {
 import { INCLUDE_REPOSICION } from './reposiciones-include';
 
 type TxCliente = Parameters<Parameters<PrismaService['$transaction']>[0]>[0];
+
+/** ¿El defecto del formulario trae algún dato de consumo (impresora, tela o yardas)? */
+const tieneConsumo = (d: {
+  idImpresora?: number;
+  idInsumoTela?: number;
+  yardasPapel?: number;
+  yardasTela?: number;
+}) =>
+  d.idImpresora != null ||
+  d.idInsumoTela != null ||
+  d.yardasPapel != null ||
+  d.yardasTela != null;
 
 /** Un defecto del formulario ya validado, con sus prendas resueltas a ítem+producto. */
 interface DefectoValidado {
@@ -645,10 +658,16 @@ export class CosteoReposicionesService {
    * formato de siempre) y se espeja a Sheets. Es un interruptor para la
    * capacitación de quienes validan, no un reemplazo del flujo.
    *
-   * EXCEPCIÓN POR PERSONA (2026-11-25): quien tenga `costeo.reposicion.sin_validacion`
-   * sigue ese mismo camino aunque el interruptor de la empresa esté apagado. Las dos
-   * rutas conviven: la mayoría con validaciones, algunas personas solo con el
-   * formulario. Esas reposiciones nacen HISTORICA, o sea sin corte ni semáforo.
+   * RUTA ELEGIDA POR REPOSICIÓN (2026-12-08): quien tenga `costeo.reposicion.sin_validacion`
+   * decide, en cada una, si va con o sin validaciones (`dto.sinValidacion`; no hay regla fija).
+   * Sin permiso pidiendo `true` es 403. Sin el campo (pestaña de la versión anterior) queda lo
+   * de antes: el permiso implica sin validaciones.
+   *
+   * SIN validaciones y con el campo explícito, una reimpresión captura el consumo de cada defecto
+   * (impresora, tela, yardas) en el formulario y se autoriza descontando el papel del rollo
+   * montado AHORA, todo en una transacción: si una impresora no tiene rollo (409) no se registra
+   * nada. Recién confirmada se copia a Sheets. CON validaciones el consumo lo asigna impresión y
+   * el papel sale al autorizar (paso 6), nunca antes.
    *
    * Las que sí entran al flujo se asignan, ya mismo, a su CORTE (el primer horario
    * configurado posterior a este instante). Queda congelado: cambiar los horarios
@@ -660,9 +679,16 @@ export class CosteoReposicionesService {
     idEmpresa: number,
     permisos: string[] = [],
   ) {
-    const sinValidacion =
-      permisos.includes(PERMISO_SIN_VALIDACION) ||
-      (await this.flujo.modoSinValidacion(idEmpresa));
+    const modoEmpresa = await this.flujo.modoSinValidacion(idEmpresa);
+    const tienePermiso = permisos.includes(PERMISO_SIN_VALIDACION);
+    if (dto.sinValidacion === true && !modoEmpresa && !tienePermiso)
+      throw new ForbiddenException(
+        'No tenés permiso para registrar sin validaciones.',
+      );
+    // La ruta: el modo transitorio de la empresa manda; si no, la que eligió la persona.
+    // Sin elección (pestaña con la versión anterior) queda lo de antes: quien tiene el
+    // permiso registra sin validaciones.
+    const sinValidacion = modoEmpresa || (dto.sinValidacion ?? tienePermiso);
     const orden = await this.resolverOrden(
       dto.codigoOp,
       idEmpresa,
@@ -675,76 +701,141 @@ export class CosteoReposicionesService {
       idUsuarioActor,
     );
 
-    // Al registrar todavía no hay consumo, así que nada sale del rollo ni va a Sheets:
-    // eso pasa cuando el equipo de impresión lo asigna.
-    const idReposicion = await this.prisma.$transaction(async (tx) => {
-      // MAX+1 calculado dentro de la misma transacción — el UNIQUE
-      // (id_orden_produccion, numero_repo) es la garantía real ante
-      // concurrencia, esto solo evita colisiones en el caso común.
-      const agg = await tx.reposicion.aggregate({
-        where: { idOrdenProduccion: orden.idOrdenProduccion },
-        _max: { numeroRepo: true },
+    // Sin validaciones y con la ruta elegida en el formulario, quien registra captura
+    // también el consumo de cada defecto y el papel sale del rollo EN ESTE ACTO. Con
+    // validaciones el consumo lo asigna impresión, y el papel sale al autorizar (paso 6).
+    const capturaConsumos =
+      sinValidacion && dto.sinValidacion === true && v.tipo === 'REIMPRESION';
+    if (!capturaConsumos && dto.defectos.some(tieneConsumo))
+      throw new BadRequestException(
+        'Los consumos solo se capturan al registrar una reimpresión sin validaciones; con validaciones los asigna el equipo de impresión.',
+      );
+    if (capturaConsumos)
+      dto.defectos.forEach((d, i) => {
+        const falta = [
+          d.idInsumoTela == null && 'la tela',
+          d.yardasPapel == null && 'las yardas de papel',
+          d.yardasTela == null && 'las yardas de tela',
+        ].filter((x): x is string => !!x);
+        if (falta.length > 0)
+          throw new BadRequestException(
+            `Defecto ${i + 1}: falta ${falta.join(', ')}.`,
+          );
       });
-      const numeroRepo = (agg._max.numeroRepo ?? 0) + 1;
-      const ahora = new Date();
-      // Sin validaciones nace HISTORICA: no pasa por cortes.
-      const corteEn = sinValidacion
-        ? null
-        : await this.config.corteParaCreacion(idEmpresa, ahora, tx);
 
-      const reposicion = await tx.reposicion.create({
-        data: {
-          ...this.camposFormulario(dto, v, area),
-          idOrdenProduccion: orden.idOrdenProduccion,
-          numeroRepo,
-          creadoPor: idUsuarioActor,
-          creadoEn: ahora,
-          estado: 'EN_VALIDACION',
-          pasoPendiente: 2,
-          estadoDesde: ahora,
-          corteEn,
-        },
-      });
-      await this.escribirLineas(tx, reposicion.idReposicion, v);
-      await crearEventosReposicion(tx, [
-        {
-          idEmpresa,
-          idReposicion: reposicion.idReposicion,
-          accion: 'CREAR',
-          paso: 1,
-          desde: ahora,
-          ahora,
-          idUsuario: idUsuarioActor,
-          usuarioNombre,
-        },
-      ]);
-      if (sinValidacion) {
-        // Sin consumo todavía (lo asigna el equipo de impresión): se autoriza pero el
-        // papel queda pendiente de descontar hasta que se asigne.
-        const aut = await this.flujo.autorizarEnTx(tx, reposicion, {
-          idUsuario: idUsuarioActor,
-          ahora,
-          estadoFinal: 'HISTORICA',
+    // Todo en UNA transacción: si falta rollo o un consumo no cuadra, no se registra nada.
+    const { idReposicion, descontada } = await this.prisma.$transaction(
+      async (tx) => {
+        // MAX+1 calculado dentro de la misma transacción — el UNIQUE
+        // (id_orden_produccion, numero_repo) es la garantía real ante
+        // concurrencia, esto solo evita colisiones en el caso común.
+        const agg = await tx.reposicion.aggregate({
+          where: { idOrdenProduccion: orden.idOrdenProduccion },
+          _max: { numeroRepo: true },
         });
+        const numeroRepo = (agg._max.numeroRepo ?? 0) + 1;
+        const ahora = new Date();
+        // Sin validaciones nace HISTORICA: no pasa por cortes.
+        const corteEn = sinValidacion
+          ? null
+          : await this.config.corteParaCreacion(idEmpresa, ahora, tx);
+
+        const reposicion = await tx.reposicion.create({
+          data: {
+            ...this.camposFormulario(dto, v, area),
+            idOrdenProduccion: orden.idOrdenProduccion,
+            numeroRepo,
+            creadoPor: idUsuarioActor,
+            creadoEn: ahora,
+            estado: 'EN_VALIDACION',
+            pasoPendiente: 2,
+            estadoDesde: ahora,
+            corteEn,
+          },
+        });
+        await this.escribirLineas(tx, reposicion.idReposicion, v);
         await crearEventosReposicion(tx, [
           {
             idEmpresa,
             idReposicion: reposicion.idReposicion,
-            accion: 'SIN_VALIDACION',
-            paso: 6,
+            accion: 'CREAR',
+            paso: 1,
             desde: ahora,
             ahora,
-            motivo: permisos.includes(PERMISO_SIN_VALIDACION)
-              ? 'Registrada sin validaciones (excepción por persona)'
-              : 'Registrada sin validaciones (modo transitorio)',
-            cambios: aut.cambios,
             idUsuario: idUsuarioActor,
             usuarioNombre,
           },
         ]);
-      }
-      return reposicion.idReposicion;
-    });
+        let descontada = false;
+        if (sinValidacion) {
+          // Con los consumos capturados en el formulario: se escriben, se marca el consumo
+          // como asignado y se autoriza descontando el papel YA. Sin ellos (pestaña
+          // anterior, o materiales) se autoriza igual y el papel queda pendiente hasta que
+          // impresión asigne el consumo.
+          let actual = reposicion;
+          const cambios: CambioReposicion[] = [];
+          if (capturaConsumos) {
+            const creados = await tx.reposicionDefecto.findMany({
+              where: { idReposicion: reposicion.idReposicion },
+              orderBy: { orden: 'asc' },
+              select: { idReposicionDefecto: true },
+            });
+            const c = await this.flujo.escribirConsumos(
+              tx,
+              reposicion.idReposicion,
+              creados.map((x, i) => ({
+                idReposicionDefecto: x.idReposicionDefecto,
+                idImpresora: dto.defectos[i].idImpresora,
+                idInsumoTela: dto.defectos[i].idInsumoTela!,
+                yardasPapel: dto.defectos[i].yardasPapel!,
+                yardasTela: dto.defectos[i].yardasTela!,
+              })),
+            );
+            cambios.push(...c.cambios);
+            actual = await tx.reposicion.update({
+              where: { idReposicion: reposicion.idReposicion },
+              data: {
+                ...c.cabecera,
+                consumoAsignadoEn: ahora,
+                consumoAsignadoPor: idUsuarioActor,
+              },
+            });
+          }
+          const aut = await this.flujo.autorizarEnTx(tx, actual, {
+            idUsuario: idUsuarioActor,
+            ahora,
+            estadoFinal: 'HISTORICA',
+            // Si una impresora no tiene rollo montado no se deja registrar.
+            exigirRollo: capturaConsumos,
+          });
+          descontada = aut.descontada;
+          await crearEventosReposicion(tx, [
+            {
+              idEmpresa,
+              idReposicion: reposicion.idReposicion,
+              accion: 'SIN_VALIDACION',
+              paso: 6,
+              desde: ahora,
+              ahora,
+              motivo: modoEmpresa
+                ? 'Registrada sin validaciones (modo transitorio)'
+                : dto.sinValidacion === true
+                  ? 'Registrada sin validaciones (ruta elegida al registrar)'
+                  : 'Registrada sin validaciones (excepción por persona)',
+              cambios: [...cambios, ...aut.cambios],
+              idUsuario: idUsuarioActor,
+              usuarioNombre,
+            },
+          ]);
+        }
+        return { idReposicion: reposicion.idReposicion, descontada };
+      },
+      { timeout: 20_000 },
+    );
+
+    // El papel ya salió del rollo: recién ahora se copia a los Sheets (y a FR-RE-0002).
+    // Nunca bloquea ni lanza; lo que falle queda en el log.
+    if (descontada) void this.flujo.espejar([idReposicion], idEmpresa);
 
     await this.auditoria.registrar({
       idUsuario: idUsuarioActor,
@@ -835,6 +926,11 @@ export class CosteoReposicionesService {
         'Solo se corrige una reposición devuelta, o una que todavía nadie validó.',
       );
 
+    // Una corrección siempre vuelve al flujo, y ahí el consumo lo asigna impresión.
+    if (dto.defectos.some(tieneConsumo))
+      throw new BadRequestException(
+        'Al corregir no se mandan consumos: los asigna el equipo de impresión.',
+      );
     const area = await this.resolverArea(dto.idArea, idEmpresa);
     const v = await this.validarDatos(dto, actual.idOrdenProduccion);
     const usuarioNombre = await nombreParaHistorial(

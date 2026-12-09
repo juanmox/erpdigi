@@ -23,6 +23,8 @@ import { CrearReposicionDto } from './crear-reposicion.dto';
  */
 export class CorregirReposicionDto extends OmitType(CrearReposicionDto, [
   'codigoOp',
+  // La ruta se elige al registrar; una devuelta que se corrige vuelve siempre al flujo.
+  'sinValidacion',
 ] as const) {
   /** Respuesta de quien corrige a la devolución: queda en la línea de tiempo. */
   @IsOptional()
@@ -186,4 +188,24 @@ export class AsignarConsumoDto {
   @ValidateNested({ each: true })
   @Type(() => AsignacionConsumoDto)
   items!: AsignacionConsumoDto[];
+}
+
+/**
+ * Pasar a sin validaciones una reposición que está esperando validación: se autoriza en
+ * el acto con los consumos indicados. Los `defectos` son TODOS los de la reposición y
+ * van en las de reimpresión; una de materiales no lleva consumos.
+ */
+export class PasarSinValidacionDto {
+  /** Por qué se pasa: queda en la línea de tiempo. */
+  @IsString()
+  @MinLength(3)
+  @MaxLength(1000)
+  motivo!: string;
+
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(50)
+  @ValidateNested({ each: true })
+  @Type(() => ConsumoDefectoDto)
+  defectos?: ConsumoDefectoDto[];
 }

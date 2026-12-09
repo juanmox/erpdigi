@@ -13,6 +13,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { Textarea } from '@/components/ui/textarea'
 import { useAuth } from '@/features/auth/auth-context'
 import { costeoOrdenesApi } from '@/features/costeo-ordenes/api'
+import { costeoRollosApi } from '@/features/costeo-rollos/api'
 import { ApiError } from '@/lib/api'
 import { avisarError, avisarExito, avisarFaltan } from '@/lib/avisos'
 import { normalizarCodigoCosteo } from '@/lib/codigos-costeo'
@@ -20,6 +21,15 @@ import { cn } from '@/lib/utils'
 import { resumirMateriales } from '@/lib/materiales'
 import { etiquetaItem, resumirPrendas } from '@/lib/prendas'
 import { costeoReposicionesApi, PRIORIDADES_DESPACHO } from './api'
+import { CamposConsumo } from './components/campos-consumo'
+import {
+  algunDefectoConPapel,
+  camposFaltantesConsumo,
+  conImpresoraElegida,
+  consumoParaEnviar,
+  consumoVacio,
+  type ConsumoForm,
+} from './components/consumo-form'
 import { ModalAnular } from './components/modal-anular'
 import { SeccionMateriales, type LineaMaterial } from './components/seccion-materiales'
 import { ModalPiezas } from './components/modal-piezas'
@@ -41,7 +51,8 @@ const SIN_VALOR = '__ninguno__'
 
 /**
  * Un defecto de la reposición con su departamento y sus prendas. Una reposición puede tener
- * varios; la tela, la impresora y las yardas de cada uno las carga el equipo de impresión.
+ * varios. La tela, la impresora y las yardas de cada uno las carga el equipo de impresión,
+ * salvo en la ruta "sin validaciones", donde se capturan acá mismo (`consumo`).
  */
 interface DefectoForm {
   /** Identidad estable de la tarjeta (no el índice: quitar una no debe mover las demás). */
@@ -49,6 +60,8 @@ interface DefectoForm {
   idDefecto: string
   idDepartamento: string
   prendas: LineaPrenda[]
+  /** Solo se usa en la ruta "sin validaciones" de una reimpresión. */
+  consumo: ConsumoForm
 }
 
 let secuenciaDefecto = 0
@@ -57,6 +70,7 @@ const defectoVacio = (): DefectoForm => ({
   idDefecto: '',
   idDepartamento: '',
   prendas: [],
+  consumo: consumoVacio(),
 })
 
 function campoVacio() {
@@ -78,6 +92,9 @@ function campoVacio() {
 
 /** Marca de un control para el "falta completar": `d3:idDefecto`, `solicitante`, `materiales`. */
 const marca = (clave: number, campo: string) => `d${clave}:${campo}`
+
+/** Los controles del consumo de un defecto, para marcarlos en rojo. */
+const CAMPOS_CONSUMO = ['impresora', 'tela', 'papel', 'yardasTela'] as const
 
 export function ReposicionesPage() {
   const marcaEmpresa = useMarcaEmpresa()
@@ -112,6 +129,9 @@ export function ReposicionesPage() {
   const [esMateriales, setEsMateriales] = useState(false)
   const [materiales, setMateriales] = useState<LineaMaterial[]>([])
   const [guardando, setGuardando] = useState(false)
+  // La ruta de ESTA reposición, para quien puede elegir. Sin valor por defecto a propósito: uno
+  // precargado se dejaría pasar sin mirar. Se conserva tras "Registrar y capturar otra".
+  const [ruta, setRuta] = useState<'' | 'con' | 'sin'>('')
   // Que campos faltan AHORA MISMO (recalculado en cada submit fallido). Se
   // usa para marcar los controles en rojo (`aria-invalid`) y llevar el foco
   // al primero — el toast dice QUE falta, esto dice DONDE. Se vacia en
@@ -213,6 +233,7 @@ export function ReposicionesPage() {
                 clave: ++secuenciaDefecto,
                 idDefecto: String(d.defecto.idDefecto),
                 idDepartamento: String(d.departamento.idDepartamento),
+                consumo: consumoVacio(),
                 prendas: r.prendas
                   .filter((p) => p.idReposicionDefecto === d.idReposicionDefecto && p.lineaProduccion)
                   .map((p) => ({
@@ -250,9 +271,24 @@ export function ReposicionesPage() {
     setCodigoOp('')
   }
 
-  // Vale para toda la empresa (modo transitorio) o solo para esta persona: quien tiene
-  // `sin_validacion` registra y se autoriza en el acto, aunque la empresa use el flujo.
-  const sinValidacion = useModoSinValidacion() || tienePermiso('costeo.reposicion.sin_validacion')
+  // Modo transitorio de la empresa: TODO se autoriza al registrar. Si no, quien tiene
+  // `sin_validacion` elige la ruta en cada reposición (no hay regla fija: decide quien captura).
+  const modoTransitorio = useModoSinValidacion()
+  const puedeElegirRuta = tienePermiso('costeo.reposicion.sin_validacion') && !modoTransitorio && !enCorreccion
+  const rutaSin = !enCorreccion && (modoTransitorio || (puedeElegirRuta && ruta === 'sin'))
+  // Sin validaciones y con papel: los consumos se capturan acá y el papel sale del rollo al registrar.
+  const conConsumo = rutaSin && !esMateriales
+  const { data: panelRollos } = useQuery({
+    queryKey: ['costeo-rollos', 'panel'],
+    queryFn: () => costeoRollosApi.panel(),
+    enabled: conConsumo,
+    refetchInterval: 60_000,
+  })
+  const { data: telas } = useQuery({
+    queryKey: ['costeo-reposiciones', 'telas'],
+    queryFn: () => costeoReposicionesApi.telas(),
+    enabled: conConsumo,
+  })
 
   async function buscarOp() {
     if (!codigoOp.trim()) return
@@ -292,6 +328,20 @@ export function ReposicionesPage() {
     setDefectosForm((prev) => prev.map((d) => (d.clave === clave ? { ...d, ...parche } : d)))
   }
 
+  function cambiarConsumo(clave: number, parche: Partial<ConsumoForm>) {
+    setDefectosForm((prev) => prev.map((d) => (d.clave === clave ? { ...d, consumo: { ...d.consumo, ...parche } } : d)))
+    for (const c of CAMPOS_CONSUMO) limpiarInvalido(marca(clave, `consumo-${c}`))
+  }
+
+  function elegirImpresoraDefecto(clave: number, idImpresora: string) {
+    setDefectosForm((prev) => {
+      const i = prev.findIndex((d) => d.clave === clave)
+      const forms = conImpresoraElegida(prev.map((d) => d.consumo), i, idImpresora)
+      return prev.map((d, j) => ({ ...d, consumo: forms[j] }))
+    })
+    for (const c of CAMPOS_CONSUMO) limpiarInvalido(marca(clave, `consumo-${c}`))
+  }
+
   function agregarDefecto() {
     setDefectosForm((prev) => [...prev, defectoVacio()])
   }
@@ -322,6 +372,8 @@ export function ReposicionesPage() {
     // exige acá: el servidor la pide igual, con un mensaje que dice cuáles son.
     if (areas && areas.length > 0 && !campos.idArea)
       faltan.push({ campo: 'idArea', seccion: 'Datos de la reposición', etiqueta: `Planta de origen (${areas.map((a) => a.codigo).join(' o ')})` })
+    if (puedeElegirRuta && !ruta)
+      faltan.push({ campo: 'ruta', seccion: 'Datos de la reposición', etiqueta: 'Elegir si va con o sin validaciones' })
     if (pideSolicitud) {
       const seccion = 'Datos de la reposición'
       if (!campos.prioridadDespacho) faltan.push({ campo: 'prioridadDespacho', seccion, etiqueta: 'Prioridad de despacho' })
@@ -336,7 +388,19 @@ export function ReposicionesPage() {
       // MATERIALES: reponer una etiqueta no implica reemplazar la prenda. El servidor revalida.
       if (!esMateriales && tieneItems && siguienteNumero && d.prendas.length === 0)
         faltan.push({ campo: marca(d.clave, 'prendas'), seccion, etiqueta: 'Agregar al menos una prenda' })
+      if (conConsumo) {
+        // Lo mismo que exige el servidor, para no gastar un viaje (y para no dejar a medias).
+        const c = d.consumo
+        const marcaDe = (campo: (typeof CAMPOS_CONSUMO)[number]) => marca(d.clave, `consumo-${campo}`)
+        const faltaDe = camposFaltantesConsumo(c)
+        if (faltaDe.includes('la tela')) faltan.push({ campo: marcaDe('tela'), seccion, etiqueta: 'Tela' })
+        if (faltaDe.includes('las yardas de papel')) faltan.push({ campo: marcaDe('papel'), seccion, etiqueta: 'Yardas de papel' })
+        if (faltaDe.includes('las yardas de tela')) faltan.push({ campo: marcaDe('yardasTela'), seccion, etiqueta: 'Yardas de tela' })
+        if (faltaDe.includes('la impresora')) faltan.push({ campo: marcaDe('impresora'), seccion, etiqueta: 'Impresora' })
+      }
     })
+    if (conConsumo && faltan.every((f) => !f.campo.includes(':consumo-')) && !algunDefectoConPapel(defectosForm.map((d) => d.consumo)))
+      faltan.push({ campo: marca(defectosForm[0].clave, 'consumo-papel'), seccion: 'Consumos', etiqueta: 'Al menos un defecto tiene que haber gastado papel' })
     if (esMateriales && materiales.length === 0)
       faltan.push({ campo: 'materiales', seccion: 'Materiales', etiqueta: 'Agregar al menos un material' })
     return faltan
@@ -370,6 +434,7 @@ export function ReposicionesPage() {
         defectos: defectosForm.map((d) => ({
           idDefecto: Number(d.idDefecto),
           idDepartamento: Number(d.idDepartamento),
+          ...(conConsumo ? consumoParaEnviar(d.consumo) : {}),
           ...(d.prendas.length > 0
             ? {
                 prendas: d.prendas.map((p) => ({
@@ -407,8 +472,20 @@ export function ReposicionesPage() {
         navigate('/costeo/reposiciones/seguimiento')
         return
       }
-      const resultado = await costeoReposicionesApi.crear({ ...cuerpo, codigoOp: opBuscada })
-      if (resultado.estado === 'HISTORICA' && resultado.tipo === 'MATERIALES') {
+      const resultado = await costeoReposicionesApi.crear({
+        ...cuerpo,
+        codigoOp: opBuscada,
+        // Siempre explícito cuando la ruta es de esta persona o del modo transitorio: sin el campo
+        // el servidor aplicaría lo de la versión anterior.
+        ...(puedeElegirRuta || modoTransitorio ? { sinValidacion: rutaSin } : {}),
+      })
+      if (resultado.estado === 'HISTORICA' && conConsumo) {
+        // Sin validaciones con consumos: el papel ya salió del rollo y se copió a Sheets.
+        avisarExito(`Reposición ${resultado.codigoRepo} registrada: el papel ya se descontó del rollo y se copió a Sheets.`, {
+          etiqueta: 'Imprimir',
+          onClick: () => imprimirReposicion(resultado, usuario?.nombreCompleto ?? '', marcaEmpresa),
+        })
+      } else if (resultado.estado === 'HISTORICA' && resultado.tipo === 'MATERIALES') {
         // Modo sin validaciones: quedó autorizada y se imprime como siempre.
         avisarExito(`Reposición ${resultado.codigoRepo} registrada correctamente.`, {
           etiqueta: 'Imprimir',
@@ -439,6 +516,17 @@ export function ReposicionesPage() {
         setCodigoOp('')
       }
     } catch (err) {
+      if (err instanceof ApiError && err.motivo === 'SIN_ROLLO_MONTADO') {
+        // No se registró nada: el formulario conserva lo escrito. Se marcan las impresoras
+        // elegidas (la lista de rollos se refresca, el mensaje nombra cuál falló).
+        queryClient.invalidateQueries({ queryKey: ['costeo-rollos'] })
+        const sinRollo = (id: string) =>
+          !!id && !panelRollos?.find((p) => String(p.impresora.idImpresora) === id)?.montaje
+        const afectados = defectosForm.filter((d) => sinRollo(d.consumo.idImpresora))
+        setCamposInvalidos(
+          new Set((afectados.length > 0 ? afectados : defectosForm).map((d) => marca(d.clave, 'consumo-impresora'))),
+        )
+      }
       avisarError(err instanceof ApiError ? err.message : 'Error al registrar la reposición')
     } finally {
       setGuardando(false)
@@ -548,6 +636,52 @@ export function ReposicionesPage() {
             {/* Planta de la que sale la reposición. Una por reposición, obligatoria. Son botones
                 grandes y no un desplegable: se elige en cada una (~90 al día) y en planta se
                 usa con el dedo. NO es el departamento (el proceso donde se originó el defecto). */}
+            {/* La ruta de ESTA reposición, para quien puede elegirla: no hay regla fija, decide quien
+                captura. Sin valor por defecto (uno precargado se deja pasar sin mirar) y se conserva
+                tras "Registrar y capturar otra". */}
+            {puedeElegirRuta && (
+              <div>
+                <Label className="mb-1 block text-xs">Ruta de la reposición</Label>
+                <div
+                  role="group"
+                  aria-label="Ruta de la reposición"
+                  data-campo="ruta"
+                  tabIndex={-1}
+                  className={cn(
+                    'grid grid-cols-2 gap-2 rounded-md outline-none',
+                    invalido('ruta') && 'ring-2 ring-destructive ring-offset-2 ring-offset-background',
+                  )}
+                >
+                  {(
+                    [
+                      ['con', 'Con validaciones', 'Pasa por el responsable, calidad, auditoría, administración y autorización. El papel sale al autorizar.'],
+                      ['sin', 'Sin validaciones', 'Se autoriza al registrar: capturás los consumos acá y el papel sale del rollo en el acto.'],
+                    ] as const
+                  ).map(([valor, titulo, ayuda]) => {
+                    const elegida = ruta === valor
+                    return (
+                      <Button
+                        key={valor}
+                        type="button"
+                        variant={elegida ? 'default' : 'outline'}
+                        aria-pressed={elegida}
+                        disabled={guardando}
+                        onClick={() => {
+                          setRuta(valor)
+                          limpiarInvalido('ruta')
+                          setCamposInvalidos(new Set())
+                        }}
+                        className="h-auto flex-col gap-0.5 py-3 whitespace-normal"
+                      >
+                        <span className="text-base font-semibold">{titulo}</span>
+                        <span className="text-xs font-normal opacity-80">{ayuda}</span>
+                      </Button>
+                    )
+                  })}
+                </div>
+              </div>
+            )}
+
             {areas && areas.length > 0 && (
               <div>
                 <Label className="mb-1 block text-xs">Planta de origen</Label>
@@ -624,7 +758,7 @@ export function ReposicionesPage() {
               </span>
             </label>
 
-            {!esMateriales && (
+            {!esMateriales && !conConsumo && (
               <p className="text-ink-faint rounded-md bg-black/[0.03] px-3 py-2 text-xs dark:bg-white/[0.04]">
                 La impresora, la tela y las yardas no se cargan acá: las asigna el equipo de
                 impresión (Diseño) para cada defecto en cuanto recibe el aviso. El papel sale del
@@ -775,6 +909,26 @@ export function ReposicionesPage() {
                       disabled={guardando}
                     />
                   </div>
+
+                  {conConsumo && (
+                    <div className="space-y-2 rounded-md border border-dashed border-border p-3">
+                      <p className="text-xs font-medium text-ink-muted">
+                        Consumo de este defecto — el papel sale del rollo montado al registrar
+                      </p>
+                      <CamposConsumo
+                        idBase={marca(d.clave, 'consumo')}
+                        valor={d.consumo}
+                        onCambiar={(parche) => cambiarConsumo(d.clave, parche)}
+                        onElegirImpresora={(v) => elegirImpresoraDefecto(d.clave, v)}
+                        panelRollos={panelRollos}
+                        telas={telas}
+                        deshabilitado={guardando}
+                        invalidos={
+                          new Set(CAMPOS_CONSUMO.filter((c) => invalido(marca(d.clave, `consumo-${c}`))))
+                        }
+                      />
+                    </div>
+                  )}
                 </div>
               ))}
 
@@ -861,18 +1015,22 @@ export function ReposicionesPage() {
                 </div>
               ) : (
                 <div className="flex gap-2">
-                  <Button className="flex-1" disabled={guardando} onClick={() => registrar(true)}>
-                    {guardando ? 'Guardando…' : 'Registrar y capturar otra'}
+                  <Button
+                    className={cn('flex-1', rutaSin && 'bg-amber-600 text-white hover:bg-amber-600/90')}
+                    disabled={guardando}
+                    onClick={() => registrar(true)}
+                  >
+                    {guardando ? 'Guardando…' : rutaSin ? 'Registrar sin validación y capturar otra' : 'Registrar y capturar otra'}
                   </Button>
                   <Button variant="outline" className="flex-1" disabled={guardando} onClick={() => registrar(false)}>
-                    Registrar y salir
+                    {rutaSin ? 'Registrar sin validación y salir' : 'Registrar y salir'}
                   </Button>
                 </div>
               )}
-              {sinValidacion && !esMateriales && (
+              {rutaSin && !esMateriales && (
                 <p className="text-[11px] text-ink-faint">
-                  Modo sin validaciones: queda autorizada al registrar; el papel sale del rollo en
-                  cuanto el equipo de impresión le asigne los consumos.
+                  Sin validaciones: queda autorizada al registrar, el papel se descuenta del rollo montado y se copia a
+                  Sheets en ese momento. Si una impresora no tiene rollo montado no se registra.
                 </p>
               )}
             </div>

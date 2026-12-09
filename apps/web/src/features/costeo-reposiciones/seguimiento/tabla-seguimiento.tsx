@@ -41,6 +41,8 @@ function resumenMaterial(f: FilaSeguimiento) {
   return [
     f.yardasPapel ? `${f.yardasPapel} yd papel${impresoras ? ` (${impresoras})` : ''}` : null,
     telas ? `${f.yardasTela} yd ${telas}` : null,
+    // El consumo está cargado, pero con validaciones el papel sale recién al autorizar (paso 6).
+    f.consumoListoEnValidacion ? 'Consumo listo · se descuenta al autorizar' : null,
   ]
     .filter(Boolean)
     .join(' · ')

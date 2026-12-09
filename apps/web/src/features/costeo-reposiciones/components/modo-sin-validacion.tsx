@@ -15,14 +15,15 @@ import { useModoSinValidacion } from '../use-modo-sin-validacion'
 export function AvisoModoSinValidacion({ className }: { className?: string }) {
   const { tienePermiso } = useAuth()
   const activo = useModoSinValidacion()
-  // La excepción por persona: la empresa sigue con validaciones, pero las reposiciones
-  // de esta persona se autorizan al registrarse.
+  // La excepción por persona: la empresa sigue con validaciones y esta persona elige, en cada
+  // reposición, si va con o sin ellas.
   if (!activo && tienePermiso('costeo.reposicion.sin_validacion'))
     return (
       <Alert className={`border-amber-500/50 bg-amber-500/10 ${className ?? ''}`}>
         <AlertDescription className="text-amber-800 dark:text-amber-300">
-          <strong>Tus reposiciones se autorizan al registrarlas.</strong> Tenés habilitada la excepción de registrar sin validaciones:
-          descuentan el papel del rollo y se imprimen como antes. Esas reposiciones no tienen corte ni semáforo.
+          <strong>Elegís la ruta de cada reposición.</strong> Con validaciones pasa por el flujo y el papel sale al autorizar. Sin
+          validaciones se autoriza al registrar: capturás los consumos en el formulario, el papel sale del rollo en ese momento y se
+          copia a Sheets. Esas no tienen corte ni semáforo.
         </AlertDescription>
       </Alert>
     )
@@ -30,8 +31,8 @@ export function AvisoModoSinValidacion({ className }: { className?: string }) {
   return (
     <Alert className={`border-amber-500/50 bg-amber-500/10 ${className ?? ''}`}>
       <AlertDescription className="text-amber-800 dark:text-amber-300">
-        <strong>Modo sin validaciones activo.</strong> Cada reposición que se registra se autoriza de inmediato: descuenta el
-        papel del rollo y se imprime como antes, sin pasar por las validaciones.
+        <strong>Modo sin validaciones activo.</strong> Cada reposición que se registra se autoriza de inmediato: se capturan los
+        consumos en el formulario, el papel sale del rollo y se imprime como antes, sin pasar por las validaciones.
       </AlertDescription>
     </Alert>
   )

@@ -23,6 +23,7 @@ import {
   PERMISO_DESPACHAR,
   PERMISO_EDITAR,
   PERMISO_IMPRIMIR,
+  PERMISO_SIN_VALIDACION,
   PERMISOS_COPIA_REQUISICION,
   pasosQueValida,
 } from './flujo';
@@ -442,6 +443,12 @@ export class ReposicionesSeguimientoService {
       })),
       // Reimpresión a la que impresión todavía no le puso impresora, tela y yardas.
       faltaConsumo: r.tipo === 'REIMPRESION' && !consumoAsignado(r),
+      // Impresión ya cargó el consumo pero la reposición sigue en validación: el papel
+      // sale del rollo recién al autorizar (paso 6).
+      consumoListoEnValidacion:
+        r.tipo === 'REIMPRESION' &&
+        r.estado === 'EN_VALIDACION' &&
+        consumoAsignado(r),
       fechaExportacion: r.fechaExportacion?.toISOString().slice(0, 10) ?? null,
       prioridadDespacho: r.prioridadDespacho,
       solicitante: r.solicitante,
@@ -541,6 +548,14 @@ export class ReposicionesSeguimientoService {
           modoSinValidacion &&
           u.permisos.includes('costeo.reposicion.crear') &&
           r.estado === 'EN_VALIDACION',
+        // Se registró con validaciones pero debía ir sin ellas: se pasa de ruta en
+        // lugar de anularla y volver a capturar. Descuenta y copia a Sheets en el acto.
+        pasarSinValidacion:
+          vivo &&
+          !modoSinValidacion &&
+          r.estado === 'EN_VALIDACION' &&
+          (u.permisos.includes(PERMISO_SIN_VALIDACION) ||
+            u.permisos.includes(PERMISO_EDITAR)),
         // El equipo de impresión asigna (o reasigna) la impresora mientras el papel no
         // haya salido del rollo.
         asignarImpresora:
