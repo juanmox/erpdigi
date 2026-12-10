@@ -2,6 +2,7 @@ import {
   Body,
   Controller,
   Get,
+  NotFoundException,
   Param,
   ParseIntPipe,
   ParseUUIDPipe,
@@ -19,11 +20,18 @@ import {
   UnirBultosDto,
 } from './dto/mes.dto';
 import { MesConsultasService } from './mes-consultas.service';
+import { MesEstacionesService } from './mes-estaciones.service';
 import { MesMovimientosService } from './mes-movimientos.service';
 
 const VER = 'produccion.mes.ver';
 const CAPTURAR = 'produccion.movimiento.capturar';
 const CORREGIR = 'produccion.movimiento.corregir';
+const CONSOLIDADO = 'produccion.consolidado.ver';
+
+const entero = (v?: string) => {
+  const n = Number(v);
+  return Number.isInteger(n) && n > 0 ? n : undefined;
+};
 const DIA = /^\d{4}-\d{2}-\d{2}$/;
 
 @Controller('produccion/mes')
@@ -31,12 +39,56 @@ export class ProduccionMesController {
   constructor(
     private readonly consultas: MesConsultasService,
     private readonly movimientos: MesMovimientosService,
+    private readonly estaciones: MesEstacionesService,
   ) {}
 
   @RequirePermissions(VER)
   @Get('catalogos')
   catalogos(@EmpresaActual() idEmpresa: number) {
     return this.consultas.catalogos(idEmpresa);
+  }
+
+  // Qué hay en cada estación ahora (solo lectura). `consolidado` suma las dos empresas.
+  @RequirePermissions(VER)
+  @Get('estaciones')
+  resumenEstaciones(
+    @EmpresaActual() idEmpresa: number,
+    @CurrentUser() usuario: JwtPayload,
+    @Query('idCliente') idCliente?: string,
+    @Query('idTipoOrden') idTipoOrden?: string,
+    @Query('consolidado') consolidado?: string,
+  ) {
+    return this.estaciones.resumen(
+      {
+        idCliente: entero(idCliente),
+        idTipoOrden: entero(idTipoOrden),
+        consolidado: consolidado === 'true',
+      },
+      { idEmpresa, puedeConsolidado: usuario.permisos.includes(CONSOLIDADO) },
+    );
+  }
+
+  @RequirePermissions(VER)
+  @Get('estaciones/:id/bultos')
+  async bultosDeEstacion(
+    @Param('id', ParseIntPipe) id: number,
+    @EmpresaActual() idEmpresa: number,
+    @CurrentUser() usuario: JwtPayload,
+    @Query('idCliente') idCliente?: string,
+    @Query('idTipoOrden') idTipoOrden?: string,
+    @Query('consolidado') consolidado?: string,
+  ) {
+    const r = await this.estaciones.bultos(
+      id,
+      {
+        idCliente: entero(idCliente),
+        idTipoOrden: entero(idTipoOrden),
+        consolidado: consolidado === 'true',
+      },
+      { idEmpresa, puedeConsolidado: usuario.permisos.includes(CONSOLIDADO) },
+    );
+    if (!r) throw new NotFoundException('No existe esa estación');
+    return r;
   }
 
   @RequirePermissions(CAPTURAR)

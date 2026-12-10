@@ -1,9 +1,20 @@
 import { apiFetch } from '@/lib/api'
-import type { Accion, CatalogosMes, Hojas, LecturaCodigo, RegistrarPayload, ResumenLectura, Seguimiento } from './types'
+import type { Accion, BultosDeEstacion, CatalogosMes, FiltrosEstaciones, Hojas, LecturaCodigo, RegistrarPayload, ResumenEstaciones, ResumenLectura, Seguimiento } from './types'
 
 const post = <T>(ruta: string, cuerpo: unknown) => apiFetch<T>(ruta, { method: 'POST', body: JSON.stringify(cuerpo) })
 
+function filtros(f: FiltrosEstaciones) {
+  const q = new URLSearchParams()
+  if (f.idCliente) q.set('idCliente', String(f.idCliente))
+  if (f.idTipoOrden) q.set('idTipoOrden', String(f.idTipoOrden))
+  if (f.consolidado) q.set('consolidado', 'true')
+  return q.toString()
+}
+
 export const mesApi = {
+  estaciones: (f: FiltrosEstaciones) => apiFetch<ResumenEstaciones>(`/produccion/mes/estaciones?${filtros(f)}`),
+  bultosDeEstacion: (idEstacion: number, f: FiltrosEstaciones) =>
+    apiFetch<BultosDeEstacion>(`/produccion/mes/estaciones/${idEstacion}/bultos?${filtros(f)}`),
   catalogos: () => apiFetch<CatalogosMes>('/produccion/mes/catalogos'),
   leer: (codigo: string, idEstacion: number | null, accion: Accion) => {
     const q = new URLSearchParams({ codigo, accion })

@@ -14,6 +14,7 @@ import { RollosPage } from '@/features/costeo-rollos/rollos-page'
 import { InicioPage } from '@/features/inicio/inicio-page'
 import { InventarioPage } from '@/features/inventario/inventario-page'
 import { EscanearPage } from '@/features/produccion/escanear-page'
+import { EstacionesPage } from '@/features/produccion/estaciones-page'
 import { SeguimientoOpPage } from '@/features/produccion/seguimiento-page'
 import { CotizacionPage } from '@/features/recetas/cotizacion-page'
 import { OrdenesFacturacionPage } from '@/features/costeo-facturacion/ordenes-facturacion-page'
@@ -203,6 +204,14 @@ function App() {
               element={
                 <RutaConPermiso permisos={['produccion.movimiento.capturar']}>
                   <EscanearPage />
+                </RutaConPermiso>
+              }
+            />
+            <Route
+              path="produccion/estaciones"
+              element={
+                <RutaConPermiso permisos={['produccion.mes.ver']}>
+                  <EstacionesPage />
                 </RutaConPermiso>
               }
             />

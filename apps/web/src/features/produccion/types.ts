@@ -195,3 +195,74 @@ export interface Hojas {
   noEncontradas: string[]
   ordenes: HojaOrden[]
 }
+
+// ── Estaciones: qué hay en cada una ahora ──
+
+export interface CantidadesEstacion {
+  bultos: number
+  piezas: number
+  yardas: number
+}
+
+export interface EstacionResumen {
+  idEstacion: number
+  codigo: string
+  nombre: string
+  idEstacionPadre: number | null
+  fueraDeRuta: boolean
+  requiereMotivo: boolean
+  marcaExportacion: boolean
+  enProceso: CantidadesEstacion
+  /** Ya salieron de la estación y esperan el siguiente paso. */
+  terminado: CantidadesEstacion
+  urgentes: CantidadesEstacion
+  vencidos: CantidadesEstacion
+  masViejoDesde: string | null
+  ordenes: number
+}
+
+export interface ResumenEstaciones {
+  generadoEn: string
+  consolidado: boolean
+  ordenes: number
+  total: { enProceso: CantidadesEstacion; terminado: CantidadesEstacion; urgentes: CantidadesEstacion; vencidos: CantidadesEstacion }
+  estaciones: EstacionResumen[]
+  opciones: {
+    tiposOrden: { idTipoOrden: number; codigo: string; nombre: string }[]
+    clientes: { idCliente: number; nombre: string }[]
+  }
+}
+
+export interface BultoEnEstacion {
+  idBulto: number
+  codigoBulto: string
+  estado: 'EN_PROCESO' | 'TERMINADO'
+  cantidad: number
+  unidad: 'pz' | 'yd'
+  desde: string
+  estacion: { codigo: string; nombre: string }
+  empresa: string | null
+  orden: { codigo: string; cliente: string | null }
+  item: {
+    codigoLine: string
+    producto: string
+    descripcion: string
+    tipoOrden: { codigo: string; nombre: string }
+    ruta: number | null
+    fechaCliente: string | null
+    vencido: boolean
+  }
+}
+
+export interface BultosDeEstacion {
+  estacion: { idEstacion: number; codigo: string; nombre: string }
+  total: number
+  truncado: boolean
+  bultos: BultoEnEstacion[]
+}
+
+export interface FiltrosEstaciones {
+  idCliente?: number
+  idTipoOrden?: number
+  consolidado?: boolean
+}
