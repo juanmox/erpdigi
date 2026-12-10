@@ -423,7 +423,7 @@ export class MesConsultasService {
     };
   }
 
-  // ── Hojas viajeras ────────────────────────────────────────────────────────
+  // ── Hojas de ruta (la ruta HTTP sigue siendo hojas-viajeras) ────────────────────────────────────────────────────────
 
   /** Por códigos, o todas las OP cargadas un día (la tanda del planificador). */
   async hojas(

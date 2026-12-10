@@ -101,7 +101,7 @@ otra distribución no cambie símbolos:
 
 | Qué | Contenido | Dónde va |
 |---|---|---|
-| OP | el código (`26OP036844`) | hoja viajera de la OP |
+| OP | el código (`26OP036844`) | hoja de ruta de la OP |
 | Bulto (porción de un ítem) | `BU` + número | etiqueta que se imprime **al separar** una cantidad |
 | Tote | `TT` + número | etiqueta permanente en la caja/estante/carro |
 | Estación | `ES` + código (`ESCON`) | cartel fijo en la estación |
@@ -109,7 +109,7 @@ otra distribución no cambie símbolos:
 
 Debajo de cada QR, el texto legible para teclearlo si la etiqueta se daña.
 
-**La hoja viajera la imprime el ERP** (D-4): una por OP, con su QR, la lista de ítems con ruta,
+**La hoja de ruta la imprime el ERP** (D-4): una por OP, con su QR, la lista de ítems con ruta,
 tallas y cantidades, y la fecha del cliente. El QR se genera en el navegador (librería JavaScript).
 
 ### Lectores: no hace falta instalar software
@@ -251,7 +251,7 @@ gerencia** (D-5), con un permiso propio.
 | Fase | Contenido | Estimado |
 |---|---|---|
 | 0 | Schema `produccion`: estaciones con subestaciones, rutas, tipo de orden; columna "Ruta" en la plantilla; normalizar tipo de orden; fechas de exportación; permisos | 2 días |
-| 1 | Bultos y movimientos (con separación y unión) + página **Escanear** (lectores como teclado y TC22) + **hoja viajera con QR** + **Seguimiento de OP** | 6-8 días |
+| 1 | Bultos y movimientos (con separación y unión) + página **Escanear** (lectores como teclado y TC22) + **hoja de ruta con QR** + **Seguimiento de OP** | 6-8 días |
 | 2 | **Piloto** en 1 o 2 estaciones con el equipo real | 1 semana de uso |
 | 3 | Totes, cola sin red, cámara, ingreso automático de Impresión, espejo a Sheets, carga inicial | 4-5 días |
 | 4 | Piezas por estación, Por vencer, Tipo de orden, pantalla de planta, avisos | 3-4 días |
@@ -297,7 +297,7 @@ días sobre el estimado inicial), más el piloto.
   La lectura queda con origen `CAMARA`.
 - **Seguimiento de OP**: cabecera con fecha del cliente y días que faltan, ruta de cada ítem con la
   cantidad en cada paso, bultos (etiqueta, unir, ajustar), reposiciones y línea de tiempo con anular.
-- **Impresión**: hoja viajera carta por OP (por día de carga o por lista de códigos, máximo 200),
+- **Impresión**: hoja de ruta carta por OP (por día de carga o por lista de códigos, máximo 200),
   etiqueta de bulto de 100×60 mm y carteles de estación (`produccion.configurar`: de fábrica, solo ADMIN).
 - **Reglas del servidor**:
   - Avisos con confirmación, no bloqueo: salta pasos, retrocede, fuera de su ruta, ya despachado.
@@ -333,7 +333,7 @@ días sobre el estimado inicial), más el piloto.
 | D-1 | ¿Ruta por OP o por ítem? | **Por ítem**: una OP puede llevar jersey y pantalón, cada uno en otra línea de producción |
 | D-2 | ¿"Despite"? | **Sí**: estación del despitado |
 | D-3 | Montaje, Devoluciones, Hold, Tránsito | **Subestaciones**. Montaje es subestación de Diseño (nesting). Devoluciones, Hold y Tránsito, padre por definir. Todas las estaciones pueden tener subestaciones |
-| D-4 | ¿Quién imprime la hoja viajera? | **El ERP** |
+| D-4 | ¿Quién imprime la hoja de ruta? | **El ERP** |
 | D-5 | ¿Quién ve la productividad por persona? | **Supervisión y gerencia** |
 | D-6 | ¿Cantidades parciales? | **Sí, desde el inicio** |
 | D-7 | ¿Vista por empresa o consolidada? | **Por empresa + permiso de vista consolidada** |

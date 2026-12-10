@@ -18,7 +18,7 @@ const tipo = (codigo: string, nombre: string) =>
   codigo === 'NORMAL' ? '' : codigo === 'RUSH' ? `<span class="urgente">${esc(nombre.toUpperCase())}</span>` : `<b>${esc(nombre)}</b>`
 
 /** Una hoja carta por orden: su QR, los ítems con ruta y tallas, y la fecha. */
-export async function imprimirHojasViajeras(ordenes: HojaOrden[], marca: MarcaEmpresa) {
+export async function imprimirHojasDeRuta(ordenes: HojaOrden[], marca: MarcaEmpresa) {
   const paginas = await Promise.all(
     ordenes.map(async (o) => {
       const tipos = [...new Map(o.items.map((i) => [i.tipoOrden.codigo, i.tipoOrden.nombre]))]
@@ -44,7 +44,7 @@ export async function imprimirHojasViajeras(ordenes: HojaOrden[], marca: MarcaEm
         <header>
           <div class="titulo">
             <div>${encabezadoMarcaHTML(marca, 40, 180)}</div>
-            <div class="sub">HOJA VIAJERA DE PRODUCCIÓN</div>
+            <div class="sub">HOJA DE RUTA DE PRODUCCIÓN</div>
             <div class="op">${esc(o.codigo)}</div>
             <div class="dato"><span>Cliente</span> <b>${esc(o.cliente ?? '—')}</b></div>
             <div class="dato"><span>Orden de compra</span> <b>${esc(o.ordenCompra ?? '—')}</b></div>
@@ -61,7 +61,7 @@ export async function imprimirHojasViajeras(ordenes: HojaOrden[], marca: MarcaEm
       </section>`
     }),
   )
-  imprimirHTML(`<!doctype html><html><head><meta charset="utf-8"><title>Hojas viajeras</title><style>${BASE}
+  imprimirHTML(`<!doctype html><html><head><meta charset="utf-8"><title>Hojas de ruta</title><style>${BASE}
     @page{size:letter;margin:0.4in;}
     body{font-size:11px;}
     .hoja{page-break-after:always;}

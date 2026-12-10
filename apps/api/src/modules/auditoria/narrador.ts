@@ -218,6 +218,16 @@ export function narrar(
       };
   }
 
+  if (e === 'produccion.estacion') {
+    const estacion = txt(nuevos.estacion);
+    const horas = (v: unknown) =>
+      num(v) != null ? `${num(v)} h` : 'el general (24 h)';
+    return {
+      texto: `cambió las horas de atraso${estacion ? ` de la estación ${estacion}` : ' de una estación'}`,
+      detalle: `de ${horas(antes.horasAtraso)} a ${horas(nuevos.horasAtraso)}`,
+    };
+  }
+
   // El MES solo audita lo que corrige: las lecturas mismas son su propio
   // registro (`produccion.lectura`) y no pasan por acá.
   if (e === 'produccion.lectura' && nuevos.anulada === true) {

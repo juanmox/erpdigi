@@ -9,9 +9,10 @@ import { ApiError } from '@/lib/api'
 import { avisarError, avisarExito } from '@/lib/avisos'
 import { normalizarCodigoCosteo } from '@/lib/codigos-costeo'
 import { mesApi } from '../api'
-import { imprimirHojasViajeras } from '../imprimir'
+import { dia as diaCorto } from '../utiles'
+import { imprimirHojasDeRuta } from '../imprimir'
 
-/** Imprimir varias hojas viajeras: por lista de órdenes o por día de carga. */
+/** Imprimir varias hojas de ruta: por lista de órdenes o por día de carga. */
 export function DialogoHojas({ abierto, onCerrar }: { abierto: boolean; onCerrar: () => void }) {
   const marca = useMarcaEmpresa()
   const [dia, setDia] = useState(() => new Date().toLocaleDateString('en-CA', { timeZone: 'America/Guatemala' }))
@@ -25,11 +26,11 @@ export function DialogoHojas({ abierto, onCerrar }: { abierto: boolean; onCerrar
       if (r.noEncontradas.length > 0) avisarError(`No encontré: ${r.noEncontradas.join(', ')}`)
       if (r.truncado) avisarError(`Son más de ${r.maximo}: se imprimen las primeras ${r.maximo}. Pedí el resto por código.`)
       if (r.ordenes.length === 0) {
-        if (r.noEncontradas.length === 0) avisarError('No hay órdenes cargadas ese día')
+        if (r.noEncontradas.length === 0) avisarError(`No hay órdenes cargadas el ${diaCorto(params.cargadasEl ?? null)} en ${marca.nombre}`)
         return
       }
-      await imprimirHojasViajeras(r.ordenes, marca)
-      avisarExito(`${r.ordenes.length} hoja(s) viajera(s) enviadas a imprimir`)
+      await imprimirHojasDeRuta(r.ordenes, marca)
+      avisarExito(`${r.ordenes.length} hoja(s) de ruta enviadas a imprimir`)
     } catch (e) {
       avisarError(e instanceof ApiError ? e.message : 'No se pudieron generar las hojas')
     } finally {
@@ -46,7 +47,7 @@ export function DialogoHojas({ abierto, onCerrar }: { abierto: boolean; onCerrar
     <Dialog open={abierto} onOpenChange={(v) => !v && !ocupado && onCerrar()}>
       <DialogContent className="max-w-md">
         <DialogHeader>
-          <DialogTitle>Hojas viajeras</DialogTitle>
+          <DialogTitle>Hojas de ruta</DialogTitle>
           <DialogDescription>Una hoja carta por orden, con el QR que se lee en cada estación.</DialogDescription>
         </DialogHeader>
         <div className="space-y-1">

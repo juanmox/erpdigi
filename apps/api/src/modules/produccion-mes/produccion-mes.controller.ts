@@ -6,6 +6,7 @@ import {
   Param,
   ParseIntPipe,
   ParseUUIDPipe,
+  Patch,
   Post,
   Query,
 } from '@nestjs/common';
@@ -15,6 +16,7 @@ import { RequirePermissions } from '../auth/decorators/permissions.decorator';
 import type { JwtPayload } from '../auth/types/jwt-payload.type';
 import {
   AjustarBultoDto,
+  HorasAtrasoDto,
   MotivoDto,
   RegistrarLecturaDto,
   UnirBultosDto,
@@ -27,6 +29,7 @@ const VER = 'produccion.mes.ver';
 const CAPTURAR = 'produccion.movimiento.capturar';
 const CORREGIR = 'produccion.movimiento.corregir';
 const CONSOLIDADO = 'produccion.consolidado.ver';
+const CONFIGURAR = 'produccion.configurar';
 
 const entero = (v?: string) => {
   const n = Number(v);
@@ -57,15 +60,35 @@ export class ProduccionMesController {
     @Query('idCliente') idCliente?: string,
     @Query('idTipoOrden') idTipoOrden?: string,
     @Query('consolidado') consolidado?: string,
+    @Query('soloAtrasados') soloAtrasados?: string,
   ) {
     return this.estaciones.resumen(
       {
         idCliente: entero(idCliente),
         idTipoOrden: entero(idTipoOrden),
+        soloAtrasados: soloAtrasados === 'true',
         consolidado: consolidado === 'true',
       },
       { idEmpresa, puedeConsolidado: usuario.permisos.includes(CONSOLIDADO) },
     );
+  }
+
+  // Horas de atraso de una estación: solo quien administra el MES. Vacío = el de la madre o el general.
+  @RequirePermissions(CONFIGURAR)
+  @Patch('estaciones/:id/horas-atraso')
+  async horasAtraso(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() dto: HorasAtrasoDto,
+    @EmpresaActual() idEmpresa: number,
+    @CurrentUser() usuario: JwtPayload,
+  ) {
+    const r = await this.estaciones.configurarHorasAtraso(
+      id,
+      dto.horasAtraso ?? null,
+      { idUsuario: usuario.sub, idEmpresa },
+    );
+    if (!r) throw new NotFoundException('No existe esa estación');
+    return r;
   }
 
   @RequirePermissions(VER)
@@ -77,12 +100,14 @@ export class ProduccionMesController {
     @Query('idCliente') idCliente?: string,
     @Query('idTipoOrden') idTipoOrden?: string,
     @Query('consolidado') consolidado?: string,
+    @Query('soloAtrasados') soloAtrasados?: string,
   ) {
     const r = await this.estaciones.bultos(
       id,
       {
         idCliente: entero(idCliente),
         idTipoOrden: entero(idTipoOrden),
+        soloAtrasados: soloAtrasados === 'true',
         consolidado: consolidado === 'true',
       },
       { idEmpresa, puedeConsolidado: usuario.permisos.includes(CONSOLIDADO) },

@@ -12,8 +12,10 @@ import {
   IsString,
   IsUUID,
   MaxLength,
+  Max,
   Min,
   MinLength,
+  ValidateIf,
   ValidateNested,
 } from 'class-validator';
 
@@ -113,4 +115,13 @@ export class AjustarBultoDto extends MotivoDto {
   @IsInt()
   @Min(0)
   cantidad!: number;
+}
+
+/** Límite de horas de una estación; null = el de la madre o el general (24 h). */
+export class HorasAtrasoDto {
+  @ValidateIf((o: HorasAtrasoDto) => o.horasAtraso !== null)
+  @IsInt()
+  @Min(1)
+  @Max(720)
+  horasAtraso!: number | null;
 }

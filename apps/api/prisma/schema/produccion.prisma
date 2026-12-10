@@ -17,6 +17,8 @@ model Estacion {
   activa          Boolean @default(true)
   /// Despachado: llegar acá fija la fecha de exportación.
   marcaExportacion Boolean @default(false) @map("marca_exportacion")
+  /// Horas detenido en la estación a partir de las cuales se considera atrasado (WIP). NULL = el de la madre o el general.
+  horasAtraso Int? @map("horas_atraso") @db.SmallInt
 
   padre         Estacion?      @relation("SubEstacion", fields: [idEstacionPadre], references: [idEstacion], onDelete: Restrict, onUpdate: NoAction)
   subestaciones Estacion[]     @relation("SubEstacion")

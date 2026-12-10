@@ -7,6 +7,7 @@ function filtros(f: FiltrosEstaciones) {
   const q = new URLSearchParams()
   if (f.idCliente) q.set('idCliente', String(f.idCliente))
   if (f.idTipoOrden) q.set('idTipoOrden', String(f.idTipoOrden))
+  if (f.soloAtrasados) q.set('soloAtrasados', 'true')
   if (f.consolidado) q.set('consolidado', 'true')
   return q.toString()
 }
@@ -15,6 +16,12 @@ export const mesApi = {
   estaciones: (f: FiltrosEstaciones) => apiFetch<ResumenEstaciones>(`/produccion/mes/estaciones?${filtros(f)}`),
   bultosDeEstacion: (idEstacion: number, f: FiltrosEstaciones) =>
     apiFetch<BultosDeEstacion>(`/produccion/mes/estaciones/${idEstacion}/bultos?${filtros(f)}`),
+  /** null = usar el límite de la estación madre o el general. */
+  horasAtraso: (idEstacion: number, horasAtraso: number | null) =>
+    apiFetch<{ modificado: boolean; horasAtraso: number | null }>(`/produccion/mes/estaciones/${idEstacion}/horas-atraso`, {
+      method: 'PATCH',
+      body: JSON.stringify({ horasAtraso }),
+    }),
   catalogos: () => apiFetch<CatalogosMes>('/produccion/mes/catalogos'),
   leer: (codigo: string, idEstacion: number | null, accion: Accion) => {
     const q = new URLSearchParams({ codigo, accion })

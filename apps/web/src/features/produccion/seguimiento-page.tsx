@@ -16,7 +16,7 @@ import { mesApi } from './api'
 import { DialogoHojas } from './components/dialogo-hojas'
 import { InsigniaTipo } from './components/insignia-tipo'
 import { TarjetaSeguimiento } from './components/item-seguimiento'
-import { imprimirEtiquetas, imprimirHojasViajeras } from './imprimir'
+import { imprimirEtiquetas, imprimirHojasDeRuta } from './imprimir'
 import type { BultoMes, ItemSeguimiento, LecturaHistorial, Seguimiento } from './types'
 import { conUnidad, dia, diasHasta, fechaHora, nuevoIdLectura } from './utiles'
 
@@ -170,7 +170,7 @@ export function SeguimientoOpPage() {
     if (!datos) return
     try {
       const r = await mesApi.hojas({ codigos: datos.orden.codigo })
-      await imprimirHojasViajeras(r.ordenes, marca)
+      await imprimirHojasDeRuta(r.ordenes, marca)
     } catch (e) {
       avisarError(e instanceof ApiError ? e.message : 'No se pudo generar la hoja')
     }
@@ -208,7 +208,7 @@ export function SeguimientoOpPage() {
         <h1 className="text-lg font-bold text-ink">Seguimiento de OP</h1>
         <div className="flex flex-wrap gap-2">
           <Button variant="outline" size="sm" onClick={() => setHojas(true)}>
-            <Printer /> Hojas viajeras
+            <Printer /> Hojas de ruta
           </Button>
           {tienePermiso('produccion.movimiento.capturar') && (
             <Button asChild size="sm">
@@ -239,7 +239,7 @@ export function SeguimientoOpPage() {
           <Cabecera datos={datos} />
           <div className="flex flex-wrap justify-end gap-2">
             <Button variant="outline" size="sm" onClick={hoja}>
-              <Printer /> Hoja viajera de {datos.orden.codigo}
+              <Printer /> Hoja de ruta de {datos.orden.codigo}
             </Button>
           </div>
           {datos.items.map((item) => (

@@ -2,6 +2,13 @@ import { ForbiddenException, Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { separarCantidad } from '../../common/cantidad-linea';
 import { codigoBulto } from '../../common/mes-codigos';
+import {
+  horasEntre,
+  limitesPorEstacion,
+  semaforoWip,
+  type SemaforoWip,
+} from '../../common/mes-wip';
+import { AuditoriaService } from '../auditoria/auditoria.service';
 import { PrismaService } from '../../prisma/prisma.service';
 
 /** Lo que hay en una estación: bultos y su cantidad, sin mezclar prendas con yardas. */
@@ -14,6 +21,8 @@ export interface Cantidades {
 export interface FiltrosEstaciones {
   idCliente?: number;
   idTipoOrden?: number;
+  /** Solo lo que lleva más horas que el límite de su estación. */
+  soloAtrasados?: boolean;
   /** Las dos empresas a la vez: pide `produccion.consolidado.ver`. */
   consolidado: boolean;
 }
@@ -60,9 +69,17 @@ const ESTADOS_EN_PLANTA = ['EN_PROCESO', 'TERMINADO'];
 
 @Injectable()
 export class MesEstacionesService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly auditoria: AuditoriaService,
+  ) {}
 
-  private alcance(f: FiltrosEstaciones, a: Actor): Prisma.BultoWhereInput {
+  private alcance(
+    f: FiltrosEstaciones,
+    a: Actor,
+    limites: Map<number, number>,
+    ahora: Date,
+  ): Prisma.BultoWhereInput {
     if (f.consolidado && !a.puedeConsolidado)
       throw new ForbiddenException(
         'No tenés permiso para ver las dos empresas a la vez.',
@@ -76,6 +93,15 @@ export class MesEstacionesService {
       idEstacion: { not: null },
       ...(f.consolidado ? {} : { idEmpresa: a.idEmpresa }),
       ...(Object.keys(linea).length > 0 ? { linea } : {}),
+      // Atrasado = lleva MÁS horas que el límite de SU estación (cada una el suyo).
+      ...(f.soloAtrasados
+        ? {
+            OR: [...limites].map(([idEstacion, horas]) => ({
+              idEstacion,
+              desde: { lt: new Date(ahora.getTime() - horas * 3_600_000) },
+            })),
+          }
+        : {}),
     };
   }
 
@@ -98,23 +124,26 @@ export class MesEstacionesService {
    * Solo lectura: no escribe nada.
    */
   async resumen(f: FiltrosEstaciones, actor: Actor) {
-    const where = this.alcance(f, actor);
-    const hoy = new Date().toLocaleDateString('en-CA', {
+    const ahora = new Date();
+    const hoy = ahora.toLocaleDateString('en-CA', {
       timeZone: 'America/Guatemala',
     });
-    const [estaciones, bultos] = await Promise.all([
-      this.prisma.estacion.findMany({
-        where: { activa: true },
-        orderBy: [{ orden: 'asc' }, { idEstacion: 'asc' }],
-      }),
-      this.prisma.bulto.findMany({ where, include: INCLUDE_BULTO }),
-    ]);
+    const estaciones = await this.prisma.estacion.findMany({
+      where: { activa: true },
+      orderBy: [{ orden: 'asc' }, { idEstacion: 'asc' }],
+    });
+    const limites = limitesPorEstacion(estaciones);
+    const bultos = await this.prisma.bulto.findMany({
+      where: this.alcance(f, actor, limites, ahora),
+      include: INCLUDE_BULTO,
+    });
 
     interface Acum {
       enProceso: Cantidades;
       terminado: Cantidades;
       urgentes: Cantidades;
       vencidos: Cantidades;
+      atrasados: Cantidades;
       masViejoDesde: Date | null;
       ordenes: Set<string>;
     }
@@ -136,6 +165,7 @@ export class MesEstacionesService {
           terminado: vacio(),
           urgentes: vacio(),
           vencidos: vacio(),
+          atrasados: vacio(),
           masViejoDesde: null,
           ordenes: new Set<string>(),
         } satisfies Acum);
@@ -144,6 +174,11 @@ export class MesEstacionesService {
       if (b.linea.tipoOrden.codigo === 'RUSH') sumar(a.urgentes, q);
       const fecha = b.linea.fechaCliente?.toISOString().slice(0, 10);
       if (fecha && fecha < hoy) sumar(a.vencidos, q);
+      if (
+        semaforoWip(horasEntre(b.desde, ahora), limites.get(b.idEstacion!)!) ===
+        'ATRASADO'
+      )
+        sumar(a.atrasados, q);
       if (!a.masViejoDesde || b.desde < a.masViejoDesde)
         a.masViejoDesde = b.desde;
       a.ordenes.add(`${op.idEmpresa}:${op.codigo}`);
@@ -191,6 +226,7 @@ export class MesEstacionesService {
       terminado: vacio(),
       urgentes: vacio(),
       vencidos: vacio(),
+      atrasados: vacio(),
     };
     for (const a of acum.values())
       for (const k of [
@@ -198,6 +234,7 @@ export class MesEstacionesService {
         'terminado',
         'urgentes',
         'vencidos',
+        'atrasados',
       ] as const) {
         total[k].bultos += a[k].bultos;
         total[k].piezas += a[k].piezas;
@@ -205,12 +242,17 @@ export class MesEstacionesService {
       }
 
     return {
-      generadoEn: new Date(),
+      generadoEn: ahora,
       consolidado: f.consolidado,
       ordenes: ordenes.size,
       total,
       estaciones: estaciones.map((e) => {
         const a = acum.get(e.idEstacion);
+        const limiteHoras = limites.get(e.idEstacion)!;
+        // El semáforo de la estación lo manda su bulto más viejo.
+        const semaforo: SemaforoWip | null = a?.masViejoDesde
+          ? semaforoWip(horasEntre(a.masViejoDesde, ahora), limiteHoras)
+          : null;
         return {
           idEstacion: e.idEstacion,
           codigo: e.codigo,
@@ -223,6 +265,10 @@ export class MesEstacionesService {
           terminado: a?.terminado ?? vacio(),
           urgentes: a?.urgentes ?? vacio(),
           vencidos: a?.vencidos ?? vacio(),
+          atrasados: a?.atrasados ?? vacio(),
+          horasAtraso: e.horasAtraso,
+          limiteHoras,
+          semaforo,
           masViejoDesde: a?.masViejoDesde ?? null,
           ordenes: a?.ordenes.size ?? 0,
         };
@@ -241,7 +287,12 @@ export class MesEstacionesService {
    * es lo que se atiende primero. Con tope: sobre eso se pide filtrar.
    */
   async bultos(idEstacion: number, f: FiltrosEstaciones, actor: Actor) {
-    const where = this.alcance(f, actor);
+    const ahora = new Date();
+    const todas = await this.prisma.estacion.findMany({
+      where: { activa: true },
+    });
+    const limites = limitesPorEstacion(todas);
+    const where = this.alcance(f, actor, limites, ahora);
     const estacion = await this.prisma.estacion.findFirst({
       where: { idEstacion, activa: true },
       include: { subestaciones: { select: { idEstacion: true } } },
@@ -270,7 +321,7 @@ export class MesEstacionesService {
     const nombreEmpresa = new Map(
       empresas.map((e) => [e.idEmpresa, e.nombreComercial]),
     );
-    const hoy = new Date().toLocaleDateString('en-CA', {
+    const hoy = ahora.toLocaleDateString('en-CA', {
       timeZone: 'America/Guatemala',
     });
     return {
@@ -284,8 +335,13 @@ export class MesEstacionesService {
       bultos: filas.map((b) => {
         const q = this.cantidadDe(b);
         const fecha = b.linea.fechaCliente?.toISOString().slice(0, 10) ?? null;
+        const horas = horasEntre(b.desde, ahora);
+        const limiteHoras = limites.get(b.idEstacion!)!;
         return {
           idBulto: b.idBulto,
+          horas: Math.round(horas * 10) / 10,
+          limiteHoras,
+          semaforo: semaforoWip(horas, limiteHoras),
           codigoBulto: codigoBulto(b.idBulto),
           estado: b.estado,
           cantidad: b.cantidad,
@@ -309,5 +365,45 @@ export class MesEstacionesService {
         };
       }),
     };
+  }
+
+  /**
+   * Cambia el límite de horas de una estación (null = el de su madre o el general).
+   * Aplica al instante a lo que ya está en planta: el atraso se calcula al consultar.
+   */
+  async configurarHorasAtraso(
+    idEstacion: number,
+    horasAtraso: number | null,
+    actor: { idUsuario: number; idEmpresa: number },
+  ) {
+    const e = await this.prisma.estacion.findFirst({
+      where: { idEstacion, activa: true },
+      select: {
+        idEstacion: true,
+        codigo: true,
+        nombre: true,
+        horasAtraso: true,
+      },
+    });
+    if (!e) return null;
+    if (e.horasAtraso === horasAtraso)
+      return { modificado: false, horasAtraso };
+    await this.prisma.estacion.update({
+      where: { idEstacion },
+      data: { horasAtraso },
+    });
+    await this.auditoria.registrar({
+      idUsuario: actor.idUsuario,
+      idEmpresa: actor.idEmpresa,
+      entidad: 'produccion.estacion',
+      idEntidad: String(idEstacion),
+      accion: 'UPDATE',
+      datosAnteriores: { horasAtraso: e.horasAtraso },
+      datosNuevos: {
+        estacion: e.nombre,
+        horasAtraso,
+      },
+    });
+    return { modificado: true, horasAtraso };
   }
 }

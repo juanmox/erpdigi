@@ -204,6 +204,9 @@ export interface CantidadesEstacion {
   yardas: number
 }
 
+/** Lo calcula el servidor con el límite de horas de cada estación. */
+export type SemaforoWip = 'AL_DIA' | 'POR_VENCER' | 'ATRASADO'
+
 export interface EstacionResumen {
   idEstacion: number
   codigo: string
@@ -217,6 +220,14 @@ export interface EstacionResumen {
   terminado: CantidadesEstacion
   urgentes: CantidadesEstacion
   vencidos: CantidadesEstacion
+  /** Llevan más horas que el límite de su estación. */
+  atrasados: CantidadesEstacion
+  /** Lo configurado en la estación (null = el de su madre o el general). */
+  horasAtraso: number | null
+  /** El que se aplica de verdad. */
+  limiteHoras: number
+  /** null si la estación está vacía. */
+  semaforo: SemaforoWip | null
   masViejoDesde: string | null
   ordenes: number
 }
@@ -225,7 +236,7 @@ export interface ResumenEstaciones {
   generadoEn: string
   consolidado: boolean
   ordenes: number
-  total: { enProceso: CantidadesEstacion; terminado: CantidadesEstacion; urgentes: CantidadesEstacion; vencidos: CantidadesEstacion }
+  total: { enProceso: CantidadesEstacion; terminado: CantidadesEstacion; urgentes: CantidadesEstacion; vencidos: CantidadesEstacion; atrasados: CantidadesEstacion }
   estaciones: EstacionResumen[]
   opciones: {
     tiposOrden: { idTipoOrden: number; codigo: string; nombre: string }[]
@@ -240,6 +251,10 @@ export interface BultoEnEstacion {
   cantidad: number
   unidad: 'pz' | 'yd'
   desde: string
+  /** Horas que lleva ahí, el límite de su estación y el semáforo: los decide el servidor. */
+  horas: number
+  limiteHoras: number
+  semaforo: SemaforoWip
   estacion: { codigo: string; nombre: string }
   empresa: string | null
   orden: { codigo: string; cliente: string | null }
@@ -264,5 +279,6 @@ export interface BultosDeEstacion {
 export interface FiltrosEstaciones {
   idCliente?: number
   idTipoOrden?: number
+  soloAtrasados?: boolean
   consolidado?: boolean
 }
