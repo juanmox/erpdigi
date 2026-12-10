@@ -17,7 +17,7 @@ export function InventarioPage() {
 
   return (
     <div className="mx-auto max-w-7xl space-y-4 p-4">
-      <h1 className="text-xl font-semibold">Inventario · Insumos</h1>
+      <h1 className="text-xl font-semibold">Ingreso de Insumos</h1>
 
       <Tabs defaultValue="insumos">
         <TabsList>

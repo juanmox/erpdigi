@@ -96,7 +96,7 @@ function useItemsNav(): NavItemInfo[] {
       : []),
     // Inventario: hoy solo el catálogo de insumos. `IV` es el código del módulo en
     // `app/modulos.ts` y no choca con ninguno de los demás.
-    ...(tienePermiso('inventario.insumo.ver') ? [{ to: moduloInventario.ruta!, codigo: moduloInventario.codigo, etiqueta: moduloInventario.nombre }] : []),
+    ...(tienePermiso('inventario.insumo.ver') ? [{ to: moduloInventario.ruta!, codigo: moduloInventario.codigo, etiqueta: 'Ingreso de Insumos' }] : []),
     ...(tienePermiso('costeo.rollo.ver') ? [{ to: '/costeo/rollos', codigo: 'CR', etiqueta: 'Gestión de Rollos' }] : []),
     ...(tienePermiso('costeo.orden.ver') ? [{ to: '/costeo/ordenes', codigo: 'OP', etiqueta: 'Órdenes de Producción' }] : []),
     // El formulario es para quien registra; los validadores trabajan desde el
@@ -115,7 +115,7 @@ function useItemsNav(): NavItemInfo[] {
     ...(tienePermiso('costeo.dashboard.ver') ? [{ to: '/costeo/reportes', codigo: 'RS', etiqueta: 'Reportes de Costeo' }] : []),
     ...(tienePermiso('costeo.of.ver') ? [{ to: '/costeo/facturacion', codigo: 'OF', etiqueta: 'Órdenes de Facturación' }] : []),
     // `EM` no choca con ningún otro código del sidebar (IN RC CR OP RE IO CE RS OF DB).
-    ...(tienePermiso('costeo.material.ver') ? [{ to: '/costeo/materiales', codigo: 'EM', etiqueta: 'Explosión de materiales' }] : []),
+    ...(tienePermiso('costeo.material.ver') ? [{ to: '/costeo/materiales', codigo: 'EM', etiqueta: 'Ingresos x Planificador' }] : []),
     // MES. `ES`, `ET` y `SO` no chocan con ningún otro código del sidebar.
     ...(tienePermiso('produccion.movimiento.capturar') ? [{ to: '/produccion/escanear', codigo: 'ES', etiqueta: 'Escanear' }] : []),
     ...(tienePermiso('produccion.mes.ver') ? [{ to: '/produccion/estaciones', codigo: 'ET', etiqueta: 'Estaciones' }] : []),

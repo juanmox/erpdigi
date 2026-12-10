@@ -26,7 +26,7 @@ export const MODULOS: ModuloInfo[] = [
   },
   {
     codigo: 'IV',
-    nombre: 'Inventario',
+    nombre: 'Ingreso de Insumos',
     descripcion: 'Catálogo de insumos y sus costos. Rollos y almacenes, próximamente.',
     ruta: '/inventario/insumos',
     permiso: 'inventario.insumo.ver',

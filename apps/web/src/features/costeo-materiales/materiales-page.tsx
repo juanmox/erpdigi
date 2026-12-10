@@ -266,7 +266,7 @@ export function MaterialesPage() {
     <div className="mx-auto w-full max-w-7xl space-y-4 p-4 sm:p-6">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h1 className="text-xl font-semibold">Explosión de materiales</h1>
+          <h1 className="text-xl font-semibold">Ingresos x Planificador</h1>
           <p className="text-muted-foreground text-sm">
             Los insumos que el planificador pide a bodega para cada OP, y su entrega.
           </p>
