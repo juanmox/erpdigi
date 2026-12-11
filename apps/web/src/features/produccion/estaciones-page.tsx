@@ -14,7 +14,7 @@ import { cn } from '@/lib/utils'
 import { mesApi } from './api'
 import { InsigniaTipo } from './components/insignia-tipo'
 import { VistaRacks } from './components/racks'
-import { ResumenPrendasDialog } from './components/resumen-prendas'
+import { ResumenPrendas, ResumenPrendasDialog } from './components/resumen-prendas'
 import type { BultoEnEstacion, CantidadesEstacion, EstacionResumen, FiltrosEstaciones, ResumenEstaciones, SemaforoWip } from './types'
 import { conUnidad, dia, haceCuanto, ubicacionTexto } from './utiles'
 
@@ -240,14 +240,17 @@ function TarjetaTransito({ t, onAbrir }: { t: ResumenEstaciones['transito']; onA
 function DetalleEstacion({
   grupo,
   filtros,
+  alcance,
   onCerrar,
 }: {
   /** null: el detalle de lo que va en tránsito. */
   grupo: Grupo | null
   filtros: FiltrosEstaciones
+  /** Los filtros de la página en palabras, para el resumen impreso. */
+  alcance: string[]
   onCerrar: () => void
 }) {
-  const [vista, setVista] = useState<'bultos' | 'racks'>('bultos')
+  const [vista, setVista] = useState<'bultos' | 'resumen' | 'racks'>('bultos')
   // Una línea dentro de la estación, además de los filtros de la página.
   const [linea, setLinea] = useState<number | undefined>(filtros.idLineaPlanta)
   const delDetalle = { ...filtros, idLineaPlanta: linea }
@@ -266,20 +269,22 @@ function DetalleEstacion({
             {grupo ? grupo.estacion.nombre : 'En tránsito'} <span className="font-mono text-xs font-normal text-ink-faint">{grupo?.estacion.codigo}</span>
           </DialogTitle>
           <DialogDescription>
-            Del más viejo al más nuevo: lo que lleva más tiempo ahí se atiende primero.
-            {data?.truncado && ` Se muestran los primeros ${data.bultos.length} de ${data.total}: filtrá por cliente o tipo de orden.`}
+            {vista === 'resumen' && 'Prendas que hay ahora aquí, por estilo, deporte y talla.'}
+            {vista === 'racks' && 'Dónde está cada tote y qué lleva.'}
+            {vista === 'bultos' && 'Del más viejo al más nuevo: lo que lleva más tiempo ahí se atiende primero.'}
+            {vista === 'bultos' && data?.truncado && ` Se muestran los primeros ${data.bultos.length} de ${data.total}: filtrá por cliente o tipo de orden.`}
           </DialogDescription>
         </DialogHeader>
-        {grupo?.estacion.usaTote && (
-          <div className="flex gap-1" role="group" aria-label="Vista">
-            {(['bultos', 'racks'] as const).map((v) => (
+        {grupo && (
+          <div className="flex flex-wrap gap-1" role="group" aria-label="Vista">
+            {(grupo.estacion.usaTote ? (['bultos', 'resumen', 'racks'] as const) : (['bultos', 'resumen'] as const)).map((v) => (
               <Button key={v} size="sm" variant={vista === v ? 'default' : 'outline'} aria-pressed={vista === v} onClick={() => setVista(v)}>
-                {v === 'bultos' ? 'Bultos' : 'Racks y totes'}
+                {{ bultos: 'Bultos', resumen: 'Resumen de prendas', racks: 'Racks y totes' }[v]}
               </Button>
             ))}
           </div>
         )}
-        {vista === 'bultos' && grupo && grupo.lineas.length > 1 && filtros.idLineaPlanta === undefined && (
+        {vista !== 'racks' && grupo && grupo.lineas.length > 1 && filtros.idLineaPlanta === undefined && (
           <div className="flex flex-wrap gap-1" role="group" aria-label="Línea">
             <Button size="sm" variant={linea === undefined ? 'default' : 'outline'} aria-pressed={linea === undefined} onClick={() => setLinea(undefined)}>
               Todas
@@ -292,6 +297,18 @@ function DetalleEstacion({
           </div>
         )}
         {vista === 'racks' && grupo && <VistaRacks idEstacion={grupo.estacion.idEstacion} filtros={filtros} />}
+        {vista === 'resumen' && grupo && (
+          <ResumenPrendas
+            idEstacion={grupo.estacion.idEstacion}
+            filtros={delDetalle}
+            alcance={
+              // Dentro de la estación se puede elegir una línea además de los filtros de la página.
+              linea === undefined || linea === filtros.idLineaPlanta
+                ? alcance
+                : [...alcance, linea === 0 ? 'Sin línea' : `Línea ${grupo.lineas.find((l) => l.idLineaPlanta === linea)?.numero}`]
+            }
+          />
+        )}
         {vista === 'bultos' && isLoading && <p className="py-6 text-center text-sm text-ink-faint">Cargando…</p>}
         {vista === 'bultos' && error && <p className="py-6 text-center text-sm text-red-600">No se pudo cargar el detalle.</p>}
         {vista === 'bultos' && data && data.bultos.length === 0 && <p className="py-6 text-center text-sm text-ink-faint">Ya no hay nada aquí.</p>}
@@ -511,6 +528,13 @@ export function EstacionesPage() {
   const { ruta, aparte } = useMemo(() => armarGrupos(data?.estaciones ?? []), [data])
   const grupoAbierto = [...ruta, ...aparte].find((g) => g.estacion.idEstacion === abierta) ?? null
   const enPlanta = data ? sumar(data.total.enProceso, data.total.transito) : null
+  const alcance = [
+    data?.opciones.clientes.find((c) => String(c.idCliente) === idCliente)?.nombre,
+    data?.opciones.tiposOrden.find((x) => String(x.idTipoOrden) === idTipoOrden)?.nombre,
+    soloAtrasados ? 'Solo atrasados' : undefined,
+    linea === '0' ? 'Sin línea' : linea ? `Línea ${data?.opciones.lineas.find((l) => String(l.idLineaPlanta) === linea)?.numero}` : undefined,
+    filtros.consolidado ? 'Las dos empresas' : undefined,
+  ].filter((x): x is string => !!x)
 
   return (
     <div className={cn(pantalla ? 'fixed inset-0 z-50 overflow-auto bg-background p-6' : 'mx-auto max-w-7xl p-4')} data-pantalla={pantalla || undefined}>
@@ -661,18 +685,12 @@ export function EstacionesPage() {
         <ResumenPrendasDialog
           estaciones={data.estaciones}
           filtros={filtros}
-          alcance={[
-            data.opciones.clientes.find((c) => String(c.idCliente) === idCliente)?.nombre,
-            data.opciones.tiposOrden.find((x) => String(x.idTipoOrden) === idTipoOrden)?.nombre,
-            soloAtrasados ? 'Solo atrasados' : undefined,
-            linea === '0' ? 'Sin línea' : linea ? `Línea ${data.opciones.lineas.find((l) => String(l.idLineaPlanta) === linea)?.numero}` : undefined,
-            filtros.consolidado ? 'Las dos empresas' : undefined,
-          ].filter((x): x is string => !!x)}
+          alcance={alcance}
           onCerrar={() => setResumiendo(false)}
         />
       )}
       {configurando && data && <ConfigurarAtraso estaciones={data.estaciones} onCerrar={() => setConfigurando(false)} />}
-      {(grupoAbierto || abierta === 'transito') && <DetalleEstacion grupo={grupoAbierto} filtros={filtros} onCerrar={() => setAbierta(null)} />}
+      {(grupoAbierto || abierta === 'transito') && <DetalleEstacion grupo={grupoAbierto} filtros={filtros} alcance={alcance} onCerrar={() => setAbierta(null)} />}
     </div>
   )
 }

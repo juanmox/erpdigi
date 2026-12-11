@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import { Printer } from 'lucide-react'
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { useMarcaEmpresa } from '@/app/marca-empresa'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -21,7 +21,63 @@ function Fila({ nombre, g, total }: { nombre: string; g: GrupoPrendas; total?: b
   )
 }
 
-/** Prendas de una estación por estilo, deporte y talla. Por defecto, Confección. */
+/** Prendas de una estación por estilo, deporte y talla, con su botón de imprimir. */
+export function ResumenPrendas({
+  idEstacion,
+  filtros,
+  alcance,
+  children,
+}: {
+  idEstacion: number
+  filtros: FiltrosEstaciones
+  /** Los filtros en palabras, para el impreso. */
+  alcance: string[]
+  /** Lo que va a la izquierda del botón de imprimir. */
+  children?: ReactNode
+}) {
+  const marca = useMarcaEmpresa()
+  const { data, isLoading, error } = useQuery({
+    queryKey: ['mes', 'resumen-prendas', idEstacion, filtros],
+    queryFn: () => mesApi.resumenPrendas(idEstacion, filtros),
+    refetchInterval: 60_000,
+  })
+  return (
+    <>
+      <div className="flex flex-wrap items-end justify-between gap-2">
+        <div className="min-w-0">{children}</div>
+        <Button onClick={() => data && imprimirResumenPrendas(data, marca, alcance)} disabled={!data || data.ordenes === 0}>
+          <Printer /> Imprimir
+        </Button>
+      </div>
+      {isLoading && <p className="py-6 text-center text-sm text-ink-faint">Cargando…</p>}
+      {error && <p className="py-6 text-center text-sm text-red-600">No se pudo cargar el resumen.</p>}
+      {data && (
+        <>
+          <p className="text-base font-bold text-ink">
+            {data.estacion.nombre}: {data.ordenes} OP · {data.piezas} prendas
+            {data.yardas > 0 && ` · ${data.yardas} yd de servicio`}
+          </p>
+          {data.ordenes === 0 && <p className="text-sm text-ink-faint">No hay nada en esta estación.</p>}
+          {data.estilos.map((e) => (
+            <section key={e.estilo} className="rounded-lg border border-border p-3 text-sm">
+              <h3 className="mb-1 font-bold text-ink uppercase">{e.estilo}</h3>
+              <div className="space-y-1">
+                {e.deportes.map((d) => (
+                  <Fila key={d.deporte} nombre={d.deporte} g={d} />
+                ))}
+              </div>
+              <div className="mt-2 border-t border-border pt-1.5">
+                <Fila nombre={`Total de ${e.estilo}`} g={e} total />
+              </div>
+            </section>
+          ))}
+        </>
+      )}
+    </>
+  )
+}
+
+/** El resumen desde el encabezado de la página: se elige la estación. Por defecto, Confección. */
 export function ResumenPrendasDialog({
   estaciones,
   filtros,
@@ -34,15 +90,9 @@ export function ResumenPrendasDialog({
   alcance: string[]
   onCerrar: () => void
 }) {
-  const marca = useMarcaEmpresa()
   const [idEstacion, setIdEstacion] = useState(
     () => (estaciones.find((e) => e.codigo === 'CON') ?? estaciones[0]).idEstacion,
   )
-  const { data, isLoading, error } = useQuery({
-    queryKey: ['mes', 'resumen-prendas', idEstacion, filtros],
-    queryFn: () => mesApi.resumenPrendas(idEstacion, filtros),
-    refetchInterval: 60_000,
-  })
   return (
     <Dialog open onOpenChange={(v) => !v && onCerrar()}>
       <DialogContent className="max-h-[90svh] max-w-3xl overflow-y-auto">
@@ -50,8 +100,8 @@ export function ResumenPrendasDialog({
           <DialogTitle>Resumen de prendas</DialogTitle>
           <DialogDescription>Lo que hay ahora en la estación, por estilo, deporte y talla. {alcance.join(' · ')}</DialogDescription>
         </DialogHeader>
-        <div className="flex flex-wrap items-end justify-between gap-2">
-          <div className="min-w-0 sm:w-64">
+        <ResumenPrendas idEstacion={idEstacion} filtros={filtros} alcance={alcance}>
+          <div className="sm:w-64">
             <Label className="mb-1 block text-xs">Estación</Label>
             <Select value={String(idEstacion)} onValueChange={(v) => setIdEstacion(Number(v))}>
               <SelectTrigger className="w-full" aria-label="Estación del resumen">
@@ -66,34 +116,7 @@ export function ResumenPrendasDialog({
               </SelectContent>
             </Select>
           </div>
-          <Button onClick={() => data && imprimirResumenPrendas(data, marca, alcance)} disabled={!data || data.ordenes === 0}>
-            <Printer /> Imprimir
-          </Button>
-        </div>
-        {isLoading && <p className="py-6 text-center text-sm text-ink-faint">Cargando…</p>}
-        {error && <p className="py-6 text-center text-sm text-red-600">No se pudo cargar el resumen.</p>}
-        {data && (
-          <>
-            <p className="text-base font-bold text-ink">
-              {data.estacion.nombre}: {data.ordenes} OP · {data.piezas} prendas
-              {data.yardas > 0 && ` · ${data.yardas} yd de servicio`}
-            </p>
-            {data.ordenes === 0 && <p className="text-sm text-ink-faint">No hay nada en esta estación.</p>}
-            {data.estilos.map((e) => (
-              <section key={e.estilo} className="rounded-lg border border-border p-3 text-sm">
-                <h3 className="mb-1 font-bold text-ink uppercase">{e.estilo}</h3>
-                <div className="space-y-1">
-                  {e.deportes.map((d) => (
-                    <Fila key={d.deporte} nombre={d.deporte} g={d} />
-                  ))}
-                </div>
-                <div className="mt-2 border-t border-border pt-1.5">
-                  <Fila nombre={`Total de ${e.estilo}`} g={e} total />
-                </div>
-              </section>
-            ))}
-          </>
-        )}
+        </ResumenPrendas>
       </DialogContent>
     </Dialog>
   )
