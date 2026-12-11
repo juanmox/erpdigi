@@ -5,7 +5,9 @@ import {
   EstacionMes,
   evaluarIngreso,
   evaluarSalida,
+  pideConfirmacion,
   preseleccionar,
+  siguientePaso,
   RutaMes,
 } from './mes-secuencia';
 
@@ -57,12 +59,39 @@ describe('parsearCodigoMes', () => {
       tipo: 'ESTACION',
       codigo: 'CON',
     });
-    expect(parsearCodigoMes('TT7')).toEqual({ tipo: 'TOTE', numero: 7 });
+    expect(parsearCodigoMes('TT7')).toEqual({
+      tipo: 'CONTENEDOR',
+      contenedor: 'TOTE',
+      numero: 7,
+    });
     expect(codigoBulto(125)).toBe('BU125');
   });
   it('rechaza lo demás', () => {
     for (const t of ['', 'BU0', 'BUX', '36844', '26OF000001', 'HOLA'])
       expect(parsearCodigoMes(t)).toBeNull();
+  });
+});
+
+describe('siguientePaso', () => {
+  it('da la estación que sigue en la ruta, o nada si no se sabe', () => {
+    expect(siguientePaso(1, RUTA)).toBe(2);
+    expect(siguientePaso(5, RUTA)).toBeNull();
+    expect(siguientePaso(null, RUTA)).toBe(1);
+    expect(siguientePaso(1, null)).toBeNull();
+  });
+});
+
+describe('pideConfirmacion', () => {
+  const ingreso = (b: BultoMes, e: EstacionMes) =>
+    pideConfirmacion(evaluarIngreso(b, e, RUTA, CTX));
+  it('no pregunta por lo normal ni por saltarse estaciones', () => {
+    expect(ingreso(nuevo, IMP)).toBe(false);
+    expect(ingreso(bulto('TERMINADO', 1), CON)).toBe(false);
+  });
+  it('pregunta si retrocede, sale de la ruta o ya se despachó', () => {
+    expect(ingreso(bulto('TERMINADO', 3), COR)).toBe(true);
+    expect(ingreso(bulto('TERMINADO', 1), LAS)).toBe(true);
+    expect(ingreso(bulto('EXPORTADO', 5), CON)).toBe(true);
   });
 });
 

@@ -1,7 +1,7 @@
 import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
 import { cn } from '@/lib/utils'
-import type { ItemParaMover, Seleccion } from '../types'
+import type { ItemParaMover, LineaPlanta, Seleccion } from '../types'
 import { claveBulto, estadoTexto, sePuedeMarcar, tallasTexto } from '../utiles'
 import { InsigniaTipo } from './insignia-tipo'
 
@@ -11,12 +11,21 @@ export function TarjetaItem({
   tipo,
   seleccion,
   onCambiar,
+  lineas,
+  idLinea,
+  onLinea,
 }: {
   item: ItemParaMover
   tipo: 'OP' | 'BULTO'
   seleccion: Seleccion
   onCambiar: (clave: string, valor: Seleccion[string]) => void
+  /** Las líneas activas, y la elegida a mano para este ítem. */
+  lineas: LineaPlanta[]
+  idLinea?: number
+  onLinea: (id: number) => void
 }) {
+  // Sin elegir a mano: la que el servidor asignaría, o la que ya trae.
+  const porDefecto = item.lineaAutomatica ?? item.bultos.find((b) => b.idLineaPlanta !== null)?.idLineaPlanta ?? null
   return (
     <div className="rounded-xl border border-border bg-card p-3">
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
@@ -32,6 +41,26 @@ export function TarjetaItem({
         </div>
       )}
       {item.bultos.length === 0 && <div className="mt-2 text-sm text-ink-faint">El ítem no tiene cantidad.</div>}
+      {item.eligeLinea && (
+        <label className="mt-1 flex items-center gap-2 text-sm text-ink">
+          Línea
+          <select
+            value={idLinea ?? porDefecto ?? ''}
+            onChange={(e) => e.target.value && onLinea(Number(e.target.value))}
+            aria-label={`Línea de ${item.codigoLine}`}
+            className={cn('h-9 min-w-0 rounded-lg border border-input bg-background px-2 font-semibold', !(idLinea ?? porDefecto) && 'ring-2 ring-amber-500')}
+          >
+            <option value="">Elegir…</option>
+            {lineas.map((l) => (
+              <option key={l.idLineaPlanta} value={l.idLineaPlanta}>
+                {l.numero}
+                {l.nombre ? ` · ${l.nombre}` : ''}
+                {l.estilos.length > 0 ? ` · ${l.estilos.join(', ')}` : ''}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
       <ul className="mt-2 space-y-1.5">
         {item.bultos.map((b) => {
           const clave = claveBulto(item.idLinea, b.idBulto)
@@ -59,6 +88,12 @@ export function TarjetaItem({
                 <label className="min-w-0 flex-1 text-sm">
                   <span className="font-semibold text-ink">{estadoTexto(b.estado, b.estacion)}</span>
                   {b.codigo && <span className="ml-1 font-mono text-xs text-ink-faint">{b.codigo}</span>}
+                  {b.lineaPlanta !== null && <span className="ml-1 text-xs font-semibold text-ink-muted">Línea {b.lineaPlanta}</span>}
+                  {b.contenedor && (
+                    <span className="ml-1 text-xs text-ink-muted">
+                      {b.contenedor.tipo === 'TOTE' ? 'Tote' : 'Unipack'} {b.contenedor.numero}
+                    </span>
+                  )}
                 </label>
                 <Input
                   type="number"

@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { AlarmClock, Clock, Flame, Maximize2, Minimize2, RefreshCw, Settings2, TriangleAlert } from 'lucide-react'
+import { AlarmClock, Clock, Flame, Maximize2, Minimize2, RefreshCw, Settings2, Shirt, TriangleAlert } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Button } from '@/components/ui/button'
@@ -13,8 +13,10 @@ import { cantidadCorta } from '@/lib/cantidad-orden'
 import { cn } from '@/lib/utils'
 import { mesApi } from './api'
 import { InsigniaTipo } from './components/insignia-tipo'
-import type { CantidadesEstacion, EstacionResumen, FiltrosEstaciones, SemaforoWip } from './types'
-import { conUnidad, dia, haceCuanto } from './utiles'
+import { VistaRacks } from './components/racks'
+import { ResumenPrendasDialog } from './components/resumen-prendas'
+import type { BultoEnEstacion, CantidadesEstacion, EstacionResumen, FiltrosEstaciones, ResumenEstaciones, SemaforoWip } from './types'
+import { conUnidad, dia, haceCuanto, ubicacionTexto } from './utiles'
 
 const TODOS = '__todos__'
 
@@ -34,17 +36,43 @@ const sumar = (a: CantidadesEstacion, b: CantidadesEstacion): CantidadesEstacion
   yardas: a.yardas + b.yardas,
 })
 
+/** "Línea 5 · Tote 12 · Rack A, nivel 3". */
+function dondeFisico(b: BultoEnEstacion): string {
+  return [
+    b.lineaPlanta !== null && `Línea ${b.lineaPlanta}`,
+    b.contenedor?.nombre,
+    b.contenedor?.ubicacion && ubicacionTexto(b.contenedor.ubicacion),
+  ]
+    .filter(Boolean)
+    .join(' · ')
+}
+
 /** Una estación con sus subestaciones sumadas (Montaje bajo Diseño). */
 interface Grupo {
   estacion: EstacionResumen
   hijas: EstacionResumen[]
   enProceso: CantidadesEstacion
-  terminado: CantidadesEstacion
   urgentes: CantidadesEstacion
   vencidos: CantidadesEstacion
   atrasados: CantidadesEstacion
   semaforo: SemaforoWip | null
   masViejoDesde: string | null
+  lineas: EstacionResumen['lineas']
+  enTote: CantidadesEstacion
+  sinTote: CantidadesEstacion
+}
+
+/** Las líneas de la estación y sus subestaciones, juntas. */
+function juntarLineas(todas: EstacionResumen[]): EstacionResumen['lineas'] {
+  const m = new Map<number, EstacionResumen['lineas'][number]>()
+  for (const l of todas.flatMap((x) => x.lineas)) {
+    const a = m.get(l.idLineaPlanta)
+    m.set(
+      l.idLineaPlanta,
+      a ? { ...a, cantidades: sumar(a.cantidades, l.cantidades), atrasados: sumar(a.atrasados, l.atrasados), semaforo: peor([a.semaforo, l.semaforo])! } : l,
+    )
+  }
+  return [...m.values()].sort((a, b) => (a.numero ?? 1000) - (b.numero ?? 1000))
 }
 
 function armarGrupos(estaciones: EstacionResumen[]): { ruta: Grupo[]; aparte: Grupo[] } {
@@ -53,22 +81,24 @@ function armarGrupos(estaciones: EstacionResumen[]): { ruta: Grupo[]; aparte: Gr
     xs.map((x) => x.masViejoDesde).filter((x): x is string => !!x).sort()[0] ?? null
   const grupo = (e: EstacionResumen): Grupo => {
     const todas = [e, ...hijasDe(e.idEstacion)]
-    const suma = (k: 'enProceso' | 'terminado' | 'urgentes' | 'vencidos' | 'atrasados') =>
+    const suma = (k: 'enProceso' | 'urgentes' | 'vencidos' | 'atrasados' | 'enTote' | 'sinTote') =>
       todas.map((x) => x[k]).reduce(sumar, { bultos: 0, piezas: 0, yardas: 0 })
     return {
       estacion: e,
       hijas: hijasDe(e.idEstacion),
       enProceso: suma('enProceso'),
-      terminado: suma('terminado'),
       urgentes: suma('urgentes'),
       vencidos: suma('vencidos'),
       atrasados: suma('atrasados'),
       semaforo: peor(todas.map((x) => x.semaforo)),
       masViejoDesde: masViejo(todas),
+      lineas: juntarLineas(todas),
+      enTote: suma('enTote'),
+      sinTote: suma('sinTote'),
     }
   }
   const raices = estaciones.filter((e) => e.idEstacionPadre === null).map(grupo)
-  // Hold, Devoluciones y Tránsito no son un paso de la ruta: van aparte, como "en espera".
+  // Hold y Devoluciones no son un paso de la ruta: van aparte, como "en espera".
   return { ruta: raices.filter((g) => !g.estacion.fueraDeRuta), aparte: raices.filter((g) => g.estacion.fueraDeRuta) }
 }
 
@@ -83,14 +113,15 @@ function Dato({ icono: Icono, texto, className }: { icono: typeof Flame; texto: 
 
 function TarjetaEstacion({ g, onAbrir }: { g: Grupo; onAbrir: () => void }) {
   const { estacion: e } = g
-  const total = sumar(g.enProceso, g.terminado)
+  const total = g.enProceso
   const vacia = total.bultos === 0
   const sem = g.semaforo
   return (
     <button
       type="button"
       onClick={onAbrir}
-      disabled={vacia}
+      // Con racks se abre aunque no tenga trabajo: hay totes que mirar.
+      disabled={vacia && !e.usaTote}
       data-estacion={e.codigo}
       className={cn(
         'flex min-w-0 flex-col gap-2 rounded-xl border border-border bg-card p-3 text-left transition',
@@ -108,15 +139,24 @@ function TarjetaEstacion({ g, onAbrir }: { g: Grupo; onAbrir: () => void }) {
         <span className="text-xs text-ink-muted">{total.yardas > 0 && total.piezas === 0 ? '' : 'pz'}</span>
       </div>
       <div className="text-xs text-ink-muted">
-        {vacia ? (
-          'Sin trabajo'
-        ) : (
-          <>
-            {g.enProceso.bultos} en proceso · {g.terminado.bultos} esperan salir
-            <span className="text-ink-faint"> · {total.bultos} bulto(s)</span>
-          </>
-        )}
+        {vacia ? 'Sin trabajo' : `${total.bultos} bulto(s)`}
+        {!vacia && e.usaTote && ` · en totes ${piezasYardas(g.enTote)}${g.sinTote.bultos > 0 ? `, sin tote ${piezasYardas(g.sinTote)}` : ''}`}
       </div>
+      {g.lineas.length > 0 && (
+        <ul className="flex flex-wrap gap-1" aria-label={`Por línea en ${e.nombre}`}>
+          {g.lineas.map((l) => (
+            <li
+              key={l.idLineaPlanta}
+              className={cn(
+                'rounded-md border px-1.5 py-0.5 text-[11px] font-semibold tabular-nums',
+                l.semaforo === 'ATRASADO' ? 'border-red-500/60 text-red-600' : l.semaforo === 'POR_VENCER' ? 'border-amber-500/60 text-amber-600' : 'border-border text-ink',
+              )}
+            >
+              {l.numero === null ? 'Sin línea' : `L${l.numero}`}: {piezasYardas(l.cantidades)}
+            </li>
+          ))}
+        </ul>
+      )}
       {!vacia && (
         <div className="mt-auto flex flex-wrap items-center gap-x-3 gap-y-1">
           {g.masViejoDesde && (
@@ -131,17 +171,67 @@ function TarjetaEstacion({ g, onAbrir }: { g: Grupo; onAbrir: () => void }) {
           {g.vencidos.bultos > 0 && <Dato icono={TriangleAlert} texto={`${piezasYardas(g.vencidos)} vencido`} className="text-red-600" />}
         </div>
       )}
-      {g.hijas.some((h) => h.enProceso.bultos + h.terminado.bultos > 0) && (
+      {g.hijas.some((h) => h.enProceso.bultos > 0) && (
         <ul className="border-t border-border pt-1.5 text-[11px] text-ink-muted">
           {g.hijas
-            .filter((h) => h.enProceso.bultos + h.terminado.bultos > 0)
+            .filter((h) => h.enProceso.bultos > 0)
             .map((h) => (
               <li key={h.idEstacion} className="flex justify-between gap-2">
                 <span className="truncate">↳ {h.nombre}</span>
-                <span className="tabular-nums">{piezasYardas(sumar(h.enProceso, h.terminado))}</span>
+                <span className="tabular-nums">{piezasYardas(h.enProceso)}</span>
               </li>
             ))}
         </ul>
+      )}
+    </button>
+  )
+}
+
+/** Lo que salió de una estación y todavía no entró a otra: no hay que escanear nada para que aparezca. */
+function TarjetaTransito({ t, onAbrir }: { t: ResumenEstaciones['transito']; onAbrir: () => void }) {
+  const vacia = t.cantidades.bultos === 0
+  return (
+    <button
+      type="button"
+      onClick={onAbrir}
+      disabled={vacia}
+      data-estacion="TRANSITO"
+      className={cn(
+        'flex min-w-0 flex-col gap-2 rounded-xl border-2 border-dashed border-border bg-card p-3 text-left transition',
+        vacia ? 'opacity-55' : 'hover:border-accent-brand hover:shadow-sm focus-visible:ring-2 focus-visible:ring-accent-brand',
+        !vacia && (t.semaforo === 'ATRASADO' || t.vencidos.bultos > 0) && 'border-red-500/60',
+      )}
+    >
+      <h3 className="text-sm font-bold text-ink">En tránsito</h3>
+      <div className="flex items-baseline gap-1.5">
+        <span className="text-3xl font-bold tabular-nums text-ink">{vacia ? '0' : piezasYardas(t.cantidades)}</span>
+        <span className="text-xs text-ink-muted">{t.cantidades.yardas > 0 && t.cantidades.piezas === 0 ? '' : 'pz'}</span>
+      </div>
+      <div className="text-xs text-ink-muted">
+        {vacia ? 'Nada entre estaciones' : `${t.ordenes} OP · ${t.cantidades.bultos} bulto(s) que salieron y no han entrado a otra`}
+      </div>
+      {!vacia && (
+        <>
+          <ul className="space-y-0.5 text-[11px] text-ink-muted">
+            {t.tramos.slice(0, 5).map((x) => (
+              <li key={`${x.de}>${x.a}`} className="flex justify-between gap-2">
+                <span className="truncate">
+                  {x.de} → {x.a ?? 'sin ruta'}
+                </span>
+                <span className="tabular-nums">{piezasYardas(x.cantidades)}</span>
+              </li>
+            ))}
+            {t.tramos.length > 5 && <li>y {t.tramos.length - 5} más</li>}
+          </ul>
+          <div className="mt-auto flex flex-wrap items-center gap-x-3 gap-y-1">
+            {t.masViejoDesde && (
+              <Dato icono={Clock} texto={`El más viejo: ${haceCuanto(t.masViejoDesde).replace('hace ', '')}`} className={t.semaforo ? COLOR_SEMAFORO[t.semaforo] : 'text-ink-muted'} />
+            )}
+            {t.atrasados.bultos > 0 && <Dato icono={AlarmClock} texto={`${piezasYardas(t.atrasados)} atrasado`} className="text-red-600" />}
+            {t.urgentes.bultos > 0 && <Dato icono={Flame} texto={`${piezasYardas(t.urgentes)} urgente`} className="text-red-600" />}
+            {t.vencidos.bultos > 0 && <Dato icono={TriangleAlert} texto={`${piezasYardas(t.vencidos)} vencido`} className="text-red-600" />}
+          </div>
+        </>
       )}
     </button>
   )
@@ -152,31 +242,60 @@ function DetalleEstacion({
   filtros,
   onCerrar,
 }: {
-  grupo: Grupo
+  /** null: el detalle de lo que va en tránsito. */
+  grupo: Grupo | null
   filtros: FiltrosEstaciones
   onCerrar: () => void
 }) {
+  const [vista, setVista] = useState<'bultos' | 'racks'>('bultos')
+  // Una línea dentro de la estación, además de los filtros de la página.
+  const [linea, setLinea] = useState<number | undefined>(filtros.idLineaPlanta)
+  const delDetalle = { ...filtros, idLineaPlanta: linea }
   const { data, isLoading, error } = useQuery({
-    queryKey: ['mes', 'estacion', grupo.estacion.idEstacion, filtros],
-    queryFn: () => mesApi.bultosDeEstacion(grupo.estacion.idEstacion, filtros),
+    queryKey: ['mes', 'estacion', grupo?.estacion.idEstacion ?? 'transito', delDetalle],
+    queryFn: () => (grupo ? mesApi.bultosDeEstacion(grupo.estacion.idEstacion, delDetalle) : mesApi.bultosEnTransito(delDetalle)),
     refetchInterval: 60_000,
   })
+  const enTransito = !grupo
+  const donde = (b: BultoEnEstacion) => (b.estado === 'TERMINADO' ? `${b.estacion.nombre} → ${b.siguiente ?? 'sin ruta'}` : 'En proceso')
   return (
     <Dialog open onOpenChange={(v) => !v && onCerrar()}>
       <DialogContent className="max-h-[90svh] max-w-5xl overflow-y-auto">
         <DialogHeader>
           <DialogTitle>
-            {grupo.estacion.nombre} <span className="font-mono text-xs font-normal text-ink-faint">{grupo.estacion.codigo}</span>
+            {grupo ? grupo.estacion.nombre : 'En tránsito'} <span className="font-mono text-xs font-normal text-ink-faint">{grupo?.estacion.codigo}</span>
           </DialogTitle>
           <DialogDescription>
             Del más viejo al más nuevo: lo que lleva más tiempo ahí se atiende primero.
             {data?.truncado && ` Se muestran los primeros ${data.bultos.length} de ${data.total}: filtrá por cliente o tipo de orden.`}
           </DialogDescription>
         </DialogHeader>
-        {isLoading && <p className="py-6 text-center text-sm text-ink-faint">Cargando…</p>}
-        {error && <p className="py-6 text-center text-sm text-red-600">No se pudo cargar el detalle.</p>}
-        {data && data.bultos.length === 0 && <p className="py-6 text-center text-sm text-ink-faint">Ya no hay nada en esta estación.</p>}
-        {data && data.bultos.length > 0 && (
+        {grupo?.estacion.usaTote && (
+          <div className="flex gap-1" role="group" aria-label="Vista">
+            {(['bultos', 'racks'] as const).map((v) => (
+              <Button key={v} size="sm" variant={vista === v ? 'default' : 'outline'} aria-pressed={vista === v} onClick={() => setVista(v)}>
+                {v === 'bultos' ? 'Bultos' : 'Racks y totes'}
+              </Button>
+            ))}
+          </div>
+        )}
+        {vista === 'bultos' && grupo && grupo.lineas.length > 1 && filtros.idLineaPlanta === undefined && (
+          <div className="flex flex-wrap gap-1" role="group" aria-label="Línea">
+            <Button size="sm" variant={linea === undefined ? 'default' : 'outline'} aria-pressed={linea === undefined} onClick={() => setLinea(undefined)}>
+              Todas
+            </Button>
+            {grupo.lineas.map((l) => (
+              <Button key={l.idLineaPlanta} size="sm" variant={linea === l.idLineaPlanta ? 'default' : 'outline'} aria-pressed={linea === l.idLineaPlanta} onClick={() => setLinea(l.idLineaPlanta)}>
+                {l.numero === null ? 'Sin línea' : `Línea ${l.numero}`}
+              </Button>
+            ))}
+          </div>
+        )}
+        {vista === 'racks' && grupo && <VistaRacks idEstacion={grupo.estacion.idEstacion} filtros={filtros} />}
+        {vista === 'bultos' && isLoading && <p className="py-6 text-center text-sm text-ink-faint">Cargando…</p>}
+        {vista === 'bultos' && error && <p className="py-6 text-center text-sm text-red-600">No se pudo cargar el detalle.</p>}
+        {vista === 'bultos' && data && data.bultos.length === 0 && <p className="py-6 text-center text-sm text-ink-faint">Ya no hay nada aquí.</p>}
+        {vista === 'bultos' && data && data.bultos.length > 0 && (
           <>
             {/* Tabla desde `lg`; abajo, tarjetas: una tabla de 8 columnas no entra en un teléfono. */}
             <div className="hidden overflow-x-auto rounded-lg border border-border lg:block">
@@ -188,7 +307,7 @@ function DetalleEstacion({
                     <th className="px-3 py-2">Cliente</th>
                     <th className="px-3 py-2">Ítem</th>
                     <th className="px-3 py-2 text-right">Cant.</th>
-                    <th className="px-3 py-2">Estado</th>
+                    <th className="px-3 py-2">{enTransito ? 'De → a' : 'Estado'}</th>
                     <th className="px-3 py-2">Fecha cliente</th>
                     {filtros.consolidado && <th className="px-3 py-2">Empresa</th>}
                   </tr>
@@ -214,9 +333,10 @@ function DetalleEstacion({
                         <div className="font-mono text-[10px] text-ink-faint">
                           {b.item.codigoLine} · {b.codigoBulto}
                         </div>
+                        {dondeFisico(b) && <div className="text-xs font-semibold text-ink-muted">{dondeFisico(b)}</div>}
                       </td>
                       <td className="px-3 py-2 text-right font-semibold tabular-nums">{conUnidad(b.cantidad, b.unidad)}</td>
-                      <td className="px-3 py-2 whitespace-nowrap text-xs">{b.estado === 'TERMINADO' ? 'Esperando salir' : 'En proceso'}</td>
+                      <td className="px-3 py-2 whitespace-nowrap text-xs">{donde(b)}</td>
                       <td className={cn('px-3 py-2 whitespace-nowrap', b.item.vencido && 'font-semibold text-red-600')}>
                         {dia(b.item.fechaCliente)}
                         {b.item.vencido && ' · vencida'}
@@ -243,10 +363,11 @@ function DetalleEstacion({
                   </div>
                   <div className="mt-1 flex flex-wrap gap-x-3 text-xs text-ink-muted">
                     <span className={cn(b.semaforo !== 'AL_DIA' && COLOR_SEMAFORO[b.semaforo])}>
-                      {b.estado === 'TERMINADO' ? 'Espera salir' : 'En proceso'} hace {haceCuanto(b.desde).replace('hace ', '')}
+                      {donde(b)} · hace {haceCuanto(b.desde).replace('hace ', '')}
                       {b.semaforo === 'ATRASADO' && ` · atrasado (límite ${b.limiteHoras} h)`}
                     </span>
                     <span className={cn(b.item.vencido && 'font-semibold text-red-600')}>Cliente: {dia(b.item.fechaCliente)}</span>
+                    {dondeFisico(b) && <span className="font-semibold">{dondeFisico(b)}</span>}
                     {filtros.consolidado && b.empresa && <span>{b.empresa}</span>}
                   </div>
                 </li>
@@ -351,9 +472,11 @@ export function EstacionesPage() {
   const [idCliente, setIdCliente] = useState('')
   const [idTipoOrden, setIdTipoOrden] = useState('')
   const [consolidado, setConsolidado] = useState(false)
-  const [abierta, setAbierta] = useState<number | null>(null)
+  const [abierta, setAbierta] = useState<number | 'transito' | null>(null)
   const [soloAtrasados, setSoloAtrasados] = useState(false)
+  const [linea, setLinea] = useState('')
   const [configurando, setConfigurando] = useState(false)
+  const [resumiendo, setResumiendo] = useState(false)
   // Pantalla de planta (TV): ocupa todo, sin filtros, y se refresca más seguido.
   const [pantalla, setPantalla] = useState(false)
   useEffect(() => {
@@ -376,6 +499,7 @@ export function EstacionesPage() {
     idCliente: idCliente ? Number(idCliente) : undefined,
     idTipoOrden: idTipoOrden ? Number(idTipoOrden) : undefined,
     soloAtrasados: soloAtrasados || undefined,
+    idLineaPlanta: linea === '' ? undefined : Number(linea),
     consolidado: puedeConsolidado && consolidado,
   }
   const { data, isFetching, error, refetch, dataUpdatedAt } = useQuery({
@@ -386,7 +510,7 @@ export function EstacionesPage() {
   })
   const { ruta, aparte } = useMemo(() => armarGrupos(data?.estaciones ?? []), [data])
   const grupoAbierto = [...ruta, ...aparte].find((g) => g.estacion.idEstacion === abierta) ?? null
-  const enPlanta = data ? sumar(data.total.enProceso, data.total.terminado) : null
+  const enPlanta = data ? sumar(data.total.enProceso, data.total.transito) : null
 
   return (
     <div className={cn(pantalla ? 'fixed inset-0 z-50 overflow-auto bg-background p-6' : 'mx-auto max-w-7xl p-4')} data-pantalla={pantalla || undefined}>
@@ -399,6 +523,12 @@ export function EstacionesPage() {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          {!pantalla && data && (
+            <Button variant="outline" size="sm" onClick={() => setResumiendo(true)}>
+              <Shirt className="size-4" aria-hidden />
+              Resumen de prendas
+            </Button>
+          )}
           {puedeConfigurar && !pantalla && data && (
             <Button variant="outline" size="sm" onClick={() => setConfigurando(true)}>
               <Settings2 className="size-4" aria-hidden />
@@ -449,6 +579,24 @@ export function EstacionesPage() {
             </SelectContent>
           </Select>
         </div>
+        <div className="min-w-0 sm:w-40">
+          <Label className="mb-1 block text-xs">Línea</Label>
+          <Select value={linea || TODOS} onValueChange={(v) => setLinea(v === TODOS ? '' : v)}>
+            <SelectTrigger className="w-full" aria-label="Línea">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value={TODOS}>Todas</SelectItem>
+              {data?.opciones.lineas.map((l) => (
+                <SelectItem key={l.idLineaPlanta} value={String(l.idLineaPlanta)}>
+                  Línea {l.numero}
+                  {l.nombre ? ` · ${l.nombre}` : ''}
+                </SelectItem>
+              ))}
+              <SelectItem value="0">Sin línea</SelectItem>
+            </SelectContent>
+          </Select>
+        </div>
         <label className="flex items-center gap-2 pb-2 text-sm">
           <Checkbox checked={soloAtrasados} onCheckedChange={(v) => setSoloAtrasados(v === true)} />
           Solo atrasados
@@ -459,7 +607,7 @@ export function EstacionesPage() {
             Las dos empresas
           </label>
         )}
-        {(idCliente || idTipoOrden || soloAtrasados) && (
+        {(idCliente || idTipoOrden || soloAtrasados || linea) && (
           <Button
             variant="ghost"
             size="sm"
@@ -467,6 +615,7 @@ export function EstacionesPage() {
               setIdCliente('')
               setIdTipoOrden('')
               setSoloAtrasados(false)
+              setLinea('')
             }}
           >
             Limpiar filtros
@@ -480,7 +629,7 @@ export function EstacionesPage() {
         <>
           <div className="mb-4 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
             <Resumen titulo="En planta" valor={piezasYardas(enPlanta)} nota={`${enPlanta.bultos} bulto(s) · ${data.ordenes} OP`} />
-            <Resumen titulo="Esperan salir de su estación" valor={String(data.total.terminado.bultos)} nota="bulto(s) ya terminados ahí" />
+            <Resumen titulo="En tránsito" valor={piezasYardas(data.total.transito)} nota={`${data.total.transito.bultos} bulto(s) entre estaciones`} />
             <Resumen titulo="Atrasados" valor={piezasYardas(data.total.atrasados)} nota={`${data.total.atrasados.bultos} bulto(s) pasaron el límite de su estación`} alerta={data.total.atrasados.bultos > 0} />
             <Resumen titulo="Urgentes" valor={piezasYardas(data.total.urgentes)} nota={`${data.total.urgentes.bultos} bulto(s)`} alerta={data.total.urgentes.bultos > 0} />
             <Resumen titulo="Fecha del cliente vencida" valor={piezasYardas(data.total.vencidos)} nota={`${data.total.vencidos.bultos} bulto(s)`} alerta={data.total.vencidos.bultos > 0} />
@@ -488,7 +637,7 @@ export function EstacionesPage() {
 
           {enPlanta.bultos === 0 && (
             <p className="mb-4 rounded-md border border-border bg-card p-3 text-sm text-ink-muted">
-              {soloAtrasados ? 'Ningún bulto está atrasado' : 'Todavía no hay nada en las estaciones'}{idCliente || idTipoOrden ? ' con estos filtros' : ''}. Los bultos aparecen aquí en cuanto se escanea su ingreso.
+              {soloAtrasados ? 'Ningún bulto está atrasado' : 'Todavía no hay nada en las estaciones'}{idCliente || idTipoOrden || linea ? ' con estos filtros' : ''}. Los bultos aparecen aquí en cuanto se escanea su ingreso.
             </p>
           )}
 
@@ -498,21 +647,32 @@ export function EstacionesPage() {
             ))}
           </div>
 
-          {aparte.length > 0 && (
-            <>
-              <h2 className="mt-6 mb-2 text-sm font-bold text-ink">En espera y fuera de ruta</h2>
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-                {aparte.map((g) => (
-                  <TarjetaEstacion key={g.estacion.idEstacion} g={g} onAbrir={() => setAbierta(g.estacion.idEstacion)} />
-                ))}
-              </div>
-            </>
-          )}
+          <h2 className="mt-6 mb-2 text-sm font-bold text-ink">En tránsito, en espera y fuera de ruta</h2>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+            <TarjetaTransito t={data.transito} onAbrir={() => setAbierta('transito')} />
+            {aparte.map((g) => (
+              <TarjetaEstacion key={g.estacion.idEstacion} g={g} onAbrir={() => setAbierta(g.estacion.idEstacion)} />
+            ))}
+          </div>
         </>
       )}
 
+      {resumiendo && data && (
+        <ResumenPrendasDialog
+          estaciones={data.estaciones}
+          filtros={filtros}
+          alcance={[
+            data.opciones.clientes.find((c) => String(c.idCliente) === idCliente)?.nombre,
+            data.opciones.tiposOrden.find((x) => String(x.idTipoOrden) === idTipoOrden)?.nombre,
+            soloAtrasados ? 'Solo atrasados' : undefined,
+            linea === '0' ? 'Sin línea' : linea ? `Línea ${data.opciones.lineas.find((l) => String(l.idLineaPlanta) === linea)?.numero}` : undefined,
+            filtros.consolidado ? 'Las dos empresas' : undefined,
+          ].filter((x): x is string => !!x)}
+          onCerrar={() => setResumiendo(false)}
+        />
+      )}
       {configurando && data && <ConfigurarAtraso estaciones={data.estaciones} onCerrar={() => setConfigurando(false)} />}
-      {grupoAbierto && <DetalleEstacion grupo={grupoAbierto} filtros={filtros} onCerrar={() => setAbierta(null)} />}
+      {(grupoAbierto || abierta === 'transito') && <DetalleEstacion grupo={grupoAbierto} filtros={filtros} onCerrar={() => setAbierta(null)} />}
     </div>
   )
 }

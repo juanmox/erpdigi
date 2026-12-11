@@ -39,13 +39,21 @@ export const ETIQUETA_ESTADO: Record<EstadoBulto, string> = {
 }
 
 export function estadoTexto(estado: EstadoBulto, estacion: string | null): string {
-  if (estado === 'EN_PROCESO' || estado === 'TERMINADO') return `${ETIQUETA_ESTADO[estado]} ${estacion ?? '—'}`
+  if (estado === 'TERMINADO') return `En tránsito (salió de ${estacion ?? '—'})`
+  if (estado === 'EN_PROCESO') return `${ETIQUETA_ESTADO[estado]} ${estacion ?? '—'}`
   return ETIQUETA_ESTADO[estado]
 }
 
 export function tallasTexto(item: Pick<ItemMes, 'tallas' | 'unidad'>): string {
   if (item.unidad === 'yd') return `${item.tallas.reduce((s, t) => s + t.cantidad, 0)} yd`
   return item.tallas.map((t) => `${t.talla} ${t.cantidad}`).join(' · ') || 'sin tallas'
+}
+
+/** "S×10 · M×5 · L×10", y lo que no se sabe de qué talla es. */
+export function tallasResumen(g: { porTalla: { talla: string; cantidad: number }[]; sinDesglose: number }): string {
+  const partes = g.porTalla.map((t) => `${t.talla}×${t.cantidad}`)
+  if (g.sinDesglose > 0) partes.push(`sin desglose×${g.sinDesglose}`)
+  return partes.join(' · ')
 }
 
 /** Una columna `date` (sin hora): reordenar el texto, sin pasar por `Date`. */
@@ -132,3 +140,5 @@ export function sonar(tipo: 'bien' | 'aviso' | 'mal') {
   }
   navigator.vibrate?.(tipo === 'bien' ? 60 : tipo === 'aviso' ? [80, 60, 80] : [200, 80, 200])
 }
+
+export const ubicacionTexto = (u: { rack: string; nivel: number }) => `Rack ${u.rack}, nivel ${u.nivel}`

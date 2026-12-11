@@ -4,7 +4,7 @@ import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { cn } from '@/lib/utils'
 import type { BultoMes, Estacion, ItemSeguimiento } from '../types'
-import { conUnidad, dia, estadoTexto, fechaHora, haceCuanto, tallasTexto } from '../utiles'
+import { conUnidad, dia, estadoTexto, fechaHora, haceCuanto, tallasTexto, ubicacionTexto } from '../utiles'
 import { InsigniaTipo } from './insignia-tipo'
 
 /** La ruta del ítem con cuántas prendas hay hoy en cada paso. */
@@ -59,6 +59,7 @@ export function TarjetaSeguimiento({
   onEtiqueta,
   onUnir,
   onAjustar,
+  onCambiarLinea,
 }: {
   item: ItemSeguimiento
   estaciones: Estacion[]
@@ -68,10 +69,17 @@ export function TarjetaSeguimiento({
   onEtiqueta: (b: BultoMes) => void
   onUnir: (bultos: BultoMes[]) => void
   onAjustar: (b: BultoMes) => void
+  onCambiarLinea?: (b: BultoMes) => void
 }) {
   const [marcados, setMarcados] = useState<number[]>([])
   const elegidos = item.bultos.filter((b) => b.idBulto !== null && marcados.includes(b.idBulto))
-  const mismoLugar = elegidos.every((b) => b.estado === elegidos[0].estado && b.idEstacion === elegidos[0].idEstacion)
+  const mismoLugar = elegidos.every(
+    (b) =>
+      b.estado === elegidos[0].estado &&
+      b.idEstacion === elegidos[0].idEstacion &&
+      b.idLineaPlanta === elegidos[0].idLineaPlanta &&
+      b.contenedor?.idContenedor === elegidos[0].contenedor?.idContenedor,
+  )
   const puedeUnir = puedeCapturar && item.bultos.filter((b) => b.idBulto !== null).length > 1
   return (
     <div className="space-y-2 rounded-xl border border-border bg-card p-3">
@@ -115,6 +123,13 @@ export function TarjetaSeguimiento({
             <span className="min-w-0 flex-1">
               <span className="font-medium text-ink">{estadoTexto(b.estado, b.estacion)}</span>
               {b.desde && <span className="ml-2 text-xs text-ink-faint">{haceCuanto(b.desde)}</span>}
+              {b.lineaPlanta !== null && <span className="ml-2 text-xs font-bold text-ink">Línea {b.lineaPlanta}</span>}
+              {b.contenedor && (
+                <span className="ml-2 text-xs font-semibold text-ink-muted">
+                  {b.contenedor.tipo === 'TOTE' ? 'Tote' : 'Unipack'} {b.contenedor.numero}
+                  {b.contenedor.ubicacion && ` · ${ubicacionTexto(b.contenedor.ubicacion)}`}
+                </span>
+              )}
               {b.codigo && (
                 <span className="ml-2 font-mono text-xs text-ink-faint">
                   {b.codigo}
@@ -122,6 +137,11 @@ export function TarjetaSeguimiento({
                 </span>
               )}
             </span>
+            {puedeCapturar && onCambiarLinea && b.idBulto !== null && b.estado !== 'EXPORTADO' && (
+              <Button variant="ghost" size="sm" onClick={() => onCambiarLinea(b)}>
+                Cambiar línea
+              </Button>
+            )}
             {b.idBulto !== null && (
               <Button variant="ghost" size="sm" onClick={() => onEtiqueta(b)}>
                 <Printer /> Etiqueta
@@ -147,7 +167,7 @@ export function TarjetaSeguimiento({
           >
             Unir {elegidos.length} bultos
           </Button>
-          {!mismoLugar && <span className="text-xs text-ink-muted">Solo se unen los que están en el mismo lugar y estado.</span>}
+          {!mismoLugar && <span className="text-xs text-ink-muted">Solo se unen los que están en el mismo lugar, estado, línea y tote.</span>}
         </div>
       )}
     </div>

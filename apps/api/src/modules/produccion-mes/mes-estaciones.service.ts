@@ -1,15 +1,26 @@
 import { ForbiddenException, Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { separarCantidad } from '../../common/cantidad-linea';
-import { codigoBulto } from '../../common/mes-codigos';
+import {
+  codigoBulto,
+  codigoNivel,
+  nombreContenedor,
+} from '../../common/mes-codigos';
+import { banderasDe } from '../../common/mes-planta';
 import {
   horasEntre,
   limitesPorEstacion,
   semaforoWip,
   type SemaforoWip,
 } from '../../common/mes-wip';
+import {
+  resumirPrendas,
+  type ItemEnEstacion,
+} from '../../common/mes-resumen-prendas';
+import { siguientePaso } from '../../common/mes-secuencia';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { PrismaService } from '../../prisma/prisma.service';
+import { contenedorDe, INCLUDE_BULTO_MES } from './mes-datos';
 
 /** Lo que hay en una estación: bultos y su cantidad, sin mezclar prendas con yardas. */
 export interface Cantidades {
@@ -21,6 +32,8 @@ export interface Cantidades {
 export interface FiltrosEstaciones {
   idCliente?: number;
   idTipoOrden?: number;
+  /** Una línea de producción; 0 = lo que no tiene línea. */
+  idLineaPlanta?: number;
   /** Solo lo que lleva más horas que el límite de su estación. */
   soloAtrasados?: boolean;
   /** Las dos empresas a la vez: pide `produccion.consolidado.ver`. */
@@ -39,13 +52,22 @@ const MAX_DETALLE = 1000;
 const vacio = (): Cantidades => ({ bultos: 0, piezas: 0, yardas: 0 });
 
 const INCLUDE_BULTO = {
+  ...INCLUDE_BULTO_MES,
   estacion: { select: { codigo: true, nombre: true } },
   linea: {
     select: {
       codigoLine: true,
       fechaCliente: true,
       tipoOrden: { select: { codigo: true, nombre: true } },
-      ruta: { select: { numero: true } },
+      ruta: {
+        select: {
+          numero: true,
+          estaciones: {
+            select: { idEstacion: true },
+            orderBy: { secuencia: 'asc' as const },
+          },
+        },
+      },
       producto: { select: { codigo: true, descripcion: true } },
       tallas: {
         select: { cantidad: true, talla: { select: { nombre: true } } },
@@ -64,8 +86,26 @@ const INCLUDE_BULTO = {
 
 type BultoConLinea = Prisma.BultoGetPayload<{ include: typeof INCLUDE_BULTO }>;
 
-/** Los bultos de planta: en proceso o que ya salieron de su estación y esperan el siguiente paso. */
+/**
+ * Los bultos de planta: EN_PROCESO está en su estación; TERMINADO ya salió de ella
+ * y todavía no entró a otra: va en tránsito (no se cuenta en la que dejó).
+ */
 const ESTADOS_EN_PLANTA = ['EN_PROCESO', 'TERMINADO'];
+
+/** La siguiente estación según la ruta del ítem. */
+function destinoDe(
+  b: BultoConLinea,
+  nombres: ReadonlyMap<number, string>,
+): string | null {
+  const ruta = b.linea.ruta
+    ? {
+        numero: b.linea.ruta.numero,
+        pasos: b.linea.ruta.estaciones.map((e) => e.idEstacion),
+      }
+    : null;
+  const id = siguientePaso(b.idEstacionRuta, ruta);
+  return id === null ? null : (nombres.get(id) ?? null);
+}
 
 @Injectable()
 export class MesEstacionesService {
@@ -92,6 +132,9 @@ export class MesEstacionesService {
       estado: { in: ESTADOS_EN_PLANTA },
       idEstacion: { not: null },
       ...(f.consolidado ? {} : { idEmpresa: a.idEmpresa }),
+      ...(f.idLineaPlanta === undefined
+        ? {}
+        : { idLineaPlanta: f.idLineaPlanta === 0 ? null : f.idLineaPlanta }),
       ...(Object.keys(linea).length > 0 ? { linea } : {}),
       // Atrasado = lleva MÁS horas que el límite de SU estación (cada una el suyo).
       ...(f.soloAtrasados
@@ -140,13 +183,25 @@ export class MesEstacionesService {
 
     interface Acum {
       enProceso: Cantidades;
-      terminado: Cantidades;
       urgentes: Cantidades;
       vencidos: Cantidades;
       atrasados: Cantidades;
       masViejoDesde: Date | null;
       ordenes: Set<string>;
+      /** Por línea de producción (0 = sin línea). */
+      lineas: Map<
+        number,
+        {
+          numero: number | null;
+          cantidades: Cantidades;
+          atrasados: Cantidades;
+          masViejoDesde: Date;
+        }
+      >;
+      enTote: Cantidades;
+      sinTote: Cantidades;
     }
+    const banderas = new Map(estaciones.map((e) => [e.idEstacion, e]));
     const acum = new Map<number, Acum>();
     const ordenes = new Set<string>();
     const sumar = (c: Cantidades, q: { piezas: number; yardas: number }) => {
@@ -154,35 +209,91 @@ export class MesEstacionesService {
       c.piezas += q.piezas;
       c.yardas += q.yardas;
     };
+    const nuevo = (): Acum => ({
+      enProceso: vacio(),
+      urgentes: vacio(),
+      vencidos: vacio(),
+      atrasados: vacio(),
+      masViejoDesde: null,
+      ordenes: new Set<string>(),
+      lineas: new Map(),
+      enTote: vacio(),
+      sinTote: vacio(),
+    });
+    const nombres = new Map(estaciones.map((e) => [e.idEstacion, e.nombre]));
+    // Lo que salió de una estación y no ha entrado a otra, y de dónde a dónde va.
+    const transito = nuevo();
+    let transitoPeor: SemaforoWip | null = null;
+    const tramos = new Map<
+      string,
+      { de: string; a: string | null; cantidades: Cantidades }
+    >();
+    const total = { ...nuevo(), transito: vacio() };
 
     for (const b of bultos) {
       const op = b.linea.ordenProduccion;
       const q = this.cantidadDe(b);
-      const a =
-        acum.get(b.idEstacion!) ??
-        ({
-          enProceso: vacio(),
-          terminado: vacio(),
-          urgentes: vacio(),
-          vencidos: vacio(),
-          atrasados: vacio(),
-          masViejoDesde: null,
-          ordenes: new Set<string>(),
-        } satisfies Acum);
-      acum.set(b.idEstacion!, a);
-      sumar(b.estado === 'TERMINADO' ? a.terminado : a.enProceso, q);
-      if (b.linea.tipoOrden.codigo === 'RUSH') sumar(a.urgentes, q);
+      const enTransito = b.estado === 'TERMINADO';
+      let a = enTransito ? transito : acum.get(b.idEstacion!);
+      if (!a) {
+        a = nuevo();
+        acum.set(b.idEstacion!, a);
+      }
+      const urgente = b.linea.tipoOrden.codigo === 'RUSH';
       const fecha = b.linea.fechaCliente?.toISOString().slice(0, 10);
-      if (fecha && fecha < hoy) sumar(a.vencidos, q);
-      if (
-        semaforoWip(horasEntre(b.desde, ahora), limites.get(b.idEstacion!)!) ===
-        'ATRASADO'
-      )
-        sumar(a.atrasados, q);
+      const vencido = !!fecha && fecha < hoy;
+      const semaforo = semaforoWip(
+        horasEntre(b.desde, ahora),
+        limites.get(b.idEstacion!)!,
+      );
+      sumar(a.enProceso, q);
+      sumar(enTransito ? total.transito : total.enProceso, q);
+      for (const x of [a, total]) {
+        if (urgente) sumar(x.urgentes, q);
+        if (vencido) sumar(x.vencidos, q);
+        if (semaforo === 'ATRASADO') sumar(x.atrasados, q);
+      }
       if (!a.masViejoDesde || b.desde < a.masViejoDesde)
         a.masViejoDesde = b.desde;
       a.ordenes.add(`${op.idEmpresa}:${op.codigo}`);
       ordenes.add(`${op.idEmpresa}:${op.codigo}`);
+      if (!enTransito) {
+        const propias = banderasDe(b.idEstacion!, banderas);
+        if (propias.usaLinea) {
+          const clave = b.idLineaPlanta ?? 0;
+          const l = a.lineas.get(clave) ?? {
+            numero: b.lineaPlanta?.numero ?? null,
+            cantidades: vacio(),
+            atrasados: vacio(),
+            masViejoDesde: b.desde,
+          };
+          a.lineas.set(clave, l);
+          sumar(l.cantidades, q);
+          if (semaforo === 'ATRASADO') sumar(l.atrasados, q);
+          if (b.desde < l.masViejoDesde) l.masViejoDesde = b.desde;
+        }
+        if (propias.usaTote)
+          sumar(
+            b.contenedores[0]?.contenedor.tipo === 'TOTE'
+              ? a.enTote
+              : a.sinTote,
+            q,
+          );
+      }
+      if (!enTransito) continue;
+      // Cada bulto en tránsito se mide con el límite de la estación que dejó.
+      if (semaforo === 'ATRASADO') transitoPeor = 'ATRASADO';
+      else if (semaforo === 'POR_VENCER') transitoPeor ??= 'POR_VENCER';
+      const de = nombres.get(b.idEstacion!) ?? '—';
+      const destino = destinoDe(b, nombres);
+      const clave = `${de}>${destino ?? ''}`;
+      const tramo = tramos.get(clave) ?? {
+        de,
+        a: destino,
+        cantidades: vacio(),
+      };
+      tramos.set(clave, tramo);
+      sumar(tramo.cantidades, q);
     }
 
     // Los filtros se arman con TODOS los tipos y clientes de la planta, no solo con
@@ -221,31 +332,29 @@ export class MesEstacionesService {
         opcionesClientes.set(op.idCliente, op.cliente.nombre);
     }
 
-    const total = {
-      enProceso: vacio(),
-      terminado: vacio(),
-      urgentes: vacio(),
-      vencidos: vacio(),
-      atrasados: vacio(),
-    };
-    for (const a of acum.values())
-      for (const k of [
-        'enProceso',
-        'terminado',
-        'urgentes',
-        'vencidos',
-        'atrasados',
-      ] as const) {
-        total[k].bultos += a[k].bultos;
-        total[k].piezas += a[k].piezas;
-        total[k].yardas += a[k].yardas;
-      }
-
     return {
       generadoEn: ahora,
       consolidado: f.consolidado,
       ordenes: ordenes.size,
-      total,
+      total: {
+        enProceso: total.enProceso,
+        transito: total.transito,
+        urgentes: total.urgentes,
+        vencidos: total.vencidos,
+        atrasados: total.atrasados,
+      },
+      transito: {
+        cantidades: transito.enProceso,
+        urgentes: transito.urgentes,
+        vencidos: transito.vencidos,
+        atrasados: transito.atrasados,
+        semaforo: transitoPeor ?? (transito.masViejoDesde ? 'AL_DIA' : null),
+        masViejoDesde: transito.masViejoDesde,
+        ordenes: transito.ordenes.size,
+        tramos: [...tramos.values()].sort(
+          (x, y) => y.cantidades.piezas - x.cantidades.piezas,
+        ),
+      },
       estaciones: estaciones.map((e) => {
         const a = acum.get(e.idEstacion);
         const limiteHoras = limites.get(e.idEstacion)!;
@@ -262,7 +371,6 @@ export class MesEstacionesService {
           requiereMotivo: e.requiereMotivo,
           marcaExportacion: e.marcaExportacion,
           enProceso: a?.enProceso ?? vacio(),
-          terminado: a?.terminado ?? vacio(),
           urgentes: a?.urgentes ?? vacio(),
           vencidos: a?.vencidos ?? vacio(),
           atrasados: a?.atrasados ?? vacio(),
@@ -271,9 +379,31 @@ export class MesEstacionesService {
           semaforo,
           masViejoDesde: a?.masViejoDesde ?? null,
           ordenes: a?.ordenes.size ?? 0,
+          usaLinea: banderasDe(e.idEstacion, banderas).usaLinea,
+          usaTote: banderasDe(e.idEstacion, banderas).usaTote,
+          lineas: [...(a?.lineas ?? [])]
+            .map(([idLineaPlanta, l]) => ({
+              idLineaPlanta,
+              numero: l.numero,
+              cantidades: l.cantidades,
+              atrasados: l.atrasados,
+              semaforo: semaforoWip(
+                horasEntre(l.masViejoDesde, ahora),
+                limiteHoras,
+              ),
+            }))
+            // Por número, y lo sin línea al final.
+            .sort((x, y) => (x.numero ?? 1000) - (y.numero ?? 1000)),
+          enTote: a?.enTote ?? vacio(),
+          sinTote: a?.sinTote ?? vacio(),
         };
       }),
       opciones: {
+        lineas: await this.prisma.lineaPlanta.findMany({
+          where: { activa: true },
+          orderBy: { numero: 'asc' },
+          select: { idLineaPlanta: true, numero: true, nombre: true },
+        }),
         tiposOrden: todosTipos,
         clientes: [...opcionesClientes.entries()]
           .map(([idCliente, nombre]) => ({ idCliente, nombre }))
@@ -302,10 +432,216 @@ export class MesEstacionesService {
       idEstacion,
       ...estacion.subestaciones.map((s) => s.idEstacion),
     ];
-    const dondeEstan: Prisma.BultoWhereInput = {
-      ...where,
-      idEstacion: { in: ids },
+    return {
+      estacion: {
+        idEstacion: estacion.idEstacion,
+        codigo: estacion.codigo,
+        nombre: estacion.nombre,
+      },
+      ...(await this.detalle(
+        { ...where, estado: 'EN_PROCESO', idEstacion: { in: ids } },
+        todas,
+        limites,
+        ahora,
+      )),
     };
+  }
+
+  /** Prendas que hay en una estación (con sus subestaciones) por estilo, deporte y talla. */
+  async resumenPrendas(idEstacion: number, f: FiltrosEstaciones, actor: Actor) {
+    const ahora = new Date();
+    const todas = await this.prisma.estacion.findMany({
+      where: { activa: true },
+    });
+    const estacion = todas.find((e) => e.idEstacion === idEstacion);
+    if (!estacion) return null;
+    const ids = todas
+      .filter(
+        (e) => e.idEstacion === idEstacion || e.idEstacionPadre === idEstacion,
+      )
+      .map((e) => e.idEstacion);
+    const bultos = await this.prisma.bulto.findMany({
+      where: {
+        ...this.alcance(f, actor, limitesPorEstacion(todas), ahora),
+        estado: 'EN_PROCESO',
+        idEstacion: { in: ids },
+      },
+      select: {
+        cantidad: true,
+        idEmpresa: true,
+        linea: {
+          select: {
+            idLineaProduccion: true,
+            ordenProduccion: { select: { codigo: true } },
+            producto: {
+              select: {
+                deporte: true,
+                estilo: { select: { nombre: true } },
+              },
+            },
+            tallas: {
+              select: {
+                cantidad: true,
+                talla: { select: { nombre: true, orden: true } },
+              },
+            },
+          },
+        },
+      },
+    });
+    // Las partes de un mismo ítem que están juntas se suman antes de comparar
+    // con lo que pide la orden.
+    const items = new Map<number, ItemEnEstacion>();
+    for (const b of bultos) {
+      const l = b.linea;
+      const codigo = l.ordenProduccion.codigo;
+      const item = items.get(l.idLineaProduccion) ?? {
+        claveOrden: `${b.idEmpresa}:${codigo}`,
+        codigoOrden: codigo,
+        estilo: l.producto.estilo?.nombre ?? null,
+        deporte: l.producto.deporte,
+        tallas: l.tallas.map((t) => ({
+          talla: t.talla.nombre,
+          orden: t.talla.orden,
+          cantidad: t.cantidad,
+        })),
+        enEstacion: 0,
+      };
+      item.enEstacion += b.cantidad;
+      items.set(l.idLineaProduccion, item);
+    }
+    return {
+      generadoEn: ahora,
+      estacion: {
+        idEstacion: estacion.idEstacion,
+        codigo: estacion.codigo,
+        nombre: estacion.nombre,
+      },
+      ...resumirPrendas([...items.values()]),
+    };
+  }
+
+  /** Los racks de una estación, con lo que lleva cada tote ahora. */
+  async racks(idEstacion: number, f: FiltrosEstaciones, actor: Actor) {
+    if (f.consolidado && !actor.puedeConsolidado)
+      throw new ForbiddenException(
+        'No tenés permiso para ver las dos empresas a la vez.',
+      );
+    const estacion = await this.prisma.estacion.findFirst({
+      where: { idEstacion, activa: true },
+      select: { idEstacion: true, codigo: true, nombre: true },
+    });
+    if (!estacion) return null;
+    const contenido = {
+      where: {
+        hasta: null,
+        ...(f.consolidado ? {} : { bulto: { idEmpresa: actor.idEmpresa } }),
+      },
+      select: {
+        bulto: {
+          select: {
+            idEmpresa: true,
+            cantidad: true,
+            linea: {
+              select: {
+                tallas: {
+                  select: {
+                    cantidad: true,
+                    talla: { select: { nombre: true } },
+                  },
+                },
+                ordenProduccion: { select: { codigo: true } },
+              },
+            },
+          },
+        },
+      },
+    } satisfies Prisma.Contenedor$contenidoArgs;
+    const racks = await this.prisma.rack.findMany({
+      where: { idEstacion, activo: true },
+      orderBy: { codigo: 'asc' },
+      include: {
+        niveles: {
+          where: { activo: true },
+          orderBy: { numero: 'asc' },
+          include: {
+            contenedores: {
+              where: { activo: true },
+              orderBy: { numero: 'asc' },
+              include: { contenido },
+            },
+          },
+        },
+      },
+    });
+    type Tote =
+      (typeof racks)[number]['niveles'][number]['contenedores'][number];
+    const resumirTote = (t: Tote) => {
+      let piezas = 0;
+      let yardas = 0;
+      const ordenes = new Set<string>();
+      for (const { bulto } of t.contenido) {
+        const { piezas: p, yardas: y } = separarCantidad(
+          bulto.linea.tallas.map((x) => ({
+            talla: x.talla.nombre,
+            cantidad: x.cantidad,
+          })),
+        );
+        if (y > 0 && p === 0) yardas += bulto.cantidad;
+        else piezas += bulto.cantidad;
+        ordenes.add(bulto.linea.ordenProduccion.codigo);
+      }
+      return {
+        numero: t.numero,
+        bultos: t.contenido.length,
+        piezas,
+        yardas,
+        ordenes: [...ordenes].sort(),
+      };
+    };
+    return {
+      estacion,
+      racks: racks.map((r) => ({
+        codigo: r.codigo,
+        nombre: r.nombre,
+        niveles: r.niveles.map((n) => ({
+          numero: n.numero,
+          codigo: codigoNivel(r.codigo, n.numero),
+          totes: n.contenedores.map(resumirTote),
+        })),
+      })),
+    };
+  }
+
+  /** Lo que salió de su estación y todavía no entró a otra. */
+  async enTransito(f: FiltrosEstaciones, actor: Actor) {
+    const ahora = new Date();
+    const todas = await this.prisma.estacion.findMany({
+      where: { activa: true },
+    });
+    const limites = limitesPorEstacion(todas);
+    return {
+      estacion: { idEstacion: 0, codigo: '', nombre: 'En tránsito' },
+      ...(await this.detalle(
+        {
+          ...this.alcance(f, actor, limites, ahora),
+          estado: 'TERMINADO',
+          idEstacion: { in: todas.map((e) => e.idEstacion) },
+        },
+        todas,
+        limites,
+        ahora,
+      )),
+    };
+  }
+
+  private async detalle(
+    dondeEstan: Prisma.BultoWhereInput,
+    estaciones: { idEstacion: number; nombre: string }[],
+    limites: Map<number, number>,
+    ahora: Date,
+  ) {
+    const nombres = new Map(estaciones.map((e) => [e.idEstacion, e.nombre]));
     const [cuantos, filas, empresas] = await Promise.all([
       this.prisma.bulto.count({ where: dondeEstan }),
       this.prisma.bulto.findMany({
@@ -325,14 +661,10 @@ export class MesEstacionesService {
       timeZone: 'America/Guatemala',
     });
     return {
-      estacion: {
-        idEstacion: estacion.idEstacion,
-        codigo: estacion.codigo,
-        nombre: estacion.nombre,
-      },
       total: cuantos,
       truncado: cuantos > filas.length,
       bultos: filas.map((b) => {
+        const contenedor = contenedorDe(b);
         const q = this.cantidadDe(b);
         const fecha = b.linea.fechaCliente?.toISOString().slice(0, 10) ?? null;
         const horas = horasEntre(b.desde, ahora);
@@ -343,11 +675,20 @@ export class MesEstacionesService {
           limiteHoras,
           semaforo: semaforoWip(horas, limiteHoras),
           codigoBulto: codigoBulto(b.idBulto),
+          lineaPlanta: b.lineaPlanta?.numero ?? null,
+          contenedor: contenedor && {
+            nombre: nombreContenedor(contenedor.tipo, contenedor.numero),
+            ubicacion: contenedor.ubicacion && {
+              rack: contenedor.ubicacion.rack,
+              nivel: contenedor.ubicacion.nivel,
+            },
+          },
           estado: b.estado,
           cantidad: b.cantidad,
           unidad: q.yardas > 0 ? ('yd' as const) : ('pz' as const),
           desde: b.desde,
           estacion: b.estacion,
+          siguiente: b.estado === 'TERMINADO' ? destinoDe(b, nombres) : null,
           empresa: nombreEmpresa.get(b.idEmpresa) ?? null,
           orden: {
             codigo: b.linea.ordenProduccion.codigo,

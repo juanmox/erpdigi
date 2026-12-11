@@ -177,7 +177,9 @@ Schema nuevo **`produccion`** (el módulo Producción del roadmap; el MES es su 
 | `lectura` | Un acto de escaneo (o de unir o ajustar): id único que genera el equipo, tipo, estación, planta, usuario, horas (equipo y servidor), origen, motivo, anulación |
 | `bulto` | Porción de un ítem: ítem, cantidad, código `BU…`, bulto de origen, estación actual, último paso de su ruta, estado (por iniciar, en proceso, terminado, exportado, unido, anulado), desde cuándo, empresa |
 | `movimiento` | **Registro inmutable**: lectura, bulto, tipo (ingreso, salida, separación, unión, ajuste), cantidad, fuera de secuencia, nota, y cómo estaba el bulto antes (para poder anular) |
-| `tote`, `tote_contenido` | Contenedores y sus bultos (con desde/hasta) |
+| `linea_planta`, `linea_planta_estilo` | Líneas de producción de la planta y los estilos que hace cada una |
+| `rack`, `rack_nivel` | Racks de Supermercado y Pre-confección y sus niveles |
+| `contenedor`, `contenedor_bulto` | Totes y unipacks, y sus bultos (con desde/hasta) |
 | `pronostico` | Piezas pronosticadas por cliente y mes |
 
 En tablas existentes: `linea_produccion.id_ruta`, `id_tipo_orden` y `fecha_exportacion` (cuando
@@ -343,3 +345,32 @@ días sobre el estimado inicial), más el piloto.
 | D-10 | ¿Parciales por talla o por cantidad del ítem? | **Por cantidad del ítem** en la primera versión |
 | D-11 | ¿MUESTRA es un tipo de orden? | **Sí**: la muestra que se crea al aprobar un desarrollo o durante él, para presentarla al cliente o a quien la necesite |
 | D-12 | ¿Qué pasa si cambia la cantidad de un ítem ya iniciado? | **Se ajusta lo por iniciar** y, si no alcanza, se pide decidir (ajuste de supervisión) |
+| D-13 | ¿Se confirma cada escaneo? | **No** (2026-12-10): se registra al leer. Solo preguntan retroceso, fuera de ruta y ya despachado; el salto queda marcado |
+| D-14 | ¿Cómo se ve lo que salió de una estación y no entró a otra? | Tarjeta automática **En tránsito**; la estación manual Tránsito se retira |
+| D-15 | ¿De dónde sale la tela de la hoja de ruta? | **De la receta del producto** × prendas del ítem (estimado) |
+| D-16 | Líneas de producción | Número fijo + estilos editables; las asigna Supermercado (elige si hay varias del mismo estilo); de Confección a Empaque |
+| D-17 | Resumen para repartir en líneas | Lo que hay en la estación (Confección por defecto) por estilo, deporte y talla; imprimible |
+| D-18 | ¿Qué pasa mientras ninguna línea tiene estilos? | Nada se pregunta ni se asigna: la planta arranca sin líneas hasta que se configuren |
+| D-19 | ¿Dónde se usan totes, racks y unipacks? | Totes en niveles de rack en Supermercado y Pre-confección; Unipack en Auditoría |
+| D-20 | ¿Cómo se vacían? | Solos: el tote al ingresar a una estación sin totes; el unipack al ingresar a otra estación |
+| D-21 | ¿Qué hace leer un tote o un unipack? | Registra el ingreso (o la salida, según la acción elegida) de todo su contenido |
+
+### Líneas, racks y contenedores (2026-12-10)
+- **Líneas**: tablas `linea_planta` y `linea_planta_estilo` (la migración siembra las líneas 1 a 20, sin
+  estilos). El código no usa "línea de producción" para esto porque ese nombre ya es el ítem de la OP.
+- La línea se asigna al dar **salida de Supermercado** o, si no se registró, al entrar a Confección,
+  Despite o Empaque. Una sola línea para el estilo: automática. Varias o ninguna: Escanear pregunta con
+  botones agrupados por estilo. "Cambiar línea" (todo el bulto o una parte) está en Seguimiento de OP y
+  queda en el historial; se puede anular.
+- **Estaciones** se filtra y se desglosa por línea (más "Sin línea"); la línea sale en la etiqueta del
+  bulto y en la hoja de ruta.
+- **Códigos QR**: `TT`n (tote), `UP`n (unipack), `NV` + rack + nivel (`NVA03`).
+- **Escanear**: leer un tote lo deja activo y lo siguiente entra en él, hasta "Soltar" u otro tote. Leer un
+  nivel y luego el tote (en cualquier orden) lo ubica. Leer una OP sin estación elegida lleva a su
+  Seguimiento, que dice dónde está.
+- **Configuración de planta** (`/produccion/configuracion`, `produccion.configurar`): líneas y sus
+  estilos, racks y niveles, totes, unipacks e impresión de etiquetas. Quitar algo con historia lo retira
+  (no lo borra); no se quita lo que tiene contenido.
+- **Límites**: el rack no tiene campo de planta (DT1/DT2 puede ir en su nombre); un tote que se vacía
+  pierde su nivel; ubicar un tote no queda en la bitácora; en qué estaciones aplica cada cosa se cambia
+  por base de datos, no por pantalla.

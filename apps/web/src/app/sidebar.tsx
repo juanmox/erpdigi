@@ -120,6 +120,7 @@ function useItemsNav(): NavItemInfo[] {
     ...(tienePermiso('produccion.movimiento.capturar') ? [{ to: '/produccion/escanear', codigo: 'ES', etiqueta: 'Escanear' }] : []),
     ...(tienePermiso('produccion.mes.ver') ? [{ to: '/produccion/estaciones', codigo: 'ET', etiqueta: 'Estaciones' }] : []),
     ...(tienePermiso('produccion.mes.ver') ? [{ to: '/produccion/seguimiento', codigo: 'SO', etiqueta: 'Seguimiento de OP' }] : []),
+    ...(tienePermiso('produccion.configurar') ? [{ to: '/produccion/configuracion', codigo: 'PL', etiqueta: 'Configuración de planta' }] : []),
     // Solo si el servidor dice que hay al menos un tablero para este usuario en
     // esta empresa (Superset configurado + permiso por tablero): evita ofrecer
     // un menú que lleva a una pantalla vacía. `TB` no choca con ningún otro código.

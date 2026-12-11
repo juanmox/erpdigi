@@ -1,8 +1,8 @@
 import QRCode from 'qrcode'
 import { encabezadoMarcaHTML, type MarcaEmpresa } from '@/app/marca-empresa'
 import { esc, imprimirHTML } from '@/lib/imprimir'
-import type { Estacion, Etiqueta, HojaOrden } from './types'
-import { dia, tallasTexto } from './utiles'
+import type { Estacion, Etiqueta, HojaOrden, ResumenPrendas } from './types'
+import { dia, tallasResumen, tallasTexto } from './utiles'
 
 /** El QR como SVG embebido: se imprime nítido a cualquier tamaño. */
 const qr = (texto: string) => QRCode.toString(texto, { type: 'svg', margin: 0, errorCorrectionLevel: 'M' })
@@ -17,7 +17,9 @@ const BASE = `
 const tipo = (codigo: string, nombre: string) =>
   codigo === 'NORMAL' ? '' : codigo === 'RUSH' ? `<span class="urgente">${esc(nombre.toUpperCase())}</span>` : `<b>${esc(nombre)}</b>`
 
-/** Una hoja carta por orden: su QR, los ítems con ruta y tallas, y la fecha. */
+const yardaje = (n: number, unidad: string) => `${n.toLocaleString('es-GT', { maximumFractionDigits: 2 })} ${esc(unidad === 'YARDAS' ? 'yd' : unidad.toLowerCase())}`
+
+/** Una hoja carta por orden: su QR, los ítems con ruta, tallas y tela, y la fecha. */
 export async function imprimirHojasDeRuta(ordenes: HojaOrden[], marca: MarcaEmpresa) {
   const paginas = await Promise.all(
     ordenes.map(async (o) => {
@@ -33,9 +35,16 @@ export async function imprimirHojasDeRuta(ordenes: HojaOrden[], marca: MarcaEmpr
           (i) => `<tr>
             <td><b>${esc(i.codigoLine)}</b>${i.tipoOrden.codigo === 'NORMAL' ? '' : `<br>${tipo(i.tipoOrden.codigo, i.tipoOrden.nombre)}`}</td>
             <td><b>${esc(i.producto)}</b><br><span class="desc">${esc(i.descripcion)}</span></td>
-            <td>${i.ruta ? `<b>${i.ruta.numero}</b><br><span class="desc">${esc(i.estaciones.join(' › '))}</span>` : 'Sin ruta'}</td>
+            <td>${i.ruta ? `<b>${i.ruta.numero}</b><br><span class="desc">${esc(i.estaciones.join(' › '))}</span>` : 'Sin ruta'}${i.lineasPlanta.length ? `<br><b>Línea ${i.lineasPlanta.join(', ')}</b>` : ''}</td>
             <td>${esc(tallasTexto(i))}</td>
             <td class="r"><b>${i.cantidad}</b>${i.unidad === 'yd' ? ' yd' : ''}</td>
+            <td>${
+              i.telas === null
+                ? '—'
+                : i.telas.length === 0
+                  ? 'Sin receta'
+                  : i.telas.map((t) => `<div class="tela"><b>${yardaje(t.cantidad, t.unidad)}</b> <span class="desc">${esc(t.descripcion)}</span></div>`).join('')
+            }</td>
             <td class="r">${dia(i.fechaCliente)}</td>
           </tr>`,
         )
@@ -54,10 +63,24 @@ export async function imprimirHojasDeRuta(ordenes: HojaOrden[], marca: MarcaEmpr
           <div class="qrbox"><div class="qr">${await qr(o.codigo)}</div><div class="texto">${esc(o.codigo)}</div></div>
         </header>
         <table>
-          <thead><tr><th>Ítem</th><th>Producto</th><th>Ruta</th><th>Tallas</th><th class="r">Cant.</th><th class="r">F. cliente</th></tr></thead>
+          <thead><tr><th>Ítem</th><th>Producto</th><th>Ruta</th><th>Tallas</th><th class="r">Cant.</th><th>Tela</th><th class="r">F. cliente</th></tr></thead>
           <tbody>${filas}</tbody>
-          <tfoot><tr><td colspan="4">${o.items.length} ítem(s)</td><td class="r">${[piezas && `${piezas}`, yardas && `${yardas} yd`].filter(Boolean).join(' · ') || '0'}</td><td></td></tr></tfoot>
+          <tfoot><tr><td colspan="4">${o.items.length} ítem(s)</td><td class="r">${[piezas && `${piezas}`, yardas && `${yardas} yd`].filter(Boolean).join(' · ') || '0'}</td><td></td><td></td></tr></tfoot>
         </table>
+        ${
+          o.telaTotal.length > 0
+            ? `<div class="telatotal">
+                <h2>TELA TOTAL DE LA OP</h2>
+                <table>
+                  <thead><tr><th>Código</th><th>Tela</th><th class="r">Total</th></tr></thead>
+                  <tbody>${o.telaTotal.map((t) => `<tr><td>${esc(t.codigo)}</td><td>${esc(t.descripcion)}</td><td class="r"><b>${yardaje(t.cantidad, t.unidad)}</b></td></tr>`).join('')}</tbody>
+                </table>
+                <p class="nota">Estimado según la receta del producto (talla base): no varía por talla.${o.itemsSinTela > 0 ? ` <b>Faltan ${o.itemsSinTela} ítem(s) sin tela en su receta.</b>` : ''}</p>
+              </div>`
+            : o.itemsSinTela > 0
+              ? '<p class="nota">La receta de estos productos no tiene tela cargada.</p>'
+              : ''
+        }
       </section>`
     }),
   )
@@ -80,8 +103,48 @@ export async function imprimirHojasDeRuta(ordenes: HojaOrden[], marca: MarcaEmpr
     th{background:#eee;}
     .r{text-align:right;white-space:nowrap;}
     .desc{color:#444;font-size:9.5px;}
+    .tela{margin-bottom:2px;}
+    .telatotal{margin-top:12px;page-break-inside:avoid;}
+    .telatotal h2{font-size:12px;margin:0 0 4px;}
+    .nota{font-size:9.5px;color:#444;margin:4px 0 0;}
     tfoot td{font-weight:bold;background:#f4f4f4;}
   </style></head><body>${paginas.join('')}</body></html>`)
+}
+
+/** Lo que hay en una estación por estilo, deporte y talla, para repartirlo en las líneas. */
+export function imprimirResumenPrendas(r: ResumenPrendas, marca: MarcaEmpresa, alcance: string[]) {
+  const corte = new Date(r.generadoEn).toLocaleString('es-GT', { timeZone: 'America/Guatemala', hour12: false })
+  const estilos = r.estilos
+    .map(
+      (e) => `<section>
+        <h2>${esc(e.estilo)}</h2>
+        <table>
+          <tbody>${e.deportes
+            .map((d) => `<tr><td class="dep">${esc(d.deporte)}</td><td>${esc(tallasResumen(d))}</td><td class="r">${d.total}</td></tr>`)
+            .join('')}</tbody>
+          <tfoot><tr><td class="dep">Total de ${esc(e.estilo)}</td><td>${esc(tallasResumen(e))}</td><td class="r">${e.total}</td></tr></tfoot>
+        </table>
+      </section>`,
+    )
+    .join('')
+  imprimirHTML(`<!doctype html><html><head><meta charset="utf-8"><title>Resumen de prendas</title><style>${BASE}
+    @page{size:letter;margin:0.5in;}
+    body{font-size:12px;}
+    h1{font-size:18px;margin:8px 0 2px;}
+    .sub{color:#555;font-size:11px;margin-bottom:12px;}
+    section{margin-bottom:14px;page-break-inside:avoid;}
+    h2{font-size:14px;margin:0 0 4px;text-transform:uppercase;}
+    table{width:100%;border-collapse:collapse;table-layout:fixed;}
+    td{border:1px solid #888;padding:4px 6px;vertical-align:top;overflow-wrap:break-word;}
+    .dep{width:24%;}
+    .r{width:11%;text-align:right;font-weight:bold;}
+    tfoot td{font-weight:bold;background:#eee;}
+  </style></head><body>
+    ${encabezadoMarcaHTML(marca, 40, 180)}
+    <h1>${esc(r.estacion.nombre)}: ${r.ordenes} OP · ${r.piezas} prendas${r.yardas > 0 ? ` · ${r.yardas} yd de servicio` : ''}</h1>
+    <div class="sub">${esc([`Al ${corte}`, ...alcance].join(' · '))}</div>
+    ${estilos || '<p>No hay prendas en esta estación.</p>'}
+  </body></html>`)
 }
 
 /** La etiqueta de un bulto separado: se pega en lo que se movió. */
@@ -94,6 +157,7 @@ export async function imprimirEtiquetas(etiquetas: Etiqueta[]) {
         <div><b>${esc(e.codigoLine)}</b></div>
         <div>${esc(e.producto)}</div>
         <div class="cant">${e.cantidad}${e.unidad === 'yd' ? ' yd' : ''}</div>
+        ${e.lineaPlanta ? `<div><b>Línea ${e.lineaPlanta}</b></div>` : ''}
         <div>${esc(e.cliente ?? '')}</div>
         <div>${e.ruta ? `Ruta ${e.ruta}` : 'Sin ruta'} · ${dia(e.fechaCliente)}</div>
         ${e.tipoOrden === 'RUSH' ? '<div class="urgente">URGENTE</div>' : e.tipoOrden === 'NORMAL' ? '' : `<div><b>${esc(e.tipoOrden)}</b></div>`}
@@ -111,6 +175,29 @@ export async function imprimirEtiquetas(etiquetas: Etiqueta[]) {
     .op{font-size:15px;font-weight:bold;}
     .cant{font-size:24px;font-weight:bold;line-height:1.1;}
     .origen{color:#555;font-size:8.5px;}
+  </style></head><body>${paginas.join('')}</body></html>`)
+}
+
+/** Etiquetas de niveles de rack, totes y unipacks. */
+export async function imprimirEtiquetasPlanta(etiquetas: { codigo: string; titulo: string; detalle?: string }[]) {
+  const paginas = await Promise.all(
+    etiquetas.map(async (e) => `<section>
+      <div class="qr">${await qr(e.codigo)}</div>
+      <div class="datos">
+        <h1>${esc(e.titulo)}</h1>
+        ${e.detalle ? `<div>${esc(e.detalle)}</div>` : ''}
+        <div class="cod">${esc(e.codigo)}</div>
+      </div>
+    </section>`),
+  )
+  imprimirHTML(`<!doctype html><html><head><meta charset="utf-8"><title>Etiquetas de planta</title><style>${BASE}
+    @page{size:100mm 60mm;margin:3mm;}
+    section{display:flex;gap:4mm;align-items:center;height:53mm;overflow:hidden;page-break-after:always;}
+    section:last-child{page-break-after:auto;}
+    .qr{width:46mm;flex:none;}
+    .datos{min-width:0;font-size:12px;overflow-wrap:anywhere;}
+    h1{font-size:26px;line-height:1.1;margin:0 0 2mm;}
+    .cod{font-size:13px;font-weight:bold;margin-top:3mm;color:#444;}
   </style></head><body>${paginas.join('')}</body></html>`)
 }
 

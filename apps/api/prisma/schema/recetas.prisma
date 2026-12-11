@@ -161,6 +161,8 @@ model Estilo {
   /// Relaciones inversas del módulo Costeo Real (costeo.prisma).
   ordenesProduccionCosteo OrdenProduccion[]
   plantillasInsumoCosteo  PlantillaInsumo[]
+  /// Y del MES (produccion.prisma): qué líneas de planta hacen este estilo.
+  lineasPlanta LineaPlantaEstilo[]
 
   @@map("estilos")
   @@schema("recetas")

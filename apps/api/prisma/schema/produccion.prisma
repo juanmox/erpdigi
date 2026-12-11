@@ -14,6 +14,11 @@ model Estacion {
   requiereMotivo  Boolean @default(false) @map("requiere_motivo")
   pideSalida      Boolean @default(false) @map("pide_salida")
   usaTote         Boolean @default(false) @map("usa_tote")
+  usaUnipack      Boolean @default(false) @map("usa_unipack")
+  /// Aquí se trabaja por línea de producción.
+  usaLinea        Boolean @default(false) @map("usa_linea")
+  /// Al dar salida de aquí se asigna la línea (Supermercado).
+  asignaLinea     Boolean @default(false) @map("asigna_linea")
   activa          Boolean @default(true)
   /// Despachado: llegar acá fija la fecha de exportación.
   marcaExportacion Boolean @default(false) @map("marca_exportacion")
@@ -28,6 +33,8 @@ model Estacion {
   bultosRuta    Bulto[]        @relation("BultoEstacionRuta")
   antesEstacion Movimiento[]   @relation("MovimientoAntesEstacion")
   antesRuta     Movimiento[]   @relation("MovimientoAntesRuta")
+  racks         Rack[]
+  cargas        ContenedorBulto[]
 
   @@index([idEstacionPadre], map: "idx_estacion_padre")
   @@map("estacion")
@@ -103,6 +110,8 @@ model Lectura {
   estacion    Estacion?       @relation(fields: [idEstacion], references: [idEstacion], onDelete: Restrict, onUpdate: NoAction)
   area        AreaReposicion? @relation(fields: [idArea], references: [idArea], onDelete: Restrict, onUpdate: NoAction)
   movimientos Movimiento[]
+  cargas      ContenedorBulto[] @relation("LecturaCarga")
+  descargas   ContenedorBulto[] @relation("LecturaDescarga")
 
   @@index([idEmpresa, creadoEn], map: "idx_lectura_empresa_fecha")
   @@map("lectura")
@@ -122,6 +131,7 @@ model Bulto {
   idEstacionRuta    Int?     @map("id_estacion_ruta")
   desde             DateTime @default(now()) @db.Timestamptz(3)
   idBultoOrigen     Int?     @map("id_bulto_origen")
+  idLineaPlanta     Int?     @map("id_linea_planta")
   creadoEn          DateTime @default(now()) @map("creado_en") @db.Timestamptz(3)
   creadoPor         Int      @map("creado_por")
 
@@ -131,6 +141,8 @@ model Bulto {
   origen       Bulto?          @relation("BultoOrigen", fields: [idBultoOrigen], references: [idBulto], onDelete: Restrict, onUpdate: NoAction)
   derivados    Bulto[]         @relation("BultoOrigen")
   movimientos  Movimiento[]
+  lineaPlanta  LineaPlanta?      @relation(fields: [idLineaPlanta], references: [idLineaPlanta], onDelete: Restrict, onUpdate: NoAction)
+  contenedores ContenedorBulto[]
 
   @@index([idLineaProduccion], map: "idx_bulto_linea")
   @@map("bulto")
@@ -153,15 +165,118 @@ model Movimiento {
   antesIdEstacionRuta Int?      @map("antes_id_estacion_ruta")
   antesDesde          DateTime? @map("antes_desde") @db.Timestamptz(3)
   despuesCantidad     Int       @map("despues_cantidad")
+  idLineaPlanta       Int?      @map("id_linea_planta")
+  antesIdLineaPlanta  Int?      @map("antes_id_linea_planta")
   despuesEstado       String    @map("despues_estado") @db.VarChar(12)
 
   lectura           Lectura   @relation(fields: [idLectura], references: [idLectura], onDelete: Restrict, onUpdate: NoAction)
   bulto             Bulto     @relation(fields: [idBulto], references: [idBulto], onDelete: Restrict, onUpdate: NoAction)
   antesEstacion     Estacion? @relation("MovimientoAntesEstacion", fields: [antesIdEstacion], references: [idEstacion], onDelete: Restrict, onUpdate: NoAction)
   antesEstacionRuta Estacion? @relation("MovimientoAntesRuta", fields: [antesIdEstacionRuta], references: [idEstacion], onDelete: Restrict, onUpdate: NoAction)
+  lineaPlanta       LineaPlanta? @relation("MovimientoLinea", fields: [idLineaPlanta], references: [idLineaPlanta], onDelete: Restrict, onUpdate: NoAction)
+  antesLineaPlanta  LineaPlanta? @relation("MovimientoAntesLinea", fields: [antesIdLineaPlanta], references: [idLineaPlanta], onDelete: Restrict, onUpdate: NoAction)
 
   @@unique([idLectura, idBulto], map: "ux_movimiento_lectura_bulto")
   @@index([idBulto, idMovimiento], map: "idx_movimiento_bulto")
   @@map("movimiento")
+  @@schema("produccion")
+}
+
+/// Línea de producción de la planta (1 a 20). No confundir con LineaProduccion,
+/// que es el ítem de una OP.
+model LineaPlanta {
+  idLineaPlanta Int      @id @default(autoincrement()) @map("id_linea_planta")
+  numero        Int      @unique(map: "ux_linea_planta_numero") @db.SmallInt
+  nombre        String?  @db.VarChar(60)
+  activa        Boolean  @default(true)
+  creadoEn      DateTime @default(now()) @map("creado_en") @db.Timestamptz(3)
+
+  estilos     LineaPlantaEstilo[]
+  bultos      Bulto[]
+  movimientos Movimiento[]        @relation("MovimientoLinea")
+  antes       Movimiento[]        @relation("MovimientoAntesLinea")
+
+  @@map("linea_planta")
+  @@schema("produccion")
+}
+
+/// Qué estilos de prenda hace cada línea.
+model LineaPlantaEstilo {
+  idLineaPlanta Int @map("id_linea_planta")
+  idEstilo      Int @map("id_estilo")
+
+  lineaPlanta LineaPlanta @relation(fields: [idLineaPlanta], references: [idLineaPlanta], onDelete: Cascade, onUpdate: NoAction)
+  estilo      Estilo      @relation(fields: [idEstilo], references: [idEstilo], onDelete: Cascade, onUpdate: NoAction)
+
+  @@id([idLineaPlanta, idEstilo], map: "pk_linea_planta_estilo")
+  @@map("linea_planta_estilo")
+  @@schema("produccion")
+}
+
+/// Estantería de Supermercado o Pre-confección. Su código va en el QR de sus niveles.
+model Rack {
+  idRack     Int     @id @default(autoincrement()) @map("id_rack")
+  codigo     String  @unique(map: "ux_rack_codigo") @db.VarChar(3)
+  nombre     String? @db.VarChar(60)
+  idEstacion Int     @map("id_estacion")
+  activo     Boolean @default(true)
+
+  estacion Estacion    @relation(fields: [idEstacion], references: [idEstacion], onDelete: Restrict, onUpdate: NoAction)
+  niveles  RackNivel[]
+
+  @@map("rack")
+  @@schema("produccion")
+}
+
+model RackNivel {
+  idRackNivel Int     @id @default(autoincrement()) @map("id_rack_nivel")
+  idRack      Int     @map("id_rack")
+  numero      Int     @db.SmallInt
+  activo      Boolean @default(true)
+
+  rack         Rack         @relation(fields: [idRack], references: [idRack], onDelete: Cascade, onUpdate: NoAction)
+  contenedores Contenedor[]
+
+  @@unique([idRack, numero], map: "ux_rack_nivel")
+  @@map("rack_nivel")
+  @@schema("produccion")
+}
+
+/// Tote (caja en un nivel de rack) o unipack (carro).
+// + SQL: CHECK de tipo, número y de que solo los totes tienen nivel.
+model Contenedor {
+  idContenedor Int     @id @default(autoincrement()) @map("id_contenedor")
+  tipo         String  @db.VarChar(8)
+  numero       Int
+  idRackNivel  Int?    @map("id_rack_nivel")
+  activo       Boolean @default(true)
+
+  nivel     RackNivel?        @relation(fields: [idRackNivel], references: [idRackNivel], onDelete: SetNull, onUpdate: NoAction)
+  contenido ContenedorBulto[]
+
+  @@unique([tipo, numero], map: "ux_contenedor")
+  @@map("contenedor")
+  @@schema("produccion")
+}
+
+/// Qué bultos lleva un contenedor (la fila abierta es el contenido actual).
+// + SQL: índice único parcial (un bulto en un solo contenedor) y CHECK del cierre.
+model ContenedorBulto {
+  idContenedorBulto Int       @id @default(autoincrement()) @map("id_contenedor_bulto")
+  idContenedor      Int       @map("id_contenedor")
+  idBulto           Int       @map("id_bulto")
+  idEstacion        Int       @map("id_estacion")
+  idLecturaCarga    String    @map("id_lectura_carga") @db.Uuid
+  desde             DateTime  @default(now()) @db.Timestamptz(3)
+  hasta             DateTime? @db.Timestamptz(3)
+  idLecturaDescarga String?   @map("id_lectura_descarga") @db.Uuid
+
+  contenedor Contenedor @relation(fields: [idContenedor], references: [idContenedor], onDelete: Restrict, onUpdate: NoAction)
+  bulto      Bulto      @relation(fields: [idBulto], references: [idBulto], onDelete: Restrict, onUpdate: NoAction)
+  estacion   Estacion   @relation(fields: [idEstacion], references: [idEstacion], onDelete: Restrict, onUpdate: NoAction)
+  carga      Lectura    @relation("LecturaCarga", fields: [idLecturaCarga], references: [idLectura], onDelete: Restrict, onUpdate: NoAction)
+  descarga   Lectura?   @relation("LecturaDescarga", fields: [idLecturaDescarga], references: [idLectura], onDelete: Restrict, onUpdate: NoAction)
+
+  @@map("contenedor_bulto")
   @@schema("produccion")
 }

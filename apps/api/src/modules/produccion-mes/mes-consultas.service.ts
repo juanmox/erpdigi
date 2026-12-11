@@ -4,19 +4,37 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { rangoDeDiasGT } from '../../common/dia-guatemala';
-import { codigoBulto, parsearCodigoMes } from '../../common/mes-codigos';
+import {
+  codigoBulto,
+  codigoContenedor,
+  codigoNivel,
+  CodigoMes,
+  nombreContenedor,
+  parsearCodigoMes,
+} from '../../common/mes-codigos';
+import {
+  asignarLinea,
+  banderasDe,
+  evaluarCarga,
+  lineasEnUso,
+  momentoDeAsignar,
+} from '../../common/mes-planta';
 import {
   evaluarIngreso,
   evaluarSalida,
+  pideConfirmacion,
   preseleccionar,
 } from '../../common/mes-secuencia';
+import { sumarTelas, telasDeItem } from '../../common/mes-tela';
 import { parsearCodigoOp } from '../../common/op-codigo';
 import { mensajeOpNoEncontrada } from '../../common/op-otra-empresa';
 import { PrismaService } from '../../prisma/prisma.service';
 import {
   BultoVista,
+  bultosVivos,
   CatalogoSecuencia,
   cantidadDeLinea,
+  cargarLineasPlanta,
   cargarSecuencia,
   INCLUDE_LINEA,
   LineaMes,
@@ -32,6 +50,20 @@ interface Actor {
   idEmpresa: number;
 }
 
+type LineasPlanta = Awaited<ReturnType<typeof cargarLineasPlanta>>;
+type EstacionSecuencia = NonNullable<
+  ReturnType<CatalogoSecuencia['estaciones']['get']>
+>;
+
+/** Desde dónde se lee: hace falta para evaluar cada bulto. */
+interface Lugar {
+  estacion: EstacionSecuencia;
+  accion: 'INGRESO' | 'SALIDA';
+  secuencia: CatalogoSecuencia;
+  lineas: LineasPlanta;
+  contenedor: { idContenedor: number; nombre: string } | null;
+}
+
 export interface PermisosMes {
   capturar: boolean;
   corregir: boolean;
@@ -41,12 +73,39 @@ const INCLUDE_ORDEN = {
   cliente: { select: { nombre: true } },
 } as const;
 
+/** El ítem más las telas de la receta de su producto (solo para la hoja de ruta). */
+const INCLUDE_LINEA_CON_TELA = {
+  ...INCLUDE_LINEA,
+  producto: {
+    select: {
+      ...INCLUDE_LINEA.producto.select,
+      desarrolloRef: {
+        select: {
+          insumos: {
+            where: { insumo: { categoria: { nombre: 'Telas' } } },
+            select: {
+              consumo: true,
+              insumo: {
+                select: {
+                  codigo: true,
+                  descripcion: true,
+                  unidad: { select: { nombre: true } },
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+  },
+} as const;
+
 @Injectable()
 export class MesConsultasService {
   constructor(private readonly prisma: PrismaService) {}
 
   async catalogos(idEmpresa: number) {
-    const [estaciones, rutas, areas] = await Promise.all([
+    const [estaciones, rutas, areas, lineas, estilos] = await Promise.all([
       this.prisma.estacion.findMany({
         where: { activa: true },
         orderBy: [{ orden: 'asc' }, { idEstacion: 'asc' }],
@@ -66,9 +125,22 @@ export class MesConsultasService {
         orderBy: [{ orden: 'asc' }, { codigo: 'asc' }],
         select: { idArea: true, codigo: true, nombre: true },
       }),
+      cargarLineasPlanta(this.prisma),
+      this.prisma.estilo.findMany({
+        select: { idEstilo: true, nombre: true },
+      }),
     ]);
+    const nombreEstilo = new Map(estilos.map((e) => [e.idEstilo, e.nombre]));
     return {
       estaciones,
+      lineas: lineas.map((l) => ({
+        idLineaPlanta: l.idLineaPlanta,
+        numero: l.numero,
+        nombre: l.nombre,
+        activa: l.activa,
+        estilos: l.estilos.map((id) => nombreEstilo.get(id) ?? ''),
+      })),
+      lineasEnUso: lineasEnUso(lineas),
       rutas: rutas.map((r) => ({
         idRuta: r.idRuta,
         numero: r.numero,
@@ -86,6 +158,7 @@ export class MesConsultasService {
     idEstacion: number | undefined,
     accion: 'INGRESO' | 'SALIDA',
     actor: Actor,
+    idContenedor?: number,
   ) {
     const codigo = parsearCodigoMes(texto);
     if (!codigo)
@@ -99,14 +172,39 @@ export class MesConsultasService {
         throw new NotFoundException(`No existe la estación ${codigo.codigo}`);
       return { tipo: 'ESTACION' as const, estacion };
     }
-    if (codigo.tipo === 'TOTE')
-      throw new BadRequestException('Los totes todavía no están habilitados');
-    if (idEstacion === undefined)
-      throw new BadRequestException('Elegí primero la estación');
+    if (codigo.tipo === 'NIVEL') return this.leerNivel(codigo, actor);
 
     const secuencia = await cargarSecuencia(this.prisma);
-    const estacion = secuencia.estaciones.get(idEstacion);
-    if (!estacion) throw new BadRequestException('Esa estación no existe');
+    const estacion =
+      idEstacion === undefined
+        ? undefined
+        : secuencia.estaciones.get(idEstacion);
+    if (idEstacion !== undefined && !estacion)
+      throw new BadRequestException('Esa estación no existe');
+    const lineas = await cargarLineasPlanta(this.prisma);
+    const activo = idContenedor
+      ? await this.prisma.contenedor.findFirst({
+          where: { idContenedor, activo: true },
+        })
+      : null;
+    const lugar: Lugar | null = estacion
+      ? {
+          estacion,
+          accion,
+          secuencia,
+          lineas,
+          contenedor: activo
+            ? {
+                idContenedor: activo.idContenedor,
+                nombre: nombreContenedor(activo.tipo, activo.numero),
+              }
+            : null,
+        }
+      : null;
+    // Un tote o unipack se puede consultar sin estación; lo demás, no.
+    if (codigo.tipo === 'CONTENEDOR')
+      return this.leerContenedor(codigo, lugar, secuencia, actor);
+    if (!lugar) throw new BadRequestException('Elegí primero la estación');
 
     if (codigo.tipo === 'BULTO') {
       const bulto = await this.prisma.bulto.findFirst({
@@ -134,14 +232,7 @@ export class MesConsultasService {
         tipo: 'BULTO' as const,
         orden: ordenResumen(bulto.linea.ordenProduccion),
         items: [
-          this.itemParaMover(
-            bulto.linea,
-            [elegido],
-            vista.descuadre,
-            estacion,
-            accion,
-            secuencia,
-          ),
+          this.itemParaMover(bulto.linea, [elegido], vista.descuadre, lugar),
         ],
       };
     }
@@ -152,14 +243,7 @@ export class MesConsultasService {
       orden: ordenResumen(orden),
       items: orden.lineasProduccion.map((linea) => {
         const vista = vistaBultos(linea);
-        return this.itemParaMover(
-          linea,
-          vista.bultos,
-          vista.descuadre,
-          estacion,
-          accion,
-          secuencia,
-        );
+        return this.itemParaMover(linea, vista.bultos, vista.descuadre, lugar);
       }),
     };
   }
@@ -168,24 +252,209 @@ export class MesConsultasService {
     linea: LineaMes,
     bultos: BultoVista[],
     descuadre: number,
-    estacion: NonNullable<ReturnType<CatalogoSecuencia['estaciones']['get']>>,
-    accion: 'INGRESO' | 'SALIDA',
-    secuencia: CatalogoSecuencia,
+    lugar: Lugar,
   ) {
-    const evaluaciones = bultos.map((b) =>
-      accion === 'SALIDA'
-        ? evaluarSalida(b, estacion)
-        : evaluarIngreso(b, estacion, rutaDeLinea(linea), secuencia),
+    const { estacion, accion, secuencia, lineas, contenedor } = lugar;
+    const evaluaciones = bultos.map(
+      (b) =>
+        (contenedor
+          ? evaluarCarga(
+              accion,
+              { ...b, idContenedor: b.contenedor?.idContenedor ?? null },
+              estacion.idEstacion,
+              contenedor,
+            )
+          : null) ??
+        (accion === 'SALIDA'
+          ? evaluarSalida(b, estacion)
+          : evaluarIngreso(b, estacion, rutaDeLinea(linea), secuencia)),
     );
     const marcados = preseleccionar(evaluaciones);
+    // La línea se elige solo al salir de Supermercado o entrar a una de líneas.
+    const eligeLinea =
+      momentoDeAsignar(
+        accion,
+        banderasDe(estacion.idEstacion, secuencia.estaciones),
+      ) && lineasEnUso(lineas);
+    const asignaciones = bultos.map((b) =>
+      eligeLinea
+        ? asignarLinea(b.idLineaPlanta, linea.producto.idEstilo, lineas)
+        : null,
+    );
+    const automatica = asignaciones.find((a) => a?.tipo === 'AUTOMATICA');
+    const pregunta = asignaciones.find((a) => a?.tipo === 'PREGUNTAR');
     return {
       ...this.itemBase(linea),
       descuadre,
+      eligeLinea,
+      lineaAutomatica: automatica?.idLineaPlanta ?? null,
+      opcionesLinea: pregunta?.opciones ?? null,
       bultos: bultos.map((b, i) => ({
         ...this.bultoSalida(b, secuencia),
         nivel: evaluaciones[i].nivel,
         mensaje: evaluaciones[i].mensaje,
+        pideConfirmar: pideConfirmacion(evaluaciones[i]),
+        pideLinea: asignaciones[i]?.tipo === 'PREGUNTAR',
         preseleccionado: marcados[i],
+      })),
+    };
+  }
+
+  // ── Totes, unipacks y niveles de rack ─────────────────────────────────────
+
+  private async leerContenedor(
+    codigo: Extract<CodigoMes, { tipo: 'CONTENEDOR' }>,
+    lugar: Lugar | null,
+    secuencia: CatalogoSecuencia,
+    actor: Actor,
+  ) {
+    const c = await this.prisma.contenedor.findUnique({
+      where: {
+        tipo_numero: { tipo: codigo.contenedor, numero: codigo.numero },
+      },
+      include: {
+        nivel: { include: { rack: { select: { codigo: true } } } },
+        contenido: {
+          where: { hasta: null },
+          select: {
+            bulto: {
+              select: {
+                idBulto: true,
+                idEmpresa: true,
+                idLineaProduccion: true,
+              },
+            },
+          },
+        },
+      },
+    });
+    const nombre = nombreContenedor(codigo.contenedor, codigo.numero);
+    if (!c || !c.activo)
+      throw new NotFoundException(`No existe el ${nombre.toLowerCase()}`);
+
+    const propios = c.contenido
+      .map((x) => x.bulto)
+      .filter((b) => b.idEmpresa === actor.idEmpresa);
+    const ids = new Set(propios.map((b) => b.idBulto));
+    const lineas = await this.prisma.lineaProduccion.findMany({
+      where: {
+        idLineaProduccion: {
+          in: [...new Set(propios.map((b) => b.idLineaProduccion))],
+        },
+      },
+      include: {
+        ...INCLUDE_LINEA,
+        ordenProduccion: { select: { codigo: true } },
+      },
+      orderBy: { idLineaProduccion: 'asc' },
+    });
+    const dentro = lineas.map((linea) => {
+      const vista = vistaBultos(linea);
+      return {
+        linea,
+        descuadre: vista.descuadre,
+        bultos: vista.bultos.filter(
+          (b) => b.idBulto !== null && ids.has(b.idBulto),
+        ),
+      };
+    });
+    const banderas = lugar
+      ? banderasDe(lugar.estacion.idEstacion, secuencia.estaciones)
+      : null;
+    return {
+      tipo: 'CONTENEDOR' as const,
+      contenedor: {
+        idContenedor: c.idContenedor,
+        tipo: codigo.contenedor,
+        numero: c.numero,
+        codigo: codigoContenedor(c.tipo, c.numero),
+        nombre,
+        ubicacion: c.nivel
+          ? {
+              rack: c.nivel.rack.codigo,
+              nivel: c.nivel.numero,
+              codigo: codigoNivel(c.nivel.rack.codigo, c.nivel.numero),
+            }
+          : null,
+      },
+      /** Si en la estación elegida se puede seguir cargando. */
+      aplicaAqui: !!(codigo.contenedor === 'TOTE'
+        ? banderas?.usaTote
+        : banderas?.usaUnipack),
+      otraEmpresa: c.contenido.length - propios.length,
+      contenido: dentro.flatMap((d) =>
+        d.bultos.map((b) => ({
+          codigo: codigoBulto(b.idBulto!),
+          op: d.linea.ordenProduccion.codigo,
+          codigoLine: d.linea.codigoLine,
+          producto: d.linea.producto.codigo,
+          cantidad: b.cantidad,
+          unidad: cantidadDeLinea(d.linea).unidad,
+          estado: b.estado,
+          estacion:
+            b.idEstacion === null
+              ? null
+              : (secuencia.estaciones.get(b.idEstacion)?.nombre ?? null),
+        })),
+      ),
+      items: lugar
+        ? dentro.map((d) =>
+            // Leer el contenedor mueve su contenido: se evalúa sin él activo.
+            this.itemParaMover(d.linea, d.bultos, d.descuadre, {
+              ...lugar,
+              contenedor: null,
+            }),
+          )
+        : [],
+    };
+  }
+
+  private async leerNivel(
+    codigo: Extract<CodigoMes, { tipo: 'NIVEL' }>,
+    actor: Actor,
+  ) {
+    const nivel = await this.prisma.rackNivel.findFirst({
+      where: {
+        numero: codigo.numero,
+        activo: true,
+        rack: { codigo: codigo.rack, activo: true },
+      },
+      include: {
+        rack: { include: { estacion: { select: { nombre: true } } } },
+        contenedores: {
+          where: { activo: true },
+          orderBy: { numero: 'asc' },
+          include: {
+            _count: {
+              select: {
+                contenido: {
+                  where: {
+                    hasta: null,
+                    bulto: { idEmpresa: actor.idEmpresa },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    });
+    if (!nivel)
+      throw new NotFoundException(
+        `No existe el nivel ${codigo.numero} del rack ${codigo.rack}`,
+      );
+    return {
+      tipo: 'NIVEL' as const,
+      nivel: {
+        idRackNivel: nivel.idRackNivel,
+        codigo: codigoNivel(nivel.rack.codigo, nivel.numero),
+        rack: nivel.rack.codigo,
+        numero: nivel.numero,
+        estacion: nivel.rack.estacion.nombre,
+      },
+      totes: nivel.contenedores.map((t) => ({
+        numero: t.numero,
+        bultos: t._count.contenido,
       })),
     };
   }
@@ -196,6 +465,7 @@ export class MesConsultasService {
       codigoLine: linea.codigoLine,
       producto: linea.producto.codigo,
       descripcion: linea.producto.descripcion,
+      estilo: linea.producto.estilo?.nombre ?? null,
       tallas: tallasDeLinea(linea),
       ...cantidadDeLinea(linea),
       ruta: linea.ruta
@@ -226,6 +496,9 @@ export class MesConsultasService {
       desde: b.desde,
       codigoOrigen:
         b.idBultoOrigen === null ? null : codigoBulto(b.idBultoOrigen),
+      idLineaPlanta: b.idLineaPlanta,
+      lineaPlanta: b.lineaPlanta?.numero ?? null,
+      contenedor: b.contenedor,
     };
   }
 
@@ -456,7 +729,7 @@ export class MesConsultasService {
       include: {
         ...INCLUDE_ORDEN,
         lineasProduccion: {
-          include: INCLUDE_LINEA,
+          include: INCLUDE_LINEA_CON_TELA,
           orderBy: { idLineaProduccion: 'asc' },
         },
       },
@@ -476,17 +749,45 @@ export class MesConsultasService {
               .filter((c) => !halladas.has(`${c.p!.anio}:${c.p!.correlativo}`))
               .map((c) => c.codigo),
           ],
-      ordenes: ordenes.slice(0, MAX_HOJAS).map((o) => ({
-        ...ordenResumen(o),
-        fechaRecibido: o.fechaRecibido,
-        fechaCompromiso: o.fechaCompromiso,
-        items: o.lineasProduccion.map((l) => ({
-          ...this.itemBase(l),
-          estaciones: (l.ruta?.estaciones ?? []).map(
-            (e) => secuencia.estaciones.get(e.idEstacion)?.codigo ?? '',
-          ),
-        })),
-      })),
+      ordenes: ordenes.slice(0, MAX_HOJAS).map((o) => {
+        const items = o.lineasProduccion.map((l) => {
+          const { cantidad, unidad } = cantidadDeLinea(l);
+          return {
+            ...this.itemBase(l),
+            lineasPlanta: [
+              ...new Set(
+                bultosVivos(l.bultos).flatMap((b) =>
+                  b.lineaPlanta ? [b.lineaPlanta.numero] : [],
+                ),
+              ),
+            ].sort((a, b) => a - b),
+            estaciones: (l.ruta?.estaciones ?? []).map(
+              (e) => secuencia.estaciones.get(e.idEstacion)?.codigo ?? '',
+            ),
+            // null: un servicio por yardas no lleva tela. []: la receta no la tiene.
+            telas:
+              unidad === 'yd'
+                ? null
+                : telasDeItem(
+                    l.producto.desarrolloRef.insumos.map((i) => ({
+                      codigo: i.insumo.codigo,
+                      descripcion: i.insumo.descripcion,
+                      unidad: i.insumo.unidad.nombre,
+                      consumo: Number(i.consumo),
+                    })),
+                    cantidad,
+                  ),
+          };
+        });
+        return {
+          ...ordenResumen(o),
+          fechaRecibido: o.fechaRecibido,
+          fechaCompromiso: o.fechaCompromiso,
+          items,
+          telaTotal: sumarTelas(items.flatMap((i) => i.telas ?? [])),
+          itemsSinTela: items.filter((i) => i.telas?.length === 0).length,
+        };
+      }),
     };
   }
 }

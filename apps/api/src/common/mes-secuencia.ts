@@ -57,6 +57,16 @@ export interface Evaluacion {
   idEstacionRuta: number | null;
 }
 
+/**
+ * Qué avisos detienen el escaneo para preguntar: volver atrás (incluye lo ya
+ * despachado) y salirse de la ruta. Saltarse estaciones se registra sin preguntar
+ * y queda marcado como fuera de secuencia: preguntar en cada lectura quitaba
+ * tiempo en planta.
+ */
+export function pideConfirmacion(e: Evaluacion): boolean {
+  return e.nivel === 'FUERA_RUTA' || (e.nivel === 'AVISO' && e.retroceso);
+}
+
 export interface ContextoSecuencia {
   estaciones: ReadonlyMap<number, EstacionMes>;
   /** Estaciones que aparecen en alguna ruta. */
@@ -78,6 +88,20 @@ export function pasoDeRuta(e: EstacionMes, ruta: RutaMes): number | null {
   if (e.idEstacionPadre !== null && ruta.pasos.includes(e.idEstacionPadre))
     return e.idEstacionPadre;
   return null;
+}
+
+/**
+ * La estación que le toca después del último paso de su ruta; si todavía no pasó
+ * por ninguno (salió de Diseño, por ejemplo), el primero. null: sin ruta o sin más pasos.
+ */
+export function siguientePaso(
+  idEstacionRuta: number | null,
+  ruta: RutaMes | null,
+): number | null {
+  if (!ruta) return null;
+  if (idEstacionRuta === null) return ruta.pasos[0] ?? null;
+  const i = ruta.pasos.indexOf(idEstacionRuta);
+  return i === -1 ? null : (ruta.pasos[i + 1] ?? null);
 }
 
 const nombreDe = (id: number, ctx: ContextoSecuencia) =>

@@ -13,6 +13,9 @@ export interface Estacion {
   requiereMotivo: boolean
   pideSalida: boolean
   usaTote: boolean
+  usaUnipack: boolean
+  usaLinea: boolean
+  asignaLinea: boolean
   activa: boolean
   marcaExportacion: boolean
 }
@@ -30,7 +33,27 @@ export interface Planta {
   nombre: string
 }
 
+/** Línea de producción de la planta (1 a 20), con los estilos que hace. */
+export interface LineaPlanta {
+  idLineaPlanta: number
+  numero: number
+  nombre: string | null
+  activa: boolean
+  estilos: string[]
+}
+
+export interface Contenedor {
+  idContenedor: number
+  tipo: 'TOTE' | 'UNIPACK'
+  numero: number
+  codigo: string
+  ubicacion: { rack: string; nivel: number; codigo: string } | null
+}
+
 export interface CatalogosMes {
+  lineas: LineaPlanta[]
+  /** false mientras ninguna línea tenga estilos: no se pregunta ni se asigna. */
+  lineasEnUso: boolean
   estaciones: Estacion[]
   rutas: RutaMes[]
   areas: Planta[]
@@ -53,11 +76,19 @@ export interface BultoMes {
   idEstacionRuta: number | null
   desde: string | null
   codigoOrigen: string | null
+  idLineaPlanta: number | null
+  /** El número de la línea. */
+  lineaPlanta: number | null
+  contenedor: Contenedor | null
 }
 
 export interface BultoParaMover extends BultoMes {
   nivel: Nivel
   mensaje: string | null
+  /** Aviso grave (retroceso, fuera de ruta, ya despachado): no se registra sin preguntar. */
+  pideConfirmar: boolean
+  /** Hay que elegir a qué línea va. */
+  pideLinea: boolean
   preseleccionado: boolean
 }
 
@@ -66,6 +97,7 @@ export interface ItemMes {
   codigoLine: string
   producto: string
   descripcion: string
+  estilo: string | null
   tallas: { talla: string; cantidad: number }[]
   cantidad: number
   unidad: 'pz' | 'yd'
@@ -77,12 +109,47 @@ export interface ItemMes {
 
 export interface ItemParaMover extends ItemMes {
   descuadre: number
+  /** Aquí se pone la línea (salida de Supermercado o entrada a una de líneas). */
+  eligeLinea: boolean
+  lineaAutomatica: number | null
+  opcionesLinea: number[] | null
   bultos: BultoParaMover[]
+}
+
+export interface ContenidoBulto {
+  codigo: string
+  op: string
+  codigoLine: string
+  producto: string
+  cantidad: number
+  unidad: 'pz' | 'yd'
+  estado: EstadoBulto
+  estacion: string | null
+}
+
+export interface LecturaContenedor {
+  tipo: 'CONTENEDOR'
+  contenedor: Contenedor & { nombre: string }
+  /** En la estación elegida se puede seguir cargando. */
+  aplicaAqui: boolean
+  otraEmpresa: number
+  contenido: ContenidoBulto[]
+  items: ItemParaMover[]
+}
+
+export interface NivelRack {
+  idRackNivel: number
+  codigo: string
+  rack: string
+  numero: number
+  estacion: string
 }
 
 export type LecturaCodigo =
   | { tipo: 'ESTACION'; estacion: Estacion }
   | { tipo: 'OP' | 'BULTO'; orden: OrdenResumenMes; items: ItemParaMover[] }
+  | LecturaContenedor
+  | { tipo: 'NIVEL'; nivel: NivelRack; totes: { numero: number; bultos: number }[] }
 
 /** Qué bultos se marcaron y cuánto de cada uno (el texto del campo). */
 export type Seleccion = Record<string, { marcado: boolean; cantidad: string }>
@@ -91,9 +158,13 @@ export interface MovimientoPayload {
   idLinea: number
   idBulto: number | null
   cantidad: number
+  /** La elegida; sin ella el servidor pone la que toca por estilo. */
+  idLineaPlanta?: number
 }
 
 export interface RegistrarPayload {
+  /** El tote o unipack activo: lo leído queda dentro. */
+  idContenedor?: number
   idLectura: string
   accion: Accion
   idEstacion: number
@@ -120,6 +191,7 @@ export interface Etiqueta {
   tipoOrden: string
   fechaCliente: string | null
   estacion: string | null
+  lineaPlanta?: number | null
 }
 
 export interface ResumenLectura {
@@ -137,6 +209,7 @@ export interface ResumenLectura {
     unidad: 'pz' | 'yd'
     fueraSecuencia: boolean
     nota: string | null
+    lineaPlanta: number | null
   }[]
   etiquetas: Etiqueta[]
 }
@@ -183,10 +256,20 @@ export interface Seguimiento {
   permisos: { capturar: boolean; corregir: boolean }
 }
 
+export interface TelaCantidad {
+  codigo: string
+  descripcion: string
+  unidad: string
+  cantidad: number
+}
+
 export interface HojaOrden extends OrdenResumenMes {
   fechaRecibido: string | null
   fechaCompromiso: string | null
-  items: (ItemMes & { estaciones: string[] })[]
+  /** `telas` null: servicio por yardas; vacía: la receta del producto no tiene tela. */
+  items: (ItemMes & { estaciones: string[]; telas: TelaCantidad[] | null; lineasPlanta: number[] })[]
+  telaTotal: TelaCantidad[]
+  itemsSinTela: number
 }
 
 export interface Hojas {
@@ -216,8 +299,6 @@ export interface EstacionResumen {
   requiereMotivo: boolean
   marcaExportacion: boolean
   enProceso: CantidadesEstacion
-  /** Ya salieron de la estación y esperan el siguiente paso. */
-  terminado: CantidadesEstacion
   urgentes: CantidadesEstacion
   vencidos: CantidadesEstacion
   /** Llevan más horas que el límite de su estación. */
@@ -230,15 +311,35 @@ export interface EstacionResumen {
   semaforo: SemaforoWip | null
   masViejoDesde: string | null
   ordenes: number
+  usaLinea: boolean
+  usaTote: boolean
+  /** Solo en estaciones de líneas; `numero` null = sin línea. */
+  lineas: { idLineaPlanta: number; numero: number | null; cantidades: CantidadesEstacion; atrasados: CantidadesEstacion; semaforo: SemaforoWip }[]
+  /** Solo en estaciones con totes. */
+  enTote: CantidadesEstacion
+  sinTote: CantidadesEstacion
 }
 
 export interface ResumenEstaciones {
   generadoEn: string
   consolidado: boolean
   ordenes: number
-  total: { enProceso: CantidadesEstacion; terminado: CantidadesEstacion; urgentes: CantidadesEstacion; vencidos: CantidadesEstacion; atrasados: CantidadesEstacion }
+  total: { enProceso: CantidadesEstacion; transito: CantidadesEstacion; urgentes: CantidadesEstacion; vencidos: CantidadesEstacion; atrasados: CantidadesEstacion }
+  /** Lo que salió de una estación y todavía no entró a otra. */
+  transito: {
+    cantidades: CantidadesEstacion
+    urgentes: CantidadesEstacion
+    vencidos: CantidadesEstacion
+    atrasados: CantidadesEstacion
+    semaforo: SemaforoWip | null
+    masViejoDesde: string | null
+    ordenes: number
+    /** `a` null: sin ruta, o no le queda otro paso. */
+    tramos: { de: string; a: string | null; cantidades: CantidadesEstacion }[]
+  }
   estaciones: EstacionResumen[]
   opciones: {
+    lineas: { idLineaPlanta: number; numero: number; nombre: string | null }[]
     tiposOrden: { idTipoOrden: number; codigo: string; nombre: string }[]
     clientes: { idCliente: number; nombre: string }[]
   }
@@ -247,6 +348,8 @@ export interface ResumenEstaciones {
 export interface BultoEnEstacion {
   idBulto: number
   codigoBulto: string
+  lineaPlanta: number | null
+  contenedor: { nombre: string; ubicacion: { rack: string; nivel: number } | null } | null
   estado: 'EN_PROCESO' | 'TERMINADO'
   cantidad: number
   unidad: 'pz' | 'yd'
@@ -256,6 +359,8 @@ export interface BultoEnEstacion {
   limiteHoras: number
   semaforo: SemaforoWip
   estacion: { codigo: string; nombre: string }
+  /** En tránsito: la estación que le toca según su ruta. */
+  siguiente: string | null
   empresa: string | null
   orden: { codigo: string; cliente: string | null }
   item: {
@@ -276,9 +381,77 @@ export interface BultosDeEstacion {
   bultos: BultoEnEstacion[]
 }
 
+export interface GrupoPrendas {
+  total: number
+  porTalla: { talla: string; cantidad: number }[]
+  /** Partes de un ítem: se sabe cuántas son, no de qué talla. */
+  sinDesglose: number
+}
+
+export interface ResumenPrendas {
+  generadoEn: string
+  estacion: { idEstacion: number; codigo: string; nombre: string }
+  ordenes: number
+  piezas: number
+  yardas: number
+  estilos: (GrupoPrendas & {
+    estilo: string
+    deportes: (GrupoPrendas & { deporte: string; ordenes: { codigo: string; piezas: number }[] })[]
+  })[]
+}
+
+export interface RacksDeEstacion {
+  estacion: { idEstacion: number; codigo: string; nombre: string }
+  racks: {
+    codigo: string
+    nombre: string | null
+    niveles: { numero: number; codigo: string; totes: { numero: number; bultos: number; piezas: number; yardas: number; ordenes: string[] }[] }[]
+  }[]
+}
+
+// ── Configuración: líneas, racks, totes y unipacks ──
+
+export interface ConfiguracionLineas {
+  lineas: {
+    idLineaPlanta: number
+    numero: number
+    nombre: string | null
+    activa: boolean
+    estilos: { idEstilo: number; nombre: string }[]
+    enProceso: number
+    usada: boolean
+  }[]
+  estilos: { idEstilo: number; nombre: string }[]
+  estilosSinLinea: string[]
+}
+
+export interface ConfiguracionContenedores {
+  estaciones: { idEstacion: number; nombre: string }[]
+  racks: {
+    idRack: number
+    codigo: string
+    nombre: string | null
+    idEstacion: number
+    estacion: string
+    niveles: { idRackNivel: number; numero: number; codigo: string; totes: number[] }[]
+  }[]
+  contenedores: {
+    idContenedor: number
+    tipo: 'TOTE' | 'UNIPACK'
+    numero: number
+    codigo: string
+    activo: boolean
+    ubicacion: { rack: string; nivel: number } | null
+    bultos: number
+    usado: boolean
+  }[]
+}
+
 export interface FiltrosEstaciones {
   idCliente?: number
   idTipoOrden?: number
+  /** 0 = lo que no tiene línea. */
+  idLineaPlanta?: number
   soloAtrasados?: boolean
   consolidado?: boolean
 }

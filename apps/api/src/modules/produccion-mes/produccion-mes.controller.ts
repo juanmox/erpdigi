@@ -16,11 +16,14 @@ import { RequirePermissions } from '../auth/decorators/permissions.decorator';
 import type { JwtPayload } from '../auth/types/jwt-payload.type';
 import {
   AjustarBultoDto,
+  CambiarLineaDto,
   HorasAtrasoDto,
   MotivoDto,
   RegistrarLecturaDto,
+  UbicarContenedorDto,
   UnirBultosDto,
 } from './dto/mes.dto';
+import { MesConfiguracionService } from './mes-configuracion.service';
 import { MesConsultasService } from './mes-consultas.service';
 import { MesEstacionesService } from './mes-estaciones.service';
 import { MesMovimientosService } from './mes-movimientos.service';
@@ -37,12 +40,30 @@ const entero = (v?: string) => {
 };
 const DIA = /^\d{4}-\d{2}-\d{2}$/;
 
+/** Los filtros de las vistas de planta, tal como vienen en la dirección. */
+function filtrosDe(q: Record<string, string | undefined>) {
+  return {
+    idCliente: entero(q.idCliente),
+    idTipoOrden: entero(q.idTipoOrden),
+    // 0 = lo que no tiene línea.
+    idLineaPlanta: q.idLineaPlanta === '0' ? 0 : entero(q.idLineaPlanta),
+    soloAtrasados: q.soloAtrasados === 'true',
+    consolidado: q.consolidado === 'true',
+  };
+}
+
+const actorPlanta = (idEmpresa: number, usuario: JwtPayload) => ({
+  idEmpresa,
+  puedeConsolidado: usuario.permisos.includes(CONSOLIDADO),
+});
+
 @Controller('produccion/mes')
 export class ProduccionMesController {
   constructor(
     private readonly consultas: MesConsultasService,
     private readonly movimientos: MesMovimientosService,
     private readonly estaciones: MesEstacionesService,
+    private readonly configuracion: MesConfiguracionService,
   ) {}
 
   @RequirePermissions(VER)
@@ -57,19 +78,11 @@ export class ProduccionMesController {
   resumenEstaciones(
     @EmpresaActual() idEmpresa: number,
     @CurrentUser() usuario: JwtPayload,
-    @Query('idCliente') idCliente?: string,
-    @Query('idTipoOrden') idTipoOrden?: string,
-    @Query('consolidado') consolidado?: string,
-    @Query('soloAtrasados') soloAtrasados?: string,
+    @Query() q: Record<string, string>,
   ) {
     return this.estaciones.resumen(
-      {
-        idCliente: entero(idCliente),
-        idTipoOrden: entero(idTipoOrden),
-        soloAtrasados: soloAtrasados === 'true',
-        consolidado: consolidado === 'true',
-      },
-      { idEmpresa, puedeConsolidado: usuario.permisos.includes(CONSOLIDADO) },
+      filtrosDe(q),
+      actorPlanta(idEmpresa, usuario),
     );
   }
 
@@ -92,25 +105,65 @@ export class ProduccionMesController {
   }
 
   @RequirePermissions(VER)
+  @Get('estaciones/:id/resumen-prendas')
+  async resumenPrendas(
+    @Param('id', ParseIntPipe) id: number,
+    @EmpresaActual() idEmpresa: number,
+    @CurrentUser() usuario: JwtPayload,
+    @Query() q: Record<string, string>,
+  ) {
+    const r = await this.estaciones.resumenPrendas(
+      id,
+      filtrosDe(q),
+      actorPlanta(idEmpresa, usuario),
+    );
+    if (!r) throw new NotFoundException('No existe esa estación');
+    return r;
+  }
+
+  // Antes de ':id' a propósito: es lo que salió de una estación y no ha entrado a otra.
+  @RequirePermissions(VER)
+  @Get('estaciones/transito/bultos')
+  enTransito(
+    @EmpresaActual() idEmpresa: number,
+    @CurrentUser() usuario: JwtPayload,
+    @Query() q: Record<string, string>,
+  ) {
+    return this.estaciones.enTransito(
+      filtrosDe(q),
+      actorPlanta(idEmpresa, usuario),
+    );
+  }
+
+  @RequirePermissions(VER)
+  @Get('estaciones/:id/racks')
+  async racks(
+    @Param('id', ParseIntPipe) id: number,
+    @EmpresaActual() idEmpresa: number,
+    @CurrentUser() usuario: JwtPayload,
+    @Query() q: Record<string, string>,
+  ) {
+    const r = await this.estaciones.racks(
+      id,
+      filtrosDe(q),
+      actorPlanta(idEmpresa, usuario),
+    );
+    if (!r) throw new NotFoundException('No existe esa estación');
+    return r;
+  }
+
+  @RequirePermissions(VER)
   @Get('estaciones/:id/bultos')
   async bultosDeEstacion(
     @Param('id', ParseIntPipe) id: number,
     @EmpresaActual() idEmpresa: number,
     @CurrentUser() usuario: JwtPayload,
-    @Query('idCliente') idCliente?: string,
-    @Query('idTipoOrden') idTipoOrden?: string,
-    @Query('consolidado') consolidado?: string,
-    @Query('soloAtrasados') soloAtrasados?: string,
+    @Query() q: Record<string, string>,
   ) {
     const r = await this.estaciones.bultos(
       id,
-      {
-        idCliente: entero(idCliente),
-        idTipoOrden: entero(idTipoOrden),
-        soloAtrasados: soloAtrasados === 'true',
-        consolidado: consolidado === 'true',
-      },
-      { idEmpresa, puedeConsolidado: usuario.permisos.includes(CONSOLIDADO) },
+      filtrosDe(q),
+      actorPlanta(idEmpresa, usuario),
     );
     if (!r) throw new NotFoundException('No existe esa estación');
     return r;
@@ -124,14 +177,39 @@ export class ProduccionMesController {
     @Query('codigo') codigo = '',
     @Query('idEstacion') idEstacion?: string,
     @Query('accion') accion?: string,
+    @Query('idContenedor') idContenedor?: string,
   ) {
-    const estacion = Number(idEstacion);
     return this.consultas.leer(
       codigo,
-      Number.isInteger(estacion) && estacion > 0 ? estacion : undefined,
+      entero(idEstacion),
       accion === 'SALIDA' ? 'SALIDA' : 'INGRESO',
       { idUsuario: usuario.sub, idEmpresa },
+      entero(idContenedor),
     );
+  }
+
+  // Poner un tote en un nivel de rack (o sacarlo).
+  @RequirePermissions(CAPTURAR)
+  @Post('contenedores/:id/ubicar')
+  ubicar(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() dto: UbicarContenedorDto,
+  ) {
+    return this.configuracion.ubicar(id, dto.idRackNivel);
+  }
+
+  @RequirePermissions(CAPTURAR)
+  @Post('bultos/:id/linea')
+  cambiarLinea(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() dto: CambiarLineaDto,
+    @EmpresaActual() idEmpresa: number,
+    @CurrentUser() usuario: JwtPayload,
+  ) {
+    return this.movimientos.cambiarLinea(id, dto, {
+      idUsuario: usuario.sub,
+      idEmpresa,
+    });
   }
 
   @RequirePermissions(CAPTURAR)

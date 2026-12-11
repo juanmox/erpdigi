@@ -1,12 +1,49 @@
 import { apiFetch } from '@/lib/api'
-import type { Accion, BultosDeEstacion, CatalogosMes, FiltrosEstaciones, Hojas, LecturaCodigo, RegistrarPayload, ResumenEstaciones, ResumenLectura, Seguimiento } from './types'
+import type {
+  Accion,
+  BultosDeEstacion,
+  CatalogosMes,
+  ConfiguracionContenedores,
+  ConfiguracionLineas,
+  FiltrosEstaciones,
+  Hojas,
+  LecturaCodigo,
+  RacksDeEstacion,
+  RegistrarPayload,
+  ResumenEstaciones,
+  ResumenLectura,
+  ResumenPrendas,
+  Seguimiento,
+} from './types'
 
 const post = <T>(ruta: string, cuerpo: unknown) => apiFetch<T>(ruta, { method: 'POST', body: JSON.stringify(cuerpo) })
+const patch = <T>(ruta: string, cuerpo: unknown) => apiFetch<T>(ruta, { method: 'PATCH', body: JSON.stringify(cuerpo) })
+const borrar = <T>(ruta: string) => apiFetch<T>(ruta, { method: 'DELETE' })
+
+const CFG = '/produccion/mes/configuracion'
+
+/** Líneas, racks, totes y unipacks (pide `produccion.configurar`). */
+export const mesConfigApi = {
+  lineas: () => apiFetch<ConfiguracionLineas>(`${CFG}/lineas`),
+  crearLinea: () => post<{ idLineaPlanta: number; numero: number }>(`${CFG}/lineas`, {}),
+  editarLinea: (id: number, cambios: { nombre?: string | null; activa?: boolean; estilos?: number[] }) => patch<{ modificado: boolean }>(`${CFG}/lineas/${id}`, cambios),
+  quitarLinea: (id: number) => borrar<{ eliminada: boolean }>(`${CFG}/lineas/${id}`),
+  contenedores: () => apiFetch<ConfiguracionContenedores>(`${CFG}/contenedores`),
+  crearRack: (dto: { codigo: string; nombre?: string; idEstacion: number; niveles: number }) => post<{ idRack: number }>(`${CFG}/racks`, dto),
+  editarRack: (id: number, nombre: string | null) => patch<{ modificado: boolean }>(`${CFG}/racks/${id}`, { nombre }),
+  quitarRack: (id: number) => borrar<{ eliminado: boolean }>(`${CFG}/racks/${id}`),
+  agregarNiveles: (id: number, cantidad: number) => post<{ agregados: number }>(`${CFG}/racks/${id}/niveles`, { cantidad }),
+  quitarNivel: (id: number) => borrar<{ eliminado: boolean }>(`${CFG}/niveles/${id}`),
+  crearContenedores: (tipo: 'TOTE' | 'UNIPACK', cantidad: number) => post<{ desde: number; hasta: number }>(`${CFG}/contenedores`, { tipo, cantidad }),
+  reactivarContenedor: (id: number) => patch<{ modificado: boolean }>(`${CFG}/contenedores/${id}`, { activo: true }),
+  quitarContenedor: (id: number) => borrar<{ eliminado: boolean }>(`${CFG}/contenedores/${id}`),
+}
 
 function filtros(f: FiltrosEstaciones) {
   const q = new URLSearchParams()
   if (f.idCliente) q.set('idCliente', String(f.idCliente))
   if (f.idTipoOrden) q.set('idTipoOrden', String(f.idTipoOrden))
+  if (f.idLineaPlanta !== undefined) q.set('idLineaPlanta', String(f.idLineaPlanta))
   if (f.soloAtrasados) q.set('soloAtrasados', 'true')
   if (f.consolidado) q.set('consolidado', 'true')
   return q.toString()
@@ -16,6 +53,10 @@ export const mesApi = {
   estaciones: (f: FiltrosEstaciones) => apiFetch<ResumenEstaciones>(`/produccion/mes/estaciones?${filtros(f)}`),
   bultosDeEstacion: (idEstacion: number, f: FiltrosEstaciones) =>
     apiFetch<BultosDeEstacion>(`/produccion/mes/estaciones/${idEstacion}/bultos?${filtros(f)}`),
+  resumenPrendas: (idEstacion: number, f: FiltrosEstaciones) =>
+    apiFetch<ResumenPrendas>(`/produccion/mes/estaciones/${idEstacion}/resumen-prendas?${filtros(f)}`),
+  /** Lo que salió de su estación y todavía no entró a otra. */
+  bultosEnTransito: (f: FiltrosEstaciones) => apiFetch<BultosDeEstacion>(`/produccion/mes/estaciones/transito/bultos?${filtros(f)}`),
   /** null = usar el límite de la estación madre o el general. */
   horasAtraso: (idEstacion: number, horasAtraso: number | null) =>
     apiFetch<{ modificado: boolean; horasAtraso: number | null }>(`/produccion/mes/estaciones/${idEstacion}/horas-atraso`, {
@@ -23,9 +64,15 @@ export const mesApi = {
       body: JSON.stringify({ horasAtraso }),
     }),
   catalogos: () => apiFetch<CatalogosMes>('/produccion/mes/catalogos'),
-  leer: (codigo: string, idEstacion: number | null, accion: Accion) => {
+  racks: (idEstacion: number, f: FiltrosEstaciones) => apiFetch<RacksDeEstacion>(`/produccion/mes/estaciones/${idEstacion}/racks?${filtros(f)}`),
+  cambiarLinea: (idBulto: number, idLectura: string, idLineaPlanta: number | null, cantidad: number) =>
+    post<ResumenLectura>(`/produccion/mes/bultos/${idBulto}/linea`, { idLectura, idLineaPlanta, cantidad }),
+  ubicarTote: (idContenedor: number, idRackNivel: number | null) =>
+    post<{ nombre: string; ubicacion: string | null; bultos: number }>(`/produccion/mes/contenedores/${idContenedor}/ubicar`, { idRackNivel }),
+  leer: (codigo: string, idEstacion: number | null, accion: Accion, idContenedor?: number) => {
     const q = new URLSearchParams({ codigo, accion })
     if (idEstacion) q.set('idEstacion', String(idEstacion))
+    if (idContenedor) q.set('idContenedor', String(idContenedor))
     return apiFetch<LecturaCodigo>(`/produccion/mes/leer?${q}`)
   },
   registrar: (dto: RegistrarPayload) => post<ResumenLectura>('/produccion/mes/lecturas', dto),

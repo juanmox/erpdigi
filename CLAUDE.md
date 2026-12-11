@@ -101,7 +101,7 @@ Cosas que el usuario pidió o aprobó y dejó para después a propósito. Al ret
   `C:\Users\PETER\.claude\plans\serene-popping-lemur.md` (4 fases desplegables por separado, con interruptor por empresa para la fuente del consumo
   de papel). Pensado para un fin de semana; no ejecutar sin pedirlo.
 
-## MES — seguimiento de producción por OP (2026-12-04, Fases 0 y 1 SOLO LOCAL, sin desplegar)
+## MES — seguimiento de producción por OP (2026-12-04; Fases 0 y 1 y WIP desplegados el 2026-12-09)
 Diseño completo, decisiones D-1 a D-12, plan por fases y estado en
 `docs/05-MES-SEGUIMIENTO-PRODUCCION.md`. Lo esencial: ruta de producción **por ítem**, estaciones con
 **subestaciones**, **cantidades parciales** desde la Fase 1 (la unidad que se mueve es el "bulto"),
@@ -117,8 +117,65 @@ solo con letras y números, y espejo a Sheets durante la transición.
 - ⚠️ Los bultos **se crean con la primera lectura**, no al importar la OP. Un ítem con bultos no se
   puede eliminar desde Órdenes, y anular lecturas va de la última hacia atrás.
 - ⚠️ Las reglas de secuencia viven en `common/mes-secuencia.ts` (con spec) y las decide el servidor.
-- **Al desplegar las dos fases**: respaldo de `costeo` y `core`, `deploy.sh`, seed por separado, asignar
-  `MES_OPERARIO` desde /usuarios y volver a entrar.
+- ✅ **Desplegado el 2026-12-09** (`e296a2e`, `3dc2e4a`, `e693d7a`, `bf881f4`, ~21:40; el WIP, `2d51005`, a las 22:47). Las
+  migraciones se ensayaron antes sobre una copia de producción (47,123 líneas): **aplican en ~1 s aunque su fecha es anterior a la
+  última ya aplicada** (`migrate deploy` no se queja del orden) y el rollback funciona. Respaldos en `~/backups/mes-antes-*.sql` y
+  `wip-antes-*.sql`. La API no respondió 1.2 s en cada despliegue y la web 0. El seed dejó los permisos `produccion.*` solo en ADMIN
+  y SUPERVISOR_PRODUCCION (0 usuarios con ese rol) más el rol aditivo `MES_OPERARIO`: **nadie más ve el menú Producción hasta que se
+  asigne** (GERENCIA_COSTEO está personalizado y no recibe nada solo). Nadie tuvo que volver a entrar.
+- **Pendiente del piloto (personas)**: asignar `MES_OPERARIO` desde /usuarios (esas personas vuelven a entrar una vez), imprimir
+  carteles de estación, hojas de ruta y etiquetas, y probar los lectores HS-250 y TC22.
+- **Las "hojas viajeras" se llaman "hojas de ruta"** en pantallas, hoja impresa y documento (así las conoce la planta). La ruta de la
+  API sigue siendo `GET /produccion/mes/hojas-viajeras`. ⚠️ "Hoja de ruta" no es la "Ruta" del ítem (secuencia de estaciones): la hoja
+  imprime la ruta de cada ítem.
+- **"Imprimir las del día" de las hojas de ruta usa la fecha en que se CREÓ la OP** (`orden_produccion.creado_en`, anclada a
+  UTC-6), no la de escaneos ni la de ítems agregados después a una OP vieja. El aviso de "no hay órdenes" dice día y empresa.
+- **Estaciones y WIP (2026-12-09)**: página `/produccion/estaciones` (ítem `ET`, `produccion.mes.ver`; solo lectura) con lo que hay
+  en cada estación ahora: bultos, piezas y yardas (sin sumarlas entre sí), urgentes, fecha del cliente vencida y el bulto más viejo.
+  `produccion.consolidado.ver` suma las dos empresas.
+  - **Atraso por estación**: `produccion.estacion.horas_atraso` (SMALLINT, 1 a 720; migración `20261210120000_mes_horas_atraso`
+    + rollback). NULL = el de la estación madre y, si no, el general de **24 h** (`HORAS_ATRASO_GENERAL`, `common/mes-wip.ts` con
+    spec). Atrasado = lleva MÁS horas que el límite (`bulto.desde`, tiempo corrido, sin descontar turnos ni fines de semana);
+    "por vencer" desde el 75 %. **El servidor calcula todo** (`atrasados`, `semaforo`, `limiteHoras` por estación y por bulto) y la
+    pantalla solo pinta; el filtro `soloAtrasados` va en la consulta (un OR por estación con su propio límite), no en el navegador.
+  - `PATCH /produccion/mes/estaciones/:id/horas-atraso` (`produccion.configurar`, hoy solo ADMIN; `null` borra el valor): aplica al
+    instante porque nada se guarda calculado, y queda en la bitácora narrada ("cambió las horas de atraso de la estación X, de 10 h
+    a 26 h"). Botón "Horas de atraso" en la página. **Hoy todas las estaciones usan 24 h**: faltan los valores por estación que
+    decida la planta (los ven supervisión y gerencia, la misma pantalla).
+  - "Pantalla completa": vista para TV (sin filtros, refresco cada 30 s, Esc para salir).
+  - **No incluido a propósito**: vista `analitica` para Superset, límite distinto por tipo de orden (urgentes), descontar turnos y
+    fines de semana, capacidad en minutos (solo 2.6 % de las prendas tiene minutos), productividad por persona, pronóstico, y la carga
+    inicial de dónde está hoy cada ítem (necesita el libro de Sheets del seguimiento actual).
+  - Verificado con 22 comprobaciones por API (límite general y heredado, atrasado y por vencer, filtros, 403/400/404) y navegador a
+    1500 y 390 px. Datos de prueba restaurados.
+- **Tandas W1 a W3 de las pruebas locales (2026-12-10).** No hubo piloto: el equipo probó en local y pidió 10 cambios; los diez
+  quedaron construidos. Decisiones D-13 a D-21 en el documento.
+  - **Escanear registra al leer**, con "Deshacer" en el aviso. Solo preguntan retroceso, fuera de ruta y ya despachado
+    (`pideConfirmacion()`); saltarse estaciones se registra y queda `fuera_secuencia`. Casilla "Revisar antes de registrar"
+    para mover una parte.
+  - **En tránsito** (automático): lo `TERMINADO` ya no se cuenta en la estación que dejó; tarjeta propia con "de → a". Solo
+    aparece donde se registra salida. La estación manual `TRN` se desactiva (migración `20261211120000`).
+  - **Hoja de ruta con tela** por ítem y total de la OP: consumo de la receta × prendas (`common/mes-tela.ts`). Es una
+    estimación (talla base); incluye las entretelas de la categoría Telas, con la unidad del insumo.
+  - **Resumen de prendas** (Estaciones → botón; Confección por defecto, imprimible): estilo × deporte × talla de lo que hay
+    ahora. Una parte de un ítem va como "sin desglose" (las parciales no son por talla), así el total siempre cuadra.
+  - **Líneas de producción** (`produccion.linea_planta` y sus estilos; la migración siembra las líneas 1 a 20 **sin
+    estilos, y mientras ninguna tenga no se pregunta ni se asigna nada**). Se asignan al dar salida de Supermercado (o al
+    entrar a Confección, Despite o Empaque): una sola línea del estilo, automática; varias o ninguna, Escanear pregunta.
+    ⚠️ En el código "línea de producción" ya es el ítem de la OP (`costeo.linea_produccion`): la de planta es `lineaPlanta`.
+  - **Racks, totes y unipacks** (`rack`, `rack_nivel`, `contenedor`, `contenedor_bulto`; QR `NV`, `TT`, `UP`). Leer un tote lo
+    deja activo y lo siguiente entra en él; leer uno con contenido mueve todo; se vacían solos al entrar a otra estación.
+  - **En qué estación aplica cada cosa** son banderas de `produccion.estacion` (`asigna_linea`, `usa_linea`, `usa_tote`,
+    `usa_unipack`; una subestación hereda las de su madre), **sin pantalla para cambiarlas**. Reglas puras en
+    `common/mes-planta.ts`.
+  - **Configuración de planta** (`/produccion/configuracion`, `produccion.configurar`): líneas, racks, totes, unipacks y sus
+    etiquetas.
+  - Al desplegar: solo las dos migraciones (`20261211120000` y `20261212120000`; sin seed, sin permisos nuevos, sin volver
+    a entrar). El rollback de la segunda borra líneas, racks, contenedores y su historia: correrlo con `psql -1`.
+  - Verificado: 125 pruebas unitarias, 69 comprobaciones por API, navegador a 1500, 820 y 390 px, y rollback y reaplicación
+    sobre una copia local. **No probado con los lectores reales.**
+  - **Pendiente de personas**: elegir los estilos de cada línea, crear racks, niveles, totes y unipacks e imprimir sus
+    etiquetas.
 - ⚠️ El id 1 de `produccion.tipo_orden` es NORMAL y es el DEFAULT de la línea: no renumerarlo.
 - `linea_produccion.prioridad` queda como registro del texto original; manda `id_tipo_orden`.
 
@@ -1559,6 +1616,20 @@ alternar, la gente tenía dos usuarios (`marjoriesv`, `edsonsv`) y Marjorie regi
 - **Al desplegar**: sin migración, sin seed y sin volver a entrar; las pestañas abiertas siguen como hoy hasta el F5. Después: dar
   `REPOSICION_SIN_VALIDACION` a marjorie, gabriela y quien corresponda, y **desactivar (no borrar)** `marjoriesv`/`edsonsv` tras revisar que
   no tengan devueltas pendientes.
+
+### Talonario al imprimir la requisición, y nombres del menú (2026-12-09, desplegado)
+- **El Nº de talonario ya no está en el formulario ni se pide al entregar.** Aplica solo a reposiciones **con validaciones** y se pide en
+  el **paso 7**: al imprimir la requisición sale un modal con solo ese número (uno por reposición; todos obligatorios para continuar).
+  Cancelar o Esc no imprime. Si se omitió (por ejemplo desde una pestaña con la versión anterior), se agrega con la acción
+  **"Talonario"** de Seguimiento y la fila lleva la marca ámbar "Falta talonario". Las COPIAS no lo piden.
+- `POST requisiciones/imprimir` recibe `talonarios?: [{idReposicion, numeroTalonario}]` (opcional, tope 30 caracteres);
+  `PATCH /costeo/reposiciones/:id/talonario` lo corrige después (permiso `imprimir_requisicion` o `editar`, resuelto en el
+  controlador porque `@RequirePermissions` es AND; 409 si todavía no tiene requisición; motivo no obligatorio; evento `EDITAR` con
+  antes/después). Se corrigió de paso que **entregar sobrescribía el talonario con vacío** (`entregarLote` ya no lo toca).
+- Sin migración, seed ni permisos: la columna `numero_talonario` ya existía en `requisicion_reposicion`. Se desplegó (`d131b01`)
+  con una rama aparte desde `origin/master` para no arrastrar los commits locales del MES; API 1.2 s sin responder, web 0.
+- **Menú y títulos**: "Inventario" pasa a "Ingreso de Insumos" (menú, mosaico y título) y "Explosión de materiales" a "Ingresos x
+  Planificador" (menú y título). Solo textos: rutas, permisos y nombres internos no cambian; los Excel de la explosión conservan su título.
 
 ## Insumos pasan a Inventario, con el costo aparte (2026-11-26, SOLO LOCAL, sin commitear)
 Un bodeguero quería dar de alta 4 insumos y para eso había que darle acceso a Recetas, donde hay costos y

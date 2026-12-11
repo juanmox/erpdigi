@@ -5,6 +5,7 @@ import { Link, useSearchParams } from 'react-router-dom'
 import { useMarcaEmpresa } from '@/app/marca-empresa'
 import { DialogoMotivo } from '@/components/shared/dialogo-motivo'
 import { Button } from '@/components/ui/button'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { useAuth } from '@/features/auth/auth-context'
@@ -20,7 +21,11 @@ import { imprimirEtiquetas, imprimirHojasDeRuta } from './imprimir'
 import type { BultoMes, ItemSeguimiento, LecturaHistorial, Seguimiento } from './types'
 import { conUnidad, dia, diasHasta, fechaHora, nuevoIdLectura } from './utiles'
 
-const TIPO_LECTURA: Record<string, string> = { INGRESO: 'Ingreso', SALIDA: 'Salida', UNION: 'Unión', AJUSTE: 'Ajuste' }
+const TIPO_LECTURA: Record<string, string> = { INGRESO: 'Ingreso', SALIDA: 'Salida', UNION: 'Unión', AJUSTE: 'Ajuste', LINEA: 'Cambio de línea' }
+
+/** Una lectura que solo metió cosas en un tote o unipack no es un ingreso. */
+const tipoDe = (l: LecturaHistorial) =>
+  l.movimientos.every((m) => m.tipo === 'CARGA' || m.tipo === 'SEPARACION') && l.movimientos.some((m) => m.tipo === 'CARGA') ? 'Carga' : (TIPO_LECTURA[l.tipo] ?? l.tipo)
 
 function Dato({ titulo, valor, nota, alerta }: { titulo: string; valor: string; nota?: string; alerta?: boolean }) {
   return (
@@ -83,7 +88,7 @@ function LineaTiempo({ datos, onAnular }: { datos: Seguimiento; onAnular: (l: Le
             <div className="flex flex-wrap items-baseline gap-x-2">
               <span className="font-mono text-xs text-ink-muted">{fechaHora(l.creadoEn)}</span>
               <b className={cn(l.anulada && 'line-through')}>
-                {TIPO_LECTURA[l.tipo] ?? l.tipo}
+                {tipoDe(l)}
                 {l.estacion && ` · ${l.estacion}`}
               </b>
               {l.planta && <span className="text-xs text-ink-muted">{l.planta}</span>}
@@ -130,6 +135,7 @@ export function SeguimientoOpPage() {
   const [hojas, setHojas] = useState(false)
   const [anular, setAnular] = useState<LecturaHistorial | null>(null)
   const [ajuste, setAjuste] = useState<{ item: ItemSeguimiento; bulto: BultoMes; cantidad: string } | null>(null)
+  const [cambio, setCambio] = useState<{ item: ItemSeguimiento; bulto: BultoMes; linea: string; cantidad: string } | null>(null)
   const [ocupado, setOcupado] = useState(false)
 
   const catalogos = useQuery({ queryKey: ['produccion', 'catalogos'], queryFn: mesApi.catalogos })
@@ -158,6 +164,7 @@ export function SeguimientoOpPage() {
       avisarExito(exito)
       setAnular(null)
       setAjuste(null)
+      setCambio(null)
     } catch (e) {
       avisarError(e instanceof ApiError ? e.message : 'No se pudo completar')
     } finally {
@@ -193,8 +200,26 @@ export function SeguimientoOpPage() {
         tipoOrden: item.tipoOrden.codigo,
         fechaCliente: item.fechaCliente,
         estacion: b.estacion,
+        lineaPlanta: b.lineaPlanta,
       },
     ]).catch(() => avisarError('No se pudo generar la etiqueta'))
+  }
+
+  const lineas = (catalogos.data?.lineas ?? []).filter((l) => l.activa)
+  const cantidadCambio = Number(cambio?.cantidad)
+  const cambioValido =
+    !!cambio && Number.isInteger(cantidadCambio) && cantidadCambio >= 1 && cantidadCambio <= cambio.bulto.cantidad && cambio.linea !== String(cambio.bulto.idLineaPlanta ?? 0)
+
+  async function cambiarLinea() {
+    if (!cambio || !cambioValido) return
+    const destino = lineas.find((l) => String(l.idLineaPlanta) === cambio.linea)
+    await actuar(
+      async () => {
+        const r = await mesApi.cambiarLinea(cambio.bulto.idBulto!, nuevoIdLectura(), destino?.idLineaPlanta ?? null, cantidadCambio)
+        if (r.etiquetas.length) await imprimirEtiquetas(r.etiquetas)
+      },
+      destino ? `Pasó a la línea ${destino.numero}` : 'Quedó sin línea',
+    )
   }
 
   const cantidadAjuste = Number(ajuste?.cantidad)
@@ -251,6 +276,7 @@ export function SeguimientoOpPage() {
               puedeCorregir={datos.permisos.corregir}
               ocupado={ocupado}
               onEtiqueta={(b) => etiqueta(item, b)}
+              onCambiarLinea={lineas.length ? (b) => setCambio({ item, bulto: b, linea: String(b.idLineaPlanta ?? 0), cantidad: String(b.cantidad) }) : undefined}
               onUnir={(bs) => {
                 const [destino, ...resto] = [...bs].sort((a, b) => a.idBulto! - b.idBulto!)
                 void actuar(() => mesApi.unir(nuevoIdLectura(), destino.idBulto!, resto.map((b) => b.idBulto!)), `Unidos en ${destino.codigo}`)
@@ -281,6 +307,63 @@ export function SeguimientoOpPage() {
       )}
 
       <DialogoHojas abierto={hojas} onCerrar={() => setHojas(false)} />
+      <Dialog open={!!cambio} onOpenChange={(v) => !v && !ocupado && setCambio(null)}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>Cambiar de línea {cambio?.bulto.codigo}</DialogTitle>
+            <DialogDescription>
+              {cambio && `${cambio.item.codigoLine} · ${cambio.item.estilo ?? 'sin estilo'}. No lo mueve de estación. Si pasás solo una parte, sale un bulto nuevo con su etiqueta.`}
+            </DialogDescription>
+          </DialogHeader>
+          {cambio && (
+            <div className="flex flex-wrap items-end gap-3">
+              <div className="min-w-0 flex-1">
+                <Label htmlFor="cambio-linea" className="mb-1 block text-xs">
+                  Línea
+                </Label>
+                <select
+                  id="cambio-linea"
+                  value={cambio.linea}
+                  onChange={(e) => setCambio({ ...cambio, linea: e.target.value })}
+                  className="h-10 w-full rounded-lg border border-input bg-background px-2 text-sm"
+                >
+                  <option value="0">Sin línea</option>
+                  {lineas.map((l) => (
+                    <option key={l.idLineaPlanta} value={l.idLineaPlanta}>
+                      Línea {l.numero}
+                      {l.nombre ? ` · ${l.nombre}` : ''}
+                      {l.estilos.length ? ` · ${l.estilos.join(', ')}` : ''}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <Label htmlFor="cambio-cantidad" className="mb-1 block text-xs">
+                  Cantidad (de {cambio.bulto.cantidad})
+                </Label>
+                <Input
+                  id="cambio-cantidad"
+                  type="number"
+                  inputMode="numeric"
+                  min={1}
+                  max={cambio.bulto.cantidad}
+                  value={cambio.cantidad}
+                  onChange={(e) => setCambio({ ...cambio, cantidad: e.target.value })}
+                  className="w-28"
+                />
+              </div>
+            </div>
+          )}
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setCambio(null)} disabled={ocupado}>
+              Cancelar
+            </Button>
+            <Button onClick={cambiarLinea} disabled={!cambioValido || ocupado}>
+              Cambiar
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
       <DialogoMotivo
         abierto={!!anular}
         titulo="Anular la lectura"

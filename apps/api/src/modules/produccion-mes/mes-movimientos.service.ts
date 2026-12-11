@@ -9,25 +9,36 @@ import {
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { contextoActual } from '../../common/contexto-peticion';
-import { codigoBulto } from '../../common/mes-codigos';
+import { codigoBulto, nombreContenedor } from '../../common/mes-codigos';
+import {
+  asignarLinea,
+  bajaDelContenedor,
+  banderasDe,
+  evaluarCarga,
+  momentoDeAsignar,
+} from '../../common/mes-planta';
 import { recalcularExportacion } from '../../common/mes-exportacion';
 import {
   Evaluacion,
   EstadoBulto,
   evaluarIngreso,
+  pideConfirmacion,
   evaluarSalida,
 } from '../../common/mes-secuencia';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import {
   AjustarBultoDto,
+  CambiarLineaDto,
   RegistrarLecturaDto,
   UnirBultosDto,
 } from './dto/mes.dto';
 import {
   BultoFila,
   bultosVivos,
+  CatalogoSecuencia,
   cantidadDeLinea,
+  cargarLineasPlanta,
   cargarSecuencia,
   INCLUDE_LINEA,
   LineaMes,
@@ -49,6 +60,18 @@ interface Paso {
   disponible: number;
   cantidad: number;
   evaluacion: Evaluacion;
+  /** Ya está aquí: solo se mete en el tote o unipack. */
+  soloCarga: boolean;
+  /** La línea elegida desde la pantalla. */
+  pedida: number | null;
+  /** La línea con la que queda. */
+  idLineaPlanta: number | null;
+}
+
+interface Contenedor {
+  idContenedor: number;
+  tipo: string;
+  numero: number;
 }
 
 /** Estados de una reposición que todavía no salió de bodega. */
@@ -109,6 +132,15 @@ export class MesMovimientosService {
 
     const secuencia = await cargarSecuencia(tx);
     const destino = secuencia.estaciones.get(estacion.idEstacion)!;
+    const contenedor =
+      dto.idContenedor == null
+        ? null
+        : await this.contenedorUsable(
+            tx,
+            dto.idContenedor,
+            estacion.idEstacion,
+            secuencia,
+          );
     const usados = new Set<string>();
     const pasos: Paso[] = dto.movimientos.map((m) => {
       const linea = lineas.get(m.idLinea)!;
@@ -149,11 +181,36 @@ export class MesMovimientosService {
         idEstacion: bulto?.idEstacion ?? null,
         idEstacionRuta: bulto?.idEstacionRuta ?? null,
       };
+      // Con un tote o unipack activo, lo que ya está aquí solo se carga en él.
+      const carga = contenedor
+        ? evaluarCarga(
+            dto.accion,
+            {
+              ...actual,
+              idContenedor: bulto?.contenedores[0]?.idContenedor ?? null,
+            },
+            estacion.idEstacion,
+            {
+              idContenedor: contenedor.idContenedor,
+              nombre: nombreContenedor(contenedor.tipo, contenedor.numero),
+            },
+          )
+        : null;
       const evaluacion =
-        dto.accion === 'SALIDA'
+        carga ??
+        (dto.accion === 'SALIDA'
           ? evaluarSalida(actual, destino)
-          : evaluarIngreso(actual, destino, rutaDeLinea(linea), secuencia);
-      return { linea, bulto, disponible, cantidad: m.cantidad, evaluacion };
+          : evaluarIngreso(actual, destino, rutaDeLinea(linea), secuencia));
+      return {
+        linea,
+        bulto,
+        disponible,
+        cantidad: m.cantidad,
+        evaluacion,
+        soloCarga: carga !== null,
+        pedida: m.idLineaPlanta ?? null,
+        idLineaPlanta: bulto?.idLineaPlanta ?? null,
+      };
     });
 
     const conNivel = (niveles: string[]) =>
@@ -166,12 +223,22 @@ export class MesMovimientosService {
         message: bloqueos.join(' · '),
         motivo: 'BLOQUEADO',
       });
-    const porConfirmar = conNivel(['AVISO', 'FUERA_RUTA']);
+    const porConfirmar = pasos
+      .filter((p) => pideConfirmacion(p.evaluacion))
+      .map((p) => `${p.linea.codigoLine}: ${p.evaluacion.mensaje}`);
     if (porConfirmar.length > 0 && !dto.confirmar)
       throw new ConflictException({
         message: porConfirmar.join(' · '),
         motivo: 'REQUIERE_CONFIRMACION',
       });
+
+    await this.ponerLineas(
+      tx,
+      pasos,
+      dto.accion,
+      estacion.idEstacion,
+      secuencia,
+    );
 
     const avisos = await this.avisosDeReposicion(
       tx,
@@ -202,14 +269,41 @@ export class MesMovimientosService {
         : estacion.marcaExportacion
           ? 'EXPORTADO'
           : 'EN_PROCESO';
-    for (const p of pasos)
-      await this.aplicarPaso(tx, p, {
+    for (const p of pasos) {
+      const idBulto = await this.aplicarPaso(tx, p, {
         idLectura: dto.idLectura,
         accion: dto.accion,
         idEstacion: estacion.idEstacion,
         estadoNuevo,
         actor,
+        nota: contenedor
+          ? `En ${nombreContenedor(contenedor.tipo, contenedor.numero)}`
+          : null,
       });
+      if (contenedor)
+        await this.cargar(
+          tx,
+          contenedor,
+          idBulto,
+          estacion.idEstacion,
+          dto.idLectura,
+        );
+      else if (dto.accion === 'INGRESO') {
+        // El que se movió entero se baja si aquí no se trabaja con ese contenedor.
+        const fila = p.bulto?.contenedores[0];
+        if (
+          fila &&
+          p.bulto!.idBulto === idBulto &&
+          bajaDelContenedor(
+            fila.contenedor.tipo,
+            estacion.idEstacion,
+            fila.idEstacion,
+            secuencia.estaciones,
+          )
+        )
+          await this.descargar(tx, [fila], dto.idLectura);
+      }
+    }
 
     await this.verificarCantidades(tx, idsLinea);
     await recalcularExportacion(tx, idsLinea);
@@ -225,16 +319,31 @@ export class MesMovimientosService {
       idEstacion: number;
       estadoNuevo: EstadoBulto;
       actor: Actor;
+      /** "En Tote 12", si se está cargando. */
+      nota: string | null;
     },
-  ) {
+  ): Promise<number> {
     const parcial = p.cantidad < p.disponible;
-    const destino = {
-      estado: d.estadoNuevo,
-      idEstacion: d.idEstacion,
-      idEstacionRuta: p.evaluacion.idEstacionRuta,
-      desde: new Date(),
-    };
-    const nota = p.evaluacion.nivel === 'OK' ? null : p.evaluacion.mensaje;
+    // Cargar no mueve: la parte que se separa sigue donde estaba el bulto.
+    const destino = p.soloCarga
+      ? {
+          estado: p.bulto!.estado,
+          idEstacion: p.bulto!.idEstacion,
+          idEstacionRuta: p.bulto!.idEstacionRuta,
+          desde: p.bulto!.desde,
+          idLineaPlanta: p.idLineaPlanta,
+        }
+      : {
+          estado: d.estadoNuevo,
+          idEstacion: d.idEstacion,
+          idEstacionRuta: p.evaluacion.idEstacionRuta,
+          desde: new Date(),
+          idLineaPlanta: p.idLineaPlanta,
+        };
+    const nota =
+      [p.evaluacion.nivel === 'OK' ? null : p.evaluacion.mensaje, d.nota]
+        .filter(Boolean)
+        .join(' · ') || null;
     const base = {
       idEmpresa: d.actor.idEmpresa,
       idLineaProduccion: p.linea.idLineaProduccion,
@@ -242,12 +351,13 @@ export class MesMovimientosService {
     };
     const movido = {
       idLectura: d.idLectura,
-      tipo: d.accion,
+      tipo: p.soloCarga ? 'CARGA' : d.accion,
       cantidad: p.cantidad,
       fueraSecuencia: p.evaluacion.nivel !== 'OK',
       nota: nota?.slice(0, 200) ?? null,
       despuesCantidad: p.cantidad,
-      despuesEstado: d.estadoNuevo,
+      despuesEstado: destino.estado,
+      idLineaPlanta: p.idLineaPlanta,
     };
 
     if (!parcial) {
@@ -259,15 +369,15 @@ export class MesMovimientosService {
         await tx.movimiento.create({
           data: { ...movido, ...foto(p.bulto), idBulto: p.bulto.idBulto },
         });
-      } else {
-        const creado = await tx.bulto.create({
-          data: { ...base, ...destino, cantidad: p.cantidad },
-        });
-        await tx.movimiento.create({
-          data: { ...movido, idBulto: creado.idBulto },
-        });
+        return p.bulto.idBulto;
       }
-      return;
+      const creado = await tx.bulto.create({
+        data: { ...base, ...destino, cantidad: p.cantidad },
+      });
+      await tx.movimiento.create({
+        data: { ...movido, idBulto: creado.idBulto },
+      });
+      return creado.idBulto;
     }
 
     // Parcial: el original se queda con el resto donde estaba y sale uno nuevo.
@@ -288,6 +398,7 @@ export class MesMovimientosService {
         cantidad: p.cantidad,
         despuesCantidad: resto,
         despuesEstado: origen.estado,
+        idLineaPlanta: origen.idLineaPlanta,
         ...(p.bulto ? foto(p.bulto) : {}),
       },
     });
@@ -300,6 +411,210 @@ export class MesMovimientosService {
       },
     });
     await tx.movimiento.create({ data: { ...movido, idBulto: nuevo.idBulto } });
+    return nuevo.idBulto;
+  }
+
+  // ── Líneas, totes y unipacks ───────────────────────────────────────────────
+
+  /** Al salir de Supermercado (o al entrar a una estación de líneas) toca línea. */
+  private async ponerLineas(
+    tx: Tx,
+    pasos: Paso[],
+    accion: 'INGRESO' | 'SALIDA',
+    idEstacion: number,
+    secuencia: CatalogoSecuencia,
+  ) {
+    if (!momentoDeAsignar(accion, banderasDe(idEstacion, secuencia.estaciones)))
+      return;
+    const lineas = await cargarLineasPlanta(tx);
+    const faltan: string[] = [];
+    for (const p of pasos) {
+      if (p.soloCarga) continue;
+      if (p.pedida !== null) {
+        if (!lineas.some((l) => l.idLineaPlanta === p.pedida && l.activa))
+          throw new BadRequestException('Esa línea no existe o está retirada');
+        p.idLineaPlanta = p.pedida;
+        continue;
+      }
+      const a = asignarLinea(
+        p.idLineaPlanta,
+        p.linea.producto.idEstilo,
+        lineas,
+      );
+      if (a.tipo === 'AUTOMATICA') p.idLineaPlanta = a.idLineaPlanta;
+      else if (a.tipo === 'PREGUNTAR')
+        faltan.push(
+          `${p.linea.codigoLine}: elegí la línea (${p.linea.producto.estilo?.nombre ?? 'sin estilo'})`,
+        );
+    }
+    if (faltan.length > 0)
+      throw new ConflictException({
+        message: faltan.join(' · '),
+        motivo: 'REQUIERE_LINEA',
+      });
+  }
+
+  private async contenedorUsable(
+    tx: Tx,
+    idContenedor: number,
+    idEstacion: number,
+    secuencia: CatalogoSecuencia,
+  ): Promise<Contenedor> {
+    const c = await tx.contenedor.findUnique({ where: { idContenedor } });
+    if (!c || !c.activo)
+      throw new BadRequestException(
+        'Ese tote o unipack no existe o está retirado',
+      );
+    const banderas = banderasDe(idEstacion, secuencia.estaciones);
+    if (!(c.tipo === 'TOTE' ? banderas.usaTote : banderas.usaUnipack))
+      throw new BadRequestException(
+        `${nombreContenedor(c.tipo, c.numero)} no se usa en ${secuencia.estaciones.get(idEstacion)!.nombre}`,
+      );
+    // Dos equipos cargando el mismo a la vez.
+    await tx.$queryRaw`SELECT 1 FROM produccion.contenedor WHERE id_contenedor = ${idContenedor} FOR UPDATE`;
+    return c;
+  }
+
+  private async cargar(
+    tx: Tx,
+    contenedor: Contenedor,
+    idBulto: number,
+    idEstacion: number,
+    idLectura: string,
+  ) {
+    const abierta = await tx.contenedorBulto.findFirst({
+      where: { idBulto, hasta: null },
+    });
+    if (abierta?.idContenedor === contenedor.idContenedor) return;
+    if (abierta) await this.descargar(tx, [abierta], idLectura);
+    await tx.contenedorBulto.create({
+      data: {
+        idContenedor: contenedor.idContenedor,
+        idBulto,
+        idEstacion,
+        idLecturaCarga: idLectura,
+      },
+    });
+  }
+
+  /** Cierra las filas; un tote que queda vacío ya no ocupa su nivel. */
+  private async descargar(
+    tx: Tx,
+    filas: { idContenedorBulto: number; idContenedor: number }[],
+    idLectura: string,
+  ) {
+    if (filas.length === 0) return;
+    await tx.contenedorBulto.updateMany({
+      where: {
+        idContenedorBulto: { in: filas.map((f) => f.idContenedorBulto) },
+      },
+      data: { hasta: new Date(), idLecturaDescarga: idLectura },
+    });
+    await tx.contenedor.updateMany({
+      where: {
+        idContenedor: { in: filas.map((f) => f.idContenedor) },
+        contenido: { none: { hasta: null } },
+      },
+      data: { idRackNivel: null },
+    });
+  }
+
+  /** Cambiar de línea sin mover de estación: el bulto entero o una parte. */
+  async cambiarLinea(idBulto: number, dto: CambiarLineaDto, actor: Actor) {
+    const idLinea = await this.lineaDeBulto(idBulto, actor);
+    await this.prisma.$transaction(async (tx) => {
+      await this.bloquearLineas(tx, [idLinea], actor.idEmpresa);
+      if (await this.yaRegistrada(tx, dto.idLectura, actor)) return;
+      const linea = (await this.cargarLineas(tx, [idLinea])).get(idLinea)!;
+      const bulto = bultosVivos(linea.bultos).find(
+        (b) => b.idBulto === idBulto,
+      );
+      if (!bulto) throw new ConflictException('Ese bulto ya no existe');
+      if (bulto.estado === 'EXPORTADO')
+        throw new ConflictException('Ese bulto ya fue despachado');
+      const nueva =
+        dto.idLineaPlanta === null
+          ? null
+          : await tx.lineaPlanta.findFirst({
+              where: { idLineaPlanta: dto.idLineaPlanta, activa: true },
+            });
+      if (dto.idLineaPlanta !== null && !nueva)
+        throw new BadRequestException('Esa línea no existe o está retirada');
+      if (bulto.idLineaPlanta === dto.idLineaPlanta)
+        throw new ConflictException(
+          nueva ? `Ya está en la línea ${nueva.numero}` : 'Ya está sin línea',
+        );
+      const cantidad = dto.cantidad ?? bulto.cantidad;
+      if (cantidad > bulto.cantidad)
+        throw new BadRequestException(
+          `${codigoBulto(idBulto)} tiene ${bulto.cantidad}`,
+        );
+
+      await tx.lectura.create({
+        data: {
+          idLectura: dto.idLectura,
+          idEmpresa: actor.idEmpresa,
+          tipo: 'LINEA',
+          idEstacion: bulto.idEstacion,
+          origen: 'PANTALLA',
+          dispositivo: contextoActual().userAgent?.slice(0, 300) ?? null,
+          creadoPor: actor.idUsuario,
+        },
+      });
+      const movimiento = {
+        idLectura: dto.idLectura,
+        tipo: 'LINEA',
+        cantidad,
+        nota: `${bulto.lineaPlanta ? `Línea ${bulto.lineaPlanta.numero}` : 'Sin línea'} → ${nueva ? `Línea ${nueva.numero}` : 'Sin línea'}`,
+        despuesCantidad: cantidad,
+        despuesEstado: bulto.estado,
+        idLineaPlanta: dto.idLineaPlanta,
+      };
+      if (cantidad === bulto.cantidad) {
+        await tx.bulto.update({
+          where: { idBulto },
+          data: { idLineaPlanta: dto.idLineaPlanta },
+        });
+        await tx.movimiento.create({
+          data: { ...movimiento, ...foto(bulto), idBulto },
+        });
+        return;
+      }
+      await tx.bulto.update({
+        where: { idBulto },
+        data: { cantidad: bulto.cantidad - cantidad },
+      });
+      await tx.movimiento.create({
+        data: {
+          idLectura: dto.idLectura,
+          idBulto,
+          tipo: 'SEPARACION',
+          cantidad,
+          despuesCantidad: bulto.cantidad - cantidad,
+          despuesEstado: bulto.estado,
+          idLineaPlanta: bulto.idLineaPlanta,
+          ...foto(bulto),
+        },
+      });
+      const parte = await tx.bulto.create({
+        data: {
+          idEmpresa: actor.idEmpresa,
+          idLineaProduccion: idLinea,
+          cantidad,
+          estado: bulto.estado,
+          idEstacion: bulto.idEstacion,
+          idEstacionRuta: bulto.idEstacionRuta,
+          desde: bulto.desde,
+          idLineaPlanta: dto.idLineaPlanta,
+          idBultoOrigen: idBulto,
+          creadoPor: actor.idUsuario,
+        },
+      });
+      await tx.movimiento.create({
+        data: { ...movimiento, idBulto: parte.idBulto },
+      });
+    });
+    return this.resumen(dto.idLectura, actor, []);
   }
 
   /**
@@ -402,6 +717,7 @@ export class MesMovimientosService {
       where: { idBulto: bulto.idBulto },
       data: { cantidad: queda, estado },
     });
+    if (queda === 0) await this.descargar(tx, bulto.contenedores, idLectura);
     await tx.movimiento.create({
       data: {
         idLectura,
@@ -530,8 +846,21 @@ export class MesMovimientosService {
                   idEstacion: m.antesIdEstacion,
                   idEstacionRuta: m.antesIdEstacionRuta,
                   desde: m.antesDesde!,
+                  idLineaPlanta: m.antesIdLineaPlanta,
                 },
         });
+      // Lo que esta lectura cargó se baja, y lo que bajó vuelve a su contenedor.
+      await tx.contenedorBulto.updateMany({
+        where: { idLecturaCarga: idLectura, hasta: null },
+        data: { hasta: new Date(), idLecturaDescarga: idLectura },
+      });
+      await tx.contenedorBulto.updateMany({
+        where: {
+          idLecturaDescarga: idLectura,
+          idLecturaCarga: { not: idLectura },
+        },
+        data: { hasta: null, idLecturaDescarga: null },
+      });
       await tx.lectura.update({
         where: { idLectura },
         data: {
@@ -587,11 +916,15 @@ export class MesMovimientosService {
       const otros = ids.map(buscar);
       const distinto = otros.find(
         (b) =>
-          b.estado !== destino.estado || b.idEstacion !== destino.idEstacion,
+          b.estado !== destino.estado ||
+          b.idEstacion !== destino.idEstacion ||
+          b.idLineaPlanta !== destino.idLineaPlanta ||
+          b.contenedores[0]?.idContenedor !==
+            destino.contenedores[0]?.idContenedor,
       );
       if (distinto)
         throw new ConflictException(
-          `${codigoBulto(distinto.idBulto)} y ${codigoBulto(destino.idBulto)} no están en el mismo lugar: solo se unen bultos de la misma estación y estado`,
+          `${codigoBulto(distinto.idBulto)} y ${codigoBulto(destino.idBulto)} no están en el mismo lugar: solo se unen bultos de la misma estación, estado, línea y contenedor`,
         );
 
       await tx.lectura.create({
@@ -622,6 +955,7 @@ export class MesMovimientosService {
           ),
           despuesCantidad: destino.cantidad + suma,
           despuesEstado: destino.estado,
+          idLineaPlanta: destino.idLineaPlanta,
           ...foto(destino),
         },
       });
@@ -630,6 +964,7 @@ export class MesMovimientosService {
           where: { idBulto: b.idBulto },
           data: { cantidad: 0, estado: 'UNIDO' },
         });
+        await this.descargar(tx, b.contenedores, dto.idLectura);
         await tx.movimiento.create({
           data: {
             idLectura: dto.idLectura,
@@ -714,6 +1049,7 @@ export class MesMovimientosService {
         movimientos: {
           orderBy: { idMovimiento: 'asc' },
           include: {
+            lineaPlanta: { select: { numero: true } },
             bulto: {
               select: {
                 idBultoOrigen: true,
@@ -755,6 +1091,7 @@ export class MesMovimientosService {
         unidad: cantidadDeLinea(m.bulto.linea).unidad,
         fueraSecuencia: m.fueraSecuencia,
         nota: m.nota,
+        lineaPlanta: m.lineaPlanta?.numero ?? null,
       })),
       // Los que nacieron al separar: llevan etiqueta para pegarles.
       etiquetas: lectura.movimientos
@@ -773,6 +1110,7 @@ export class MesMovimientosService {
           tipoOrden: m.bulto.linea.tipoOrden.codigo,
           fechaCliente: m.bulto.linea.fechaCliente,
           estacion: lectura.estacion?.nombre ?? null,
+          lineaPlanta: m.lineaPlanta?.numero ?? null,
         })),
     };
   }
@@ -867,6 +1205,7 @@ function foto(b: BultoFila) {
     antesIdEstacion: b.idEstacion,
     antesIdEstacionRuta: b.idEstacionRuta,
     antesDesde: b.desde,
+    antesIdLineaPlanta: b.idLineaPlanta,
   };
 }
 

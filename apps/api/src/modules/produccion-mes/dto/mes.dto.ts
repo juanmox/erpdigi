@@ -34,6 +34,12 @@ export class MovimientoDto {
   @IsInt()
   @IsPositive()
   cantidad!: number;
+
+  /** La línea elegida; sin ella el servidor asigna la que le toca por estilo. */
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  idLineaPlanta?: number | null;
 }
 
 export class RegistrarLecturaDto {
@@ -57,6 +63,12 @@ export class RegistrarLecturaDto {
   @IsString()
   @MaxLength(30)
   codigoLeido?: string;
+
+  /** El tote o unipack activo: lo que se lee queda dentro. */
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  idContenedor?: number | null;
 
   @IsIn(['LECTOR', 'TECLEO', 'CAMARA', 'PANTALLA'])
   origen!: 'LECTOR' | 'TECLEO' | 'CAMARA' | 'PANTALLA';
@@ -115,6 +127,31 @@ export class AjustarBultoDto extends MotivoDto {
   @IsInt()
   @Min(0)
   cantidad!: number;
+}
+
+export class CambiarLineaDto {
+  @IsUUID()
+  idLectura!: string;
+
+  /** null = sin línea. */
+  @ValidateIf((o: CambiarLineaDto) => o.idLineaPlanta !== null)
+  @Type(() => Number)
+  @IsInt()
+  idLineaPlanta!: number | null;
+
+  /** Para mandar solo una parte; sin ella va el bulto entero. */
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @IsPositive()
+  cantidad?: number;
+}
+
+export class UbicarContenedorDto {
+  /** null = sacarlo del rack. */
+  @ValidateIf((o: UbicarContenedorDto) => o.idRackNivel !== null)
+  @IsInt()
+  idRackNivel!: number | null;
 }
 
 /** Límite de horas de una estación; null = el de la madre o el general (24 h). */

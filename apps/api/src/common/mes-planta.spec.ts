@@ -1,0 +1,134 @@
+import { codigoNivel, parsearCodigoMes } from './mes-codigos';
+import {
+  asignarLinea,
+  bajaDelContenedor,
+  banderasDe,
+  momentoDeAsignar,
+} from './mes-planta';
+
+const est = (
+  idEstacion: number,
+  extra: Partial<ReturnType<typeof base>> = {},
+) => ({ ...base(), idEstacion, ...extra });
+const base = () => ({
+  idEstacion: 0,
+  idEstacionPadre: null as number | null,
+  usaLinea: false,
+  asignaLinea: false,
+  usaTote: false,
+  usaUnipack: false,
+});
+const SUP = 1;
+const PRE = 2;
+const CON = 3;
+const AUD = 4;
+const EMP = 5;
+const SUB_CON = 6;
+const estaciones = new Map(
+  [
+    est(SUP, { asignaLinea: true, usaTote: true }),
+    est(PRE, { usaTote: true }),
+    est(CON, { usaLinea: true }),
+    est(AUD, { usaUnipack: true }),
+    est(EMP, { usaLinea: true }),
+    est(SUB_CON, { idEstacionPadre: CON }),
+  ].map((e) => [e.idEstacion, e]),
+);
+
+// Estilos: 1 jersey, 2 pants, 3 short, 4 sin línea.
+const lineas = [
+  { idLineaPlanta: 1, activa: true, estilos: [2] },
+  { idLineaPlanta: 5, activa: true, estilos: [1] },
+  { idLineaPlanta: 7, activa: true, estilos: [3] },
+  { idLineaPlanta: 8, activa: true, estilos: [3] },
+  { idLineaPlanta: 9, activa: false, estilos: [1] },
+];
+
+describe('líneas de producción', () => {
+  it('con una sola línea del estilo, se asigna sola', () => {
+    expect(asignarLinea(null, 2, lineas)).toEqual({
+      tipo: 'AUTOMATICA',
+      idLineaPlanta: 1,
+    });
+    // La línea retirada no cuenta como segunda opción.
+    expect(asignarLinea(null, 1, lineas)).toEqual({
+      tipo: 'AUTOMATICA',
+      idLineaPlanta: 5,
+    });
+  });
+
+  it('con varias, se elige entre ellas', () => {
+    expect(asignarLinea(null, 3, lineas)).toEqual({
+      tipo: 'PREGUNTAR',
+      opciones: [7, 8],
+    });
+  });
+
+  it('sin ninguna del estilo, o sin estilo, se elige entre todas las activas', () => {
+    const todas = { tipo: 'PREGUNTAR', opciones: [1, 5, 7, 8] };
+    expect(asignarLinea(null, 4, lineas)).toEqual(todas);
+    expect(asignarLinea(null, null, lineas)).toEqual(todas);
+  });
+
+  it('la que ya tiene se mantiene, salvo que se haya retirado', () => {
+    expect(asignarLinea(8, 2, lineas)).toEqual({ tipo: 'MANTENER' });
+    expect(asignarLinea(9, 2, lineas)).toEqual({
+      tipo: 'AUTOMATICA',
+      idLineaPlanta: 1,
+    });
+  });
+
+  it('sin estilos configurados no pregunta nada', () => {
+    const vacias = lineas.map((l) => ({ ...l, estilos: [] }));
+    expect(asignarLinea(null, 2, vacias)).toEqual({ tipo: 'MANTENER' });
+  });
+
+  it('se asigna al salir de Supermercado o al entrar a una estación de líneas', () => {
+    const de = (id: number) => banderasDe(id, estaciones);
+    expect(momentoDeAsignar('SALIDA', de(SUP))).toBe(true);
+    expect(momentoDeAsignar('INGRESO', de(SUP))).toBe(false);
+    expect(momentoDeAsignar('INGRESO', de(CON))).toBe(true);
+    expect(momentoDeAsignar('INGRESO', de(SUB_CON))).toBe(true);
+    expect(momentoDeAsignar('SALIDA', de(CON))).toBe(false);
+  });
+});
+
+describe('totes y unipacks', () => {
+  it('el tote sigue entre Supermercado y Pre-confección y se vacía en Confección', () => {
+    expect(bajaDelContenedor('TOTE', PRE, SUP, estaciones)).toBe(false);
+    expect(bajaDelContenedor('TOTE', CON, SUP, estaciones)).toBe(true);
+  });
+
+  it('el unipack se vacía al entrar a otra estación', () => {
+    expect(bajaDelContenedor('UNIPACK', AUD, AUD, estaciones)).toBe(false);
+    expect(bajaDelContenedor('UNIPACK', EMP, AUD, estaciones)).toBe(true);
+    expect(bajaDelContenedor('UNIPACK', SUB_CON, CON, estaciones)).toBe(false);
+  });
+});
+
+describe('códigos QR', () => {
+  it('reconoce totes, unipacks y niveles', () => {
+    expect(parsearCodigoMes('tt12')).toEqual({
+      tipo: 'CONTENEDOR',
+      contenedor: 'TOTE',
+      numero: 12,
+    });
+    expect(parsearCodigoMes('UP3')).toEqual({
+      tipo: 'CONTENEDOR',
+      contenedor: 'UNIPACK',
+      numero: 3,
+    });
+    expect(parsearCodigoMes(codigoNivel('A', 3))).toEqual({
+      tipo: 'NIVEL',
+      rack: 'A',
+      numero: 3,
+    });
+    expect(parsearCodigoMes('NVAB12')).toEqual({
+      tipo: 'NIVEL',
+      rack: 'AB',
+      numero: 12,
+    });
+    expect(parsearCodigoMes('TT0')).toBeNull();
+    expect(parsearCodigoMes('NVA0')).toBeNull();
+  });
+});

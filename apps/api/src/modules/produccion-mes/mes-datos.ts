@@ -7,10 +7,35 @@ import {
   EstadoBulto,
   RutaMes,
 } from '../../common/mes-secuencia';
+import { codigoContenedor, codigoNivel } from '../../common/mes-codigos';
+import type { BanderasEstacion, LineaPlantaMes } from '../../common/mes-planta';
 
 /** Lo que el MES necesita saber de un ítem. */
+/** Dónde está metido un bulto: el contenedor abierto y, en un tote, su nivel. */
+export const INCLUDE_CONTENEDOR = {
+  where: { hasta: null },
+  include: {
+    contenedor: {
+      include: { nivel: { include: { rack: { select: { codigo: true } } } } },
+    },
+  },
+} satisfies Prisma.Bulto$contenedoresArgs;
+
+export const INCLUDE_BULTO_MES = {
+  lineaPlanta: { select: { numero: true, nombre: true } },
+  contenedores: INCLUDE_CONTENEDOR,
+} satisfies Prisma.BultoInclude;
+
 export const INCLUDE_LINEA = {
-  producto: { select: { codigo: true, descripcion: true, deporte: true } },
+  producto: {
+    select: {
+      codigo: true,
+      descripcion: true,
+      deporte: true,
+      idEstilo: true,
+      estilo: { select: { nombre: true } },
+    },
+  },
   tallas: {
     select: {
       cantidad: true,
@@ -28,7 +53,7 @@ export const INCLUDE_LINEA = {
     },
   },
   tipoOrden: { select: { codigo: true, nombre: true } },
-  bultos: { orderBy: { idBulto: 'asc' as const } },
+  bultos: { orderBy: { idBulto: 'asc' as const }, include: INCLUDE_BULTO_MES },
 } satisfies Prisma.LineaProduccionInclude;
 
 export type LineaMes = Prisma.LineaProduccionGetPayload<{
@@ -37,7 +62,53 @@ export type LineaMes = Prisma.LineaProduccionGetPayload<{
 export type BultoFila = LineaMes['bultos'][number];
 
 export interface CatalogoSecuencia extends ContextoSecuencia {
-  estaciones: Map<number, EstacionMes & { codigo: string }>;
+  estaciones: Map<number, EstacionMes & BanderasEstacion & { codigo: string }>;
+}
+
+/** Las líneas de producción con los estilos que hace cada una. */
+export async function cargarLineasPlanta(
+  db: Prisma.TransactionClient,
+): Promise<(LineaPlantaMes & { numero: number; nombre: string | null })[]> {
+  const lineas = await db.lineaPlanta.findMany({
+    include: { estilos: { select: { idEstilo: true } } },
+    orderBy: { numero: 'asc' },
+  });
+  return lineas.map((l) => ({
+    idLineaPlanta: l.idLineaPlanta,
+    numero: l.numero,
+    nombre: l.nombre,
+    activa: l.activa,
+    estilos: l.estilos.map((e) => e.idEstilo),
+  }));
+}
+
+export interface ContenedorVista {
+  idContenedor: number;
+  tipo: string;
+  numero: number;
+  codigo: string;
+  /** Rack y nivel del tote (NVA03), o null si está suelto. */
+  ubicacion: { rack: string; nivel: number; codigo: string } | null;
+}
+
+export function contenedorDe(
+  bulto: Pick<BultoFila, 'contenedores'>,
+): ContenedorVista | null {
+  const c = bulto.contenedores[0]?.contenedor;
+  if (!c) return null;
+  return {
+    idContenedor: c.idContenedor,
+    tipo: c.tipo,
+    numero: c.numero,
+    codigo: codigoContenedor(c.tipo, c.numero),
+    ubicacion: c.nivel
+      ? {
+          rack: c.nivel.rack.codigo,
+          nivel: c.nivel.numero,
+          codigo: codigoNivel(c.nivel.rack.codigo, c.nivel.numero),
+        }
+      : null,
+  };
 }
 
 export async function cargarSecuencia(
@@ -96,6 +167,9 @@ export interface BultoVista {
   idEstacionRuta: number | null;
   desde: Date | null;
   idBultoOrigen: number | null;
+  idLineaPlanta: number | null;
+  lineaPlanta: { numero: number; nombre: string | null } | null;
+  contenedor: ContenedorVista | null;
 }
 
 /**
@@ -118,6 +192,9 @@ export function vistaBultos(linea: LineaMes): {
     idEstacionRuta: b.idEstacionRuta,
     desde: b.desde,
     idBultoOrigen: b.idBultoOrigen,
+    idLineaPlanta: b.idLineaPlanta,
+    lineaPlanta: b.lineaPlanta,
+    contenedor: contenedorDe(b),
   }));
   const diferencia = cantidad - vivos.reduce((s, b) => s + b.cantidad, 0);
   if (diferencia > 0) {
@@ -132,6 +209,9 @@ export function vistaBultos(linea: LineaMes): {
         idEstacionRuta: null,
         desde: null,
         idBultoOrigen: null,
+        idLineaPlanta: null,
+        lineaPlanta: null,
+        contenedor: null,
       });
   }
   return { bultos, descuadre: Math.max(0, -diferencia) };

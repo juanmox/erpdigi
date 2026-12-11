@@ -1,8 +1,9 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Keyboard, Printer, ScanLine, Undo2 } from 'lucide-react'
+import { Keyboard, Package, Printer, ScanLine, Undo2, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import { Button } from '@/components/ui/button'
+import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
 import { useAuth } from '@/features/auth/auth-context'
 import { ApiError } from '@/lib/api'
@@ -13,29 +14,50 @@ import { mesApi } from './api'
 import { BotonCamara } from './components/boton-camara'
 import { TarjetaItem } from './components/tarjeta-item'
 import { imprimirCarteles, imprimirEtiquetas } from './imprimir'
-import type { Accion, LecturaCodigo, MovimientoPayload, Origen, ResumenLectura, Seleccion } from './types'
-import { claveBulto, conUnidad, guardarPreferencia, leerPreferencia, nuevoIdLectura, sePuedeMarcar, sonar, sumaTexto } from './utiles'
+import type { Accion, ItemParaMover, LecturaContenedor, MovimientoPayload, NivelRack, Origen, ResumenLectura, Seleccion } from './types'
+import { claveBulto, conUnidad, guardarPreferencia, leerPreferencia, nuevoIdLectura, sePuedeMarcar, sonar, sumaTexto, ubicacionTexto } from './utiles'
 
-type LecturaOrden = Exclude<LecturaCodigo, { tipo: 'ESTACION' }>
+/** Lo que se puede mover: una OP, un bulto o el contenido de un tote o unipack. */
+interface Leido {
+  tipo: 'OP' | 'BULTO'
+  titulo: string
+  subtitulo: string
+  items: ItemParaMover[]
+}
+
+type ContenedorActivo = LecturaContenedor['contenedor']
 
 /** Lo leído que todavía no se confirmó. */
 interface Pendiente {
-  datos: LecturaOrden
+  datos: Leido
+  /** El tote o unipack que estaba activo al leerlo. */
+  contenedor: ContenedorActivo | null
+  /** La línea elegida a mano, por ítem. */
+  lineas: Record<number, number>
+  /** Lo único que falta es la línea: al elegirla se registra solo. */
+  soloLinea?: boolean
   codigo: string
   origen: Origen
   idLectura: string
   seleccion: Seleccion
+  /** El servidor pidió confirmación: el botón la manda aunque la pantalla no viera el aviso. */
+  pidioConfirmar?: boolean
 }
 
 interface Mensaje {
   tono: 'bien' | 'aviso' | 'mal'
   titulo: string
   detalle?: string
+  /** Lo recién registrado: se puede deshacer desde el mismo aviso. */
+  idLectura?: string
 }
 
 type EnSesion = ResumenLectura & { hora: string }
 
-const PREF = { estacion: 'mes.estacion', accion: 'mes.accion', planta: 'mes.planta' }
+const soloCarga = (r: ResumenLectura) => r.movimientos.every((m) => m.tipo === 'CARGA' || m.tipo === 'SEPARACION')
+const verbo = (r: ResumenLectura) => (soloCarga(r) ? 'Carga' : r.tipo === 'SALIDA' ? 'Salida' : 'Ingreso')
+
+const PREF = { estacion: 'mes.estacion', accion: 'mes.accion', planta: 'mes.planta', revisar: 'mes.revisar' }
 
 const TONOS: Record<Mensaje['tono'], string> = {
   bien: 'border-emerald-600 bg-emerald-500/15',
@@ -43,7 +65,7 @@ const TONOS: Record<Mensaje['tono'], string> = {
   mal: 'border-red-600 bg-red-500/15',
 }
 
-function seleccionInicial(datos: LecturaOrden): Seleccion {
+function seleccionInicial(datos: Leido): Seleccion {
   const s: Seleccion = {}
   for (const item of datos.items)
     for (const b of item.bultos)
@@ -54,8 +76,31 @@ function seleccionInicial(datos: LecturaOrden): Seleccion {
   return s
 }
 
+/** Lo que una lectura de OP dejó donde estaba, con el porqué. */
+function textoSinMover(p: Pendiente): string | null {
+  const fuera = p.datos.items.flatMap((i) => i.bultos.filter((b) => !p.seleccion[claveBulto(i.idLinea, b.idBulto)]?.marcado))
+  if (fuera.length === 0) return null
+  const porque = [...new Set(fuera.map((b) => b.mensaje ?? 'todavía no les toca'))]
+  return `Sin mover: ${fuera.length} (${porque.join(' · ')})`
+}
+
+/** Los ítems marcados que esperan línea, juntos por estilo: un toque para todos. */
+function porElegirLinea(p: Pendiente) {
+  const grupos = new Map<string, { estilo: string; opciones: number[]; items: ItemParaMover[] }>()
+  for (const item of p.datos.items) {
+    const falta = item.bultos.some((b) => b.pideLinea && p.seleccion[claveBulto(item.idLinea, b.idBulto)]?.marcado)
+    if (!falta || !item.opcionesLinea) continue
+    const clave = `${item.estilo ?? ''}|${item.opcionesLinea.join(',')}`
+    const g = grupos.get(clave) ?? { estilo: item.estilo ?? 'Sin estilo', opciones: item.opcionesLinea, items: [] }
+    g.items.push(item)
+    grupos.set(clave, g)
+  }
+  return [...grupos.values()]
+}
+
 export function EscanearPage() {
   const { tienePermiso } = useAuth()
+  const navigate = useNavigate()
   const queryClient = useQueryClient()
   const { data: catalogos, error: errorCatalogos } = useQuery({
     queryKey: ['produccion', 'catalogos'],
@@ -65,6 +110,8 @@ export function EscanearPage() {
   const [idEstacion, setIdEstacion] = useState<number | null>(() => Number(leerPreferencia(PREF.estacion)) || null)
   const [accion, setAccion] = useState<Accion>(() => (leerPreferencia(PREF.accion) === 'SALIDA' ? 'SALIDA' : 'INGRESO'))
   const [idArea, setIdArea] = useState<number | null>(() => Number(leerPreferencia(PREF.planta)) || null)
+  // Normalmente se registra al leer; con esto marcado se muestra antes, para mover solo una parte.
+  const [revisar, setRevisar] = useState(() => leerPreferencia(PREF.revisar) === '1')
   const [texto, setTexto] = useState('')
   // En un equipo táctil el teclado en pantalla tapa media vista y el lector no
   // lo necesita: se abre solo si se pide.
@@ -75,6 +122,10 @@ export function EscanearPage() {
   const [mensaje, setMensaje] = useState<Mensaje | null>(null)
   const [sesion, setSesion] = useState<EnSesion[]>([])
   const [ocupado, setOcupado] = useState(false)
+  // Lo que se lea mientras haya un tote o unipack activo entra en él.
+  const [contenedor, setContenedor] = useState<ContenedorActivo | null>(null)
+  // Un nivel de rack leído, esperando el tote que va ahí.
+  const [nivel, setNivel] = useState<NivelRack | null>(null)
 
   const campo = useRef<HTMLInputElement>(null)
   const inicioTecleo = useRef(0)
@@ -87,8 +138,19 @@ export function EscanearPage() {
   const faltaPlanta = areas.length > 0 && !area
 
   // Lo que está seleccionado al momento de procesar cada lectura de la cola.
-  const ajustes = useRef({ idEstacion, accion })
-  ajustes.current = { idEstacion, accion }
+  const ajustes = useRef({ idEstacion, accion, revisar, contenedor, nivel })
+  ajustes.current = { idEstacion, accion, revisar, contenedor, nivel }
+  const lineas = (catalogos?.lineas ?? []).filter((l) => l.activa)
+
+  function fijarContenedor(c: ContenedorActivo | null) {
+    setContenedor(c)
+    ajustes.current = { ...ajustes.current, contenedor: c }
+  }
+
+  function fijarNivel(n: NivelRack | null) {
+    setNivel(n)
+    ajustes.current = { ...ajustes.current, nivel: n }
+  }
 
   const enfocar = () => campo.current?.focus({ preventScroll: true })
 
@@ -119,6 +181,8 @@ export function EscanearPage() {
     ajustes.current = { ...ajustes.current, idEstacion: id }
     guardarPreferencia(PREF.estacion, String(id ?? ''))
     soltar()
+    fijarContenedor(null)
+    fijarNivel(null)
   }
 
   function elegirAccion(a: Accion) {
@@ -135,7 +199,14 @@ export function EscanearPage() {
     enfocar()
   }
 
-  async function registrar(p: Pendiente, movimientos: MovimientoPayload[], confirmar: boolean, textoMotivo: string) {
+  function elegirRevisar(v: boolean) {
+    setRevisar(v)
+    ajustes.current = { ...ajustes.current, revisar: v }
+    guardarPreferencia(PREF.revisar, v ? '1' : '')
+    enfocar()
+  }
+
+  async function registrar(p: Pendiente, movimientos: MovimientoPayload[], confirmar: boolean, textoMotivo: string, nota: string | null = null) {
     const { idEstacion: est, accion: acc } = ajustes.current
     if (!est) return
     try {
@@ -150,20 +221,28 @@ export function EscanearPage() {
         motivo: textoMotivo.trim() || undefined,
         confirmar,
         movimientos,
+        idContenedor: p.contenedor?.idContenedor,
       })
-      const total = sumaTexto(r.movimientos.filter((m) => m.tipo !== 'SEPARACION'))
+      const movidos = r.movimientos.filter((m) => m.tipo !== 'SEPARACION')
+      const total = sumaTexto(movidos)
       soltar()
       setSesion((s) => [{ ...r, hora: new Date().toLocaleTimeString('es-GT', { hour12: false }) }, ...s].slice(0, 30))
+      const fuera = [...new Set(r.movimientos.filter((m) => m.fueraSecuencia && m.nota).map((m) => m.nota!.split(' · En ')[0]))]
+      const avisos = [...fuera, ...r.avisos]
+      const items = [...new Set(movidos.map((m) => (m.lineaPlanta ? `${m.codigoLine} → Línea ${m.lineaPlanta}` : m.codigoLine)))]
       decir({
-        tono: r.avisos.length > 0 ? 'aviso' : 'bien',
-        titulo: `${r.tipo === 'SALIDA' ? 'Salida de' : 'Ingreso a'} ${r.estacion}: ${total}`,
-        detalle: [...new Set(r.movimientos.map((m) => m.codigoLine))].join(', ') + (r.avisos.length ? ` · ${r.avisos.join(' · ')}` : ''),
+        tono: avisos.length > 0 ? 'aviso' : 'bien',
+        titulo: soloCarga(r)
+          ? `Cargado en ${p.contenedor?.nombre}: ${total}`
+          : `${r.tipo === 'SALIDA' ? 'Salida de' : 'Ingreso a'} ${r.estacion}: ${total}${p.contenedor ? ` · ${p.contenedor.nombre}` : ''}`,
+        detalle: [items.join(', '), ...avisos, nota].filter(Boolean).join(' · '),
+        idLectura: r.idLectura,
       })
       queryClient.invalidateQueries({ queryKey: ['produccion', 'seguimiento'] })
     } catch (e) {
       if (e instanceof ApiError) {
         // El servidor no escribió nada: un reintento es una lectura nueva.
-        setPendiente({ ...p, idLectura: nuevoIdLectura() })
+        setPendiente({ ...p, idLectura: nuevoIdLectura(), pidioConfirmar: e.motivo === 'REQUIERE_CONFIRMACION' })
         decir({ tono: e.motivo === 'REQUIERE_CONFIRMACION' ? 'aviso' : 'mal', titulo: 'No se registró', detalle: e.message })
       } else {
         // Sin saber si llegó: se reintenta con el mismo id y no se duplica.
@@ -171,6 +250,78 @@ export function EscanearPage() {
         decir({ tono: 'mal', titulo: 'Sin conexión', detalle: 'Revisá la red y tocá Confirmar otra vez: no se va a duplicar.' })
       }
     }
+  }
+
+  async function ubicar(c: ContenedorActivo, n: NivelRack) {
+    const r = await mesApi.ubicarTote(c.idContenedor, n.idRackNivel)
+    fijarNivel(null)
+    const donde = { rack: n.rack, nivel: n.numero, codigo: n.codigo }
+    if (ajustes.current.contenedor?.idContenedor === c.idContenedor) fijarContenedor({ ...c, ubicacion: donde })
+    decir({ tono: 'bien', titulo: `${r.nombre} → ${r.ubicacion}`, detalle: r.bultos > 0 ? `Lleva ${r.bultos} bulto(s)` : 'Está vacío' })
+    return donde
+  }
+
+  /** Registra al leer, o muestra lo leído si hay algo que decidir. */
+  async function mover(datos: Leido, codigo: string, origen: Origen, activo: ContenedorActivo | null) {
+    const { idEstacion: est, revisar: conRevision } = ajustes.current
+    const actual = estaciones.find((e) => e.idEstacion === est)
+    const nuevo: Pendiente = { datos, codigo, origen, contenedor: activo, lineas: {}, idLectura: nuevoIdLectura(), seleccion: seleccionInicial(datos) }
+    setMotivo('')
+    const bultos = datos.items.flatMap((i) => i.bultos.map((b) => ({ item: i, b })))
+    if (datos.tipo === 'BULTO') {
+      const { item, b } = bultos[0]
+      if (b.nivel === 'BLOQUEADO') {
+        setPendiente(null)
+        decir({ tono: 'mal', titulo: `${b.codigo} · ${item.codigoLine}`, detalle: b.mensaje ?? undefined })
+        return
+      }
+    }
+    const marcados = bultos.filter(({ item, b }) => nuevo.seleccion[claveBulto(item.idLinea, b.idBulto)].marcado)
+    // Se registra al leer, salvo aviso grave, motivo, planta sin elegir, línea por elegir o que se haya pedido revisar.
+    const directo = !conRevision && marcados.length > 0 && !marcados.some(({ b }) => b.pideConfirmar) && !actual?.requiereMotivo && !faltaPlanta
+    if (directo && !marcados.some(({ b }) => b.pideLinea)) {
+      setPendiente(null)
+      await registrar(
+        nuevo,
+        marcados.map(({ item, b }) => ({ idLinea: item.idLinea, idBulto: b.idBulto, cantidad: b.cantidad })),
+        false,
+        '',
+        textoSinMover(nuevo),
+      )
+      return
+    }
+    setPendiente({ ...nuevo, soloLinea: directo })
+    const avisos = (datos.tipo === 'BULTO' ? bultos : marcados).filter(({ b }) => b.nivel !== 'OK')
+    if (!bultos.some(({ b }) => sePuedeMarcar(datos.tipo, b.nivel)))
+      decir({ tono: 'mal', titulo: `${datos.titulo}: nada que mover aquí`, detalle: 'Mirá abajo el motivo de cada ítem.' })
+    else if (directo) decir({ tono: 'aviso', titulo: `${datos.titulo}: elegí la línea` })
+    else if (marcados.length === 0 || avisos.length > 0)
+      decir({ tono: 'aviso', titulo: `${datos.titulo}: revisá los avisos y confirmá` })
+    else decir({ tono: 'bien', titulo: `${datos.titulo} leída: confirmá` })
+  }
+
+  /** Un tote o unipack: queda activo para cargar, y si trae algo por mover, se mueve. */
+  async function procesarContenedor(datos: LecturaContenedor, codigo: string, origen: Origen) {
+    const { idEstacion: est, nivel: enNivel } = ajustes.current
+    let c = datos.contenedor
+    if (enNivel && c.tipo === 'TOTE') c = { ...c, ubicacion: await ubicar(c, enNivel) }
+    const activo = datos.aplicaAqui ? c : null
+    fijarContenedor(activo)
+    const donde = c.ubicacion ? ubicacionTexto(c.ubicacion) : null
+    const adentro = datos.contenido.map((x) => `${x.codigoLine} (${conUnidad(x.cantidad, x.unidad)})`).join(', ')
+    const hayQueMover = datos.items.some((i) => i.bultos.some((b) => b.preseleccionado && sePuedeMarcar('OP', b.nivel)))
+    if (est && hayQueMover) {
+      await mover({ tipo: 'OP', titulo: c.nombre, subtitulo: donde ?? '', items: datos.items }, codigo, origen, activo)
+      return
+    }
+    setPendiente(null)
+    decir({
+      tono: 'bien',
+      titulo: `${c.nombre}: ${datos.contenido.length === 0 ? 'vacío' : `${datos.contenido.length} bulto(s)`}`,
+      detalle: [donde, adentro, datos.otraEmpresa > 0 ? `${datos.otraEmpresa} bulto(s) de la otra empresa` : null, activo ? 'Lo que leas ahora entra en él.' : null]
+        .filter(Boolean)
+        .join(' · '),
+    })
   }
 
   async function procesar(leido: string, origenLeido: Origen) {
@@ -182,40 +333,43 @@ export function EscanearPage() {
       codigo = normalizarCodigoCosteo(codigo, 'OP')
       origen = 'TECLEO'
     }
+    // Sin estación, una OP dice dónde está.
+    if (!ajustes.current.idEstacion && /^\d{2}OP\d{1,6}$/.test(codigo) && tienePermiso('produccion.mes.ver')) {
+      navigate(`/produccion/seguimiento?op=${codigo}`)
+      return
+    }
     setOcupado(true)
     try {
-      const { idEstacion: est, accion: acc } = ajustes.current
-      const datos = await mesApi.leer(codigo, est, acc)
+      const { idEstacion: est, accion: acc, contenedor: activo, nivel: enNivel } = ajustes.current
+      const datos = await mesApi.leer(codigo, est, acc, activo?.idContenedor)
       if (datos.tipo === 'ESTACION') {
         elegirEstacion(datos.estacion.idEstacion)
         decir({ tono: 'bien', titulo: `Estación: ${datos.estacion.nombre}` })
-        return
-      }
-      const actual = estaciones.find((e) => e.idEstacion === est)
-      const nuevo: Pendiente = { datos, codigo, origen, idLectura: nuevoIdLectura(), seleccion: seleccionInicial(datos) }
-      setMotivo('')
-      const bultos = datos.items.flatMap((i) => i.bultos.map((b) => ({ item: i, b })))
-      if (datos.tipo === 'BULTO') {
-        const { item, b } = bultos[0]
-        if (b.nivel === 'BLOQUEADO') {
-          setPendiente(null)
-          decir({ tono: 'mal', titulo: `${b.codigo} · ${item.codigoLine}`, detalle: b.mensaje ?? undefined })
-          return
+      } else if (datos.tipo === 'NIVEL') {
+        soltar()
+        // El tote y el nivel se pueden leer en cualquier orden.
+        if (!enNivel && activo?.tipo === 'TOTE') await ubicar(activo, datos.nivel)
+        else {
+          fijarNivel(datos.nivel)
+          decir({
+            tono: 'bien',
+            titulo: `${ubicacionTexto({ rack: datos.nivel.rack, nivel: datos.nivel.numero })}: leé el tote`,
+            detalle: datos.totes.length ? `Ahí están: ${datos.totes.map((t) => `tote ${t.numero}`).join(', ')}` : 'El nivel está libre',
+          })
         }
-        // Un bulto sin avisos se mueve al leerlo.
-        if (b.nivel === 'OK' && !actual?.requiereMotivo && !faltaPlanta) {
-          await registrar(nuevo, [{ idLinea: item.idLinea, idBulto: b.idBulto, cantidad: b.cantidad }], false, '')
-          return
-        }
-      }
-      setPendiente(nuevo)
-      const marcados = bultos.filter(({ item, b }) => nuevo.seleccion[claveBulto(item.idLinea, b.idBulto)].marcado)
-      const avisos = (datos.tipo === 'BULTO' ? bultos : marcados).filter(({ b }) => b.nivel !== 'OK')
-      if (!bultos.some(({ b }) => sePuedeMarcar(datos.tipo, b.nivel)))
-        decir({ tono: 'mal', titulo: `${datos.orden.codigo}: nada que mover aquí`, detalle: 'Mirá abajo el motivo de cada ítem.' })
-      else if (avisos.length > 0)
-        decir({ tono: 'aviso', titulo: `${datos.orden.codigo}: revisá los avisos y confirmá` })
-      else decir({ tono: 'bien', titulo: `${datos.orden.codigo} leída: confirmá` })
+      } else if (datos.tipo === 'CONTENEDOR') await procesarContenedor(datos, codigo, origen)
+      else
+        await mover(
+          {
+            tipo: datos.tipo,
+            titulo: datos.orden.codigo,
+            subtitulo: [datos.orden.cliente ?? 'Sin cliente', datos.orden.ordenCompra && `OC ${datos.orden.ordenCompra}`].filter(Boolean).join(' · '),
+            items: datos.items,
+          },
+          codigo,
+          origen,
+          activo,
+        )
     } catch (e) {
       soltar()
       decir({ tono: 'mal', titulo: codigo, detalle: e instanceof ApiError ? e.message : 'Sin conexión: volvé a leer.' })
@@ -251,6 +405,7 @@ export function EscanearPage() {
   const conAvisos = elegidos.some((x) => x.b.nivel !== 'OK')
   const total = sumaTexto(elegidos.map((x) => ({ cantidad: Number.isFinite(x.cantidad) ? x.cantidad : 0, unidad: x.item.unidad })))
   const faltaMotivo = !!estacion?.requiereMotivo && motivo.trim().length < 3
+  const faltaLinea = elegidos.some((x) => x.b.pideLinea && !pendiente?.lineas[x.item.idLinea])
   const impedimento = !estacion
     ? 'Elegí la estación'
     : faltaPlanta
@@ -261,16 +416,39 @@ export function EscanearPage() {
           ? 'Marcá al menos un ítem'
           : !cantidadesBien
             ? 'Revisá las cantidades'
-            : null
+            : faltaLinea
+              ? 'Elegí la línea'
+              : null
 
   async function confirmar() {
     if (!pendiente || impedimento || ocupado) return
     setOcupado(true)
     await registrar(
       pendiente,
-      elegidos.map((x) => ({ idLinea: x.item.idLinea, idBulto: x.b.idBulto, cantidad: x.cantidad })),
-      conAvisos,
+      elegidos.map((x) => ({ idLinea: x.item.idLinea, idBulto: x.b.idBulto, cantidad: x.cantidad, idLineaPlanta: pendiente.lineas[x.item.idLinea] })),
+      conAvisos || !!pendiente.pidioConfirmar,
       motivo,
+    )
+    setOcupado(false)
+    enfocar()
+  }
+
+  /** Pone la línea a esos ítems; si era lo único que faltaba, registra. */
+  async function elegirLinea(items: ItemParaMover[], id: number) {
+    if (!pendiente || ocupado) return
+    const nuevo: Pendiente = { ...pendiente, lineas: { ...pendiente.lineas, ...Object.fromEntries(items.map((i) => [i.idLinea, id])) } }
+    setPendiente(nuevo)
+    if (!nuevo.soloLinea || porElegirLinea(nuevo).some((g) => g.items.some((i) => !nuevo.lineas[i.idLinea]))) return
+    setOcupado(true)
+    const marcados = nuevo.datos.items.flatMap((item) =>
+      item.bultos.filter((b) => nuevo.seleccion[claveBulto(item.idLinea, b.idBulto)]?.marcado).map((b) => ({ item, b })),
+    )
+    await registrar(
+      nuevo,
+      marcados.map(({ item, b }) => ({ idLinea: item.idLinea, idBulto: b.idBulto, cantidad: b.cantidad, idLineaPlanta: nuevo.lineas[item.idLinea] })),
+      false,
+      '',
+      textoSinMover(nuevo),
     )
     setOcupado(false)
     enfocar()
@@ -415,10 +593,37 @@ export function EscanearPage() {
           />
         )}
       </form>
+      <label className="flex items-center gap-2 text-sm text-ink-muted">
+        <Checkbox checked={revisar} onCheckedChange={(v) => elegirRevisar(v === true)} />
+        Revisar antes de registrar (para mover solo una parte)
+      </label>
       {tactil && (
         <p className="text-xs text-ink-faint">
-          Tocá <b>Cámara</b> para leer un QR (estación, OP o bulto). Para escribir la OP, tocá el ícono del teclado.
+          Tocá <b>Cámara</b> para leer un QR (estación, OP, bulto, tote o unipack). Para escribir la OP, tocá el ícono del teclado.
         </p>
+      )}
+
+      {contenedor && (
+        <div className="flex items-center gap-2 rounded-xl border-2 border-accent-brand bg-accent-brand-soft p-3">
+          <Package className="size-5 shrink-0 text-accent-brand-strong" aria-hidden />
+          <div className="min-w-0 flex-1 text-sm text-ink">
+            <b>Cargando en {contenedor.nombre}</b>
+            {contenedor.ubicacion && ` · ${ubicacionTexto(contenedor.ubicacion)}`}
+          </div>
+          <Button variant="outline" size="sm" onClick={() => { fijarContenedor(null); enfocar() }}>
+            <X /> Soltar
+          </Button>
+        </div>
+      )}
+      {nivel && (
+        <div className="flex items-center gap-2 rounded-xl border-2 border-dashed border-accent-brand p-3">
+          <div className="min-w-0 flex-1 text-sm text-ink">
+            <b>{ubicacionTexto({ rack: nivel.rack, nivel: nivel.numero })}</b>: leé el tote que va ahí
+          </div>
+          <Button variant="outline" size="sm" onClick={() => { fijarNivel(null); enfocar() }}>
+            Cancelar
+          </Button>
+        </div>
       )}
 
       <div aria-live="assertive">
@@ -429,6 +634,11 @@ export function EscanearPage() {
             <div className={cn('rounded-xl border-2 p-3', TONOS[mensaje.tono])}>
               <div className="text-base font-bold break-words text-ink">{mensaje.titulo}</div>
               {mensaje.detalle && <div className="mt-0.5 text-sm break-words text-ink">{mensaje.detalle}</div>}
+              {mensaje.idLectura && mensaje.idLectura === ultima?.idLectura && (
+                <Button variant="outline" className="mt-2 h-12 w-full text-base" onClick={deshacer}>
+                  <Undo2 /> Deshacer
+                </Button>
+              )}
             </div>
           )
         )}
@@ -437,9 +647,38 @@ export function EscanearPage() {
       {pendiente && (
         <section className="space-y-2">
           <div className="text-sm text-ink-muted">
-            <b className="text-ink">{pendiente.datos.orden.codigo}</b> · {pendiente.datos.orden.cliente ?? 'Sin cliente'}
-            {pendiente.datos.orden.ordenCompra && ` · OC ${pendiente.datos.orden.ordenCompra}`}
+            <b className="text-ink">{pendiente.datos.titulo}</b>
+            {pendiente.datos.subtitulo && ` · ${pendiente.datos.subtitulo}`}
           </div>
+          {porElegirLinea(pendiente).map((g) => {
+            const elegida = g.items.every((i) => pendiente.lineas[i.idLinea] === pendiente.lineas[g.items[0].idLinea]) ? pendiente.lineas[g.items[0].idLinea] : undefined
+            return (
+              <div key={`${g.estilo}|${g.opciones.join()}`} className="rounded-xl border-2 border-amber-500 bg-amber-500/10 p-3">
+                <div className="mb-2 text-sm text-ink">
+                  <b>{g.estilo}</b>: ¿a qué línea? <span className="text-ink-muted">({g.items.map((i) => i.codigoLine).join(', ')})</span>
+                </div>
+                <div className="grid grid-cols-4 gap-2 sm:grid-cols-6">
+                  {g.opciones.map((id) => {
+                    const l = lineas.find((x) => x.idLineaPlanta === id)
+                    return (
+                      <Button
+                        key={id}
+                        variant={elegida === id ? 'default' : 'outline'}
+                        aria-pressed={elegida === id}
+                        aria-label={`Línea ${l?.numero}`}
+                        title={l?.nombre ?? undefined}
+                        className="h-14 text-xl font-bold"
+                        disabled={ocupado}
+                        onClick={() => elegirLinea(g.items, id)}
+                      >
+                        {l?.numero}
+                      </Button>
+                    )
+                  })}
+                </div>
+              </div>
+            )
+          })}
           {pendiente.datos.items.map((item) => (
             <TarjetaItem
               key={item.idLinea}
@@ -447,8 +686,11 @@ export function EscanearPage() {
               tipo={pendiente.datos.tipo}
               seleccion={pendiente.seleccion}
               onCambiar={(clave, valor) =>
-                setPendiente((p) => p && { ...p, seleccion: { ...p.seleccion, [clave]: valor } })
+                setPendiente((p) => p && { ...p, soloLinea: false, seleccion: { ...p.seleccion, [clave]: valor } })
               }
+              lineas={lineas}
+              idLinea={pendiente.lineas[item.idLinea]}
+              onLinea={(id) => elegirLinea([item], id)}
             />
           ))}
           {estacion?.requiereMotivo && (
@@ -494,7 +736,7 @@ export function EscanearPage() {
             {sesion.map((s) => (
               <li key={s.idLectura} className={cn('flex flex-wrap items-baseline gap-x-2 py-1.5', s.anulada && 'text-ink-faint line-through')}>
                 <span className="font-mono text-xs">{s.hora}</span>
-                <b>{s.tipo === 'SALIDA' ? 'Salida' : 'Ingreso'}</b>
+                <b>{verbo(s)}</b>
                 <span>{s.estacion}</span>
                 <span className="min-w-0 flex-1 text-ink-muted">
                   {s.movimientos.filter((m) => m.tipo !== 'SEPARACION').map((m) => `${m.codigoLine} (${conUnidad(m.cantidad, m.unidad)})`).join(', ')}

@@ -75,6 +75,9 @@ const ETIQUETAS: Record<string, Etiqueta> = {
   desarrollo_insumos: { singular: 'una línea de receta' },
   'produccion.lectura': { singular: 'una lectura del MES' },
   'produccion.bulto': { singular: 'un bulto del MES' },
+  'produccion.linea_planta': { singular: 'una línea de producción' },
+  'produccion.rack': { singular: 'un rack' },
+  'produccion.contenedor': { singular: 'un tote o unipack' },
   producto_insumos: { singular: 'una línea de receta' },
 };
 
@@ -227,6 +230,16 @@ export function narrar(
       detalle: `de ${horas(antes.horasAtraso)} a ${horas(nuevos.horasAtraso)}`,
     };
   }
+
+  // Líneas, racks, totes y unipacks: el servidor ya escribió la frase.
+  const hecho = txt(nuevos.que);
+  if (
+    hecho &&
+    (e === 'produccion.linea_planta' ||
+      e === 'produccion.rack' ||
+      e === 'produccion.contenedor')
+  )
+    return { texto: hecho, detalle: txt(nuevos.cambios) };
 
   // El MES solo audita lo que corrige: las lecturas mismas son su propio
   // registro (`produccion.lectura`) y no pasan por acá.

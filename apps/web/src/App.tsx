@@ -13,6 +13,7 @@ import { SeguimientoReposicionesPage } from '@/features/costeo-reposiciones/segu
 import { RollosPage } from '@/features/costeo-rollos/rollos-page'
 import { InicioPage } from '@/features/inicio/inicio-page'
 import { InventarioPage } from '@/features/inventario/inventario-page'
+import { ConfiguracionPlantaPage } from '@/features/produccion/configuracion-page'
 import { EscanearPage } from '@/features/produccion/escanear-page'
 import { EstacionesPage } from '@/features/produccion/estaciones-page'
 import { SeguimientoOpPage } from '@/features/produccion/seguimiento-page'
@@ -220,6 +221,14 @@ function App() {
               element={
                 <RutaConPermiso permisos={['produccion.mes.ver']}>
                   <SeguimientoOpPage />
+                </RutaConPermiso>
+              }
+            />
+            <Route
+              path="produccion/configuracion"
+              element={
+                <RutaConPermiso permisos={['produccion.configurar']}>
+                  <ConfiguracionPlantaPage />
                 </RutaConPermiso>
               }
             />
