@@ -22,8 +22,10 @@ const borrar = <T>(ruta: string) => apiFetch<T>(ruta, { method: 'DELETE' })
 
 const CFG = '/produccion/mes/configuracion'
 
-/** Líneas, racks, totes y unipacks (pide `produccion.configurar`). */
+/** Líneas, racks, totes, unipacks y hoja de ruta (pide `produccion.configurar`). */
 export const mesConfigApi = {
+  hojaRuta: () => apiFetch<{ colorSemana: boolean; colores: { nombre: string; hex: string }[] }>(`${CFG}/hoja-ruta`),
+  editarHojaRuta: (colorSemana: boolean) => patch<{ modificado: boolean }>(`${CFG}/hoja-ruta`, { colorSemana }),
   lineas: () => apiFetch<ConfiguracionLineas>(`${CFG}/lineas`),
   crearLinea: () => post<{ idLineaPlanta: number; numero: number }>(`${CFG}/lineas`, {}),
   editarLinea: (id: number, cambios: { nombre?: string | null; activa?: boolean; estilos?: number[] }) => patch<{ modificado: boolean }>(`${CFG}/lineas/${id}`, cambios),

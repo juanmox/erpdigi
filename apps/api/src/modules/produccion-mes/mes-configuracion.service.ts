@@ -11,6 +11,7 @@ import {
   nombreContenedor,
 } from '../../common/mes-codigos';
 import { banderasDe } from '../../common/mes-planta';
+import { COLORES_SEMANA } from '../../common/mes-semana';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import {
@@ -57,6 +58,36 @@ export class MesConfiguracionService {
       accion,
       datosNuevos: { que, cambios: cambios ?? null },
     });
+  }
+
+  // ── Hoja de ruta ──────────────────────────────────────────────────────────
+
+  async hojaRuta() {
+    const c = await this.prisma.configuracionMes.findFirst();
+    return {
+      colorSemana: c?.hojaColorSemana ?? false,
+      colores: COLORES_SEMANA,
+    };
+  }
+
+  async editarHojaRuta(colorSemana: boolean, actor: Actor) {
+    const antes = await this.hojaRuta();
+    if (antes.colorSemana === colorSemana) return { modificado: false };
+    await this.prisma.configuracionMes.upsert({
+      where: { idConfiguracion: 1 },
+      update: { hojaColorSemana: colorSemana },
+      create: { idConfiguracion: 1, hojaColorSemana: colorSemana },
+    });
+    await this.anotar(
+      actor,
+      'produccion.configuracion',
+      1,
+      'UPDATE',
+      colorSemana
+        ? 'puso a color la semana de la hoja de ruta'
+        : 'puso sin color la semana de la hoja de ruta',
+    );
+    return { modificado: true };
   }
 
   // ── Líneas ────────────────────────────────────────────────────────────────

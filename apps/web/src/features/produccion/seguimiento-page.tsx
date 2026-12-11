@@ -177,7 +177,7 @@ export function SeguimientoOpPage() {
     if (!datos) return
     try {
       const r = await mesApi.hojas({ codigos: datos.orden.codigo })
-      await imprimirHojasDeRuta(r.ordenes, marca)
+      await imprimirHojasDeRuta(r.ordenes, marca, r.colorSemana)
     } catch (e) {
       avisarError(e instanceof ApiError ? e.message : 'No se pudo generar la hoja')
     }

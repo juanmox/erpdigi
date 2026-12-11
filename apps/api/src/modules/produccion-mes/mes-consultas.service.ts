@@ -25,6 +25,7 @@ import {
   pideConfirmacion,
   preseleccionar,
 } from '../../common/mes-secuencia';
+import { semanaDeEntrega } from '../../common/mes-semana';
 import { sumarTelas, telasDeItem } from '../../common/mes-tela';
 import { parsearCodigoOp } from '../../common/op-codigo';
 import { mensajeOpNoEncontrada } from '../../common/op-otra-empresa';
@@ -737,8 +738,10 @@ export class MesConsultasService {
       take: MAX_HOJAS + 1,
     });
     const secuencia = await cargarSecuencia(this.prisma);
+    const configuracion = await this.prisma.configuracionMes.findFirst();
     const halladas = new Set(ordenes.map((o) => `${o.anio}:${o.correlativo}`));
     return {
+      colorSemana: configuracion?.hojaColorSemana ?? false,
       truncado: ordenes.length > MAX_HOJAS,
       maximo: MAX_HOJAS,
       noEncontradas: params.cargadasEl
@@ -779,10 +782,19 @@ export class MesConsultasService {
                   ),
           };
         });
+        // La más próxima de sus ítems; si no traen, la de la orden.
+        const fechas = o.lineasProduccion
+          .flatMap((l) => (l.fechaCliente ? [l.fechaCliente.getTime()] : []))
+          .sort((a, b) => a - b);
+        const fechaEntrega = fechas.length
+          ? new Date(fechas[0])
+          : o.fechaCompromiso;
         return {
           ...ordenResumen(o),
           fechaRecibido: o.fechaRecibido,
           fechaCompromiso: o.fechaCompromiso,
+          fechaEntrega,
+          semana: semanaDeEntrega(fechaEntrega),
           items,
           telaTotal: sumarTelas(items.flatMap((i) => i.telas ?? [])),
           itemsSinTela: items.filter((i) => i.telas?.length === 0).length,

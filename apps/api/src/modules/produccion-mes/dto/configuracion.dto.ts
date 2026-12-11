@@ -85,6 +85,11 @@ export class CrearContenedoresDto {
   cantidad!: number;
 }
 
+export class EditarHojaRutaDto {
+  @IsBoolean()
+  colorSemana!: boolean;
+}
+
 export class EditarContenedorDto {
   @IsBoolean()
   activo!: boolean;

@@ -78,6 +78,7 @@ const ETIQUETAS: Record<string, Etiqueta> = {
   'produccion.linea_planta': { singular: 'una línea de producción' },
   'produccion.rack': { singular: 'un rack' },
   'produccion.contenedor': { singular: 'un tote o unipack' },
+  'produccion.configuracion': { singular: 'la configuración de planta' },
   producto_insumos: { singular: 'una línea de receta' },
 };
 
@@ -237,7 +238,8 @@ export function narrar(
     hecho &&
     (e === 'produccion.linea_planta' ||
       e === 'produccion.rack' ||
-      e === 'produccion.contenedor')
+      e === 'produccion.contenedor' ||
+      e === 'produccion.configuracion')
   )
     return { texto: hecho, detalle: txt(nuevos.cambios) };
 

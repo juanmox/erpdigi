@@ -17,6 +17,7 @@ import {
   CrearContenedoresDto,
   CrearRackDto,
   EditarContenedorDto,
+  EditarHojaRutaDto,
   EditarLineaPlantaDto,
   EditarRackDto,
 } from './dto/configuracion.dto';
@@ -27,11 +28,28 @@ const actor = (idEmpresa: number, usuario: JwtPayload) => ({
   idEmpresa,
 });
 
-/** Líneas, racks, totes y unipacks: solo quien administra el MES. */
+/** Líneas, racks, totes, unipacks y hoja de ruta: solo quien administra el MES. */
 @RequirePermissions('produccion.configurar')
 @Controller('produccion/mes/configuracion')
 export class MesConfiguracionController {
   constructor(private readonly servicio: MesConfiguracionService) {}
+
+  @Get('hoja-ruta')
+  hojaRuta() {
+    return this.servicio.hojaRuta();
+  }
+
+  @Patch('hoja-ruta')
+  editarHojaRuta(
+    @Body() dto: EditarHojaRutaDto,
+    @EmpresaActual() idEmpresa: number,
+    @CurrentUser() usuario: JwtPayload,
+  ) {
+    return this.servicio.editarHojaRuta(
+      dto.colorSemana,
+      actor(idEmpresa, usuario),
+    );
+  }
 
   @Get('lineas')
   lineas() {

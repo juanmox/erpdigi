@@ -14,28 +14,28 @@ const BASE = `
   .urgente{display:inline-block;border:2px solid #b91c1c;color:#b91c1c;font-weight:bold;padding:1px 8px;border-radius:4px;}
 `
 
-const tipo = (codigo: string, nombre: string) =>
-  codigo === 'NORMAL' ? '' : codigo === 'RUSH' ? `<span class="urgente">${esc(nombre.toUpperCase())}</span>` : `<b>${esc(nombre)}</b>`
-
 const yardaje = (n: number, unidad: string) => `${n.toLocaleString('es-GT', { maximumFractionDigits: 2 })} ${esc(unidad === 'YARDAS' ? 'yd' : unidad.toLowerCase())}`
 
-/** Una hoja carta por orden: su QR, los ítems con ruta, tallas y tela, y la fecha. */
-export async function imprimirHojasDeRuta(ordenes: HojaOrden[], marca: MarcaEmpresa) {
+/** El tipo de la orden en la cabecera, como lo conoce la planta: STH, MTS, RUSH. */
+const marcaTipo = (codigo: string) => `<span class="tipoorden">${esc(codigo)}</span>`
+
+/** Una hoja carta por orden: su QR, la semana de entrega y los ítems con ruta, tallas y tela. */
+export async function imprimirHojasDeRuta(ordenes: HojaOrden[], marca: MarcaEmpresa, colorSemana: boolean) {
   const paginas = await Promise.all(
     ordenes.map(async (o) => {
-      const tipos = [...new Map(o.items.map((i) => [i.tipoOrden.codigo, i.tipoOrden.nombre]))]
-        .map(([c, n]) => tipo(c, n))
-        .filter(Boolean)
-        .join(' ')
-      const fechas = o.items.map((i) => i.fechaCliente).filter((f): f is string => !!f).sort()
+      const tipos = [...new Set(o.items.map((i) => i.tipoOrden.codigo))].filter((c) => c !== 'NORMAL')
+      const mezclados = new Set(o.items.map((i) => i.tipoOrden.codigo)).size > 1
+      // Solo si los ítems no comparten fecha se repite en cada uno.
+      const variasFechas = new Set(o.items.map((i) => i.fechaCliente?.slice(0, 10))).size > 1
+      const rutas = [...new Map(o.items.filter((i) => i.ruta).map((i) => [i.ruta!.numero, i.estaciones]))].sort(([a], [b]) => a - b)
       const piezas = o.items.reduce((s, i) => s + (i.unidad === 'pz' ? i.cantidad : 0), 0)
       const yardas = o.items.reduce((s, i) => s + (i.unidad === 'yd' ? i.cantidad : 0), 0)
       const filas = o.items
         .map(
           (i) => `<tr>
-            <td><b>${esc(i.codigoLine)}</b>${i.tipoOrden.codigo === 'NORMAL' ? '' : `<br>${tipo(i.tipoOrden.codigo, i.tipoOrden.nombre)}`}</td>
+            <td class="nw"><b>${esc(i.codigoLine)}</b>${mezclados && i.tipoOrden.codigo !== 'NORMAL' ? `<br>${esc(i.tipoOrden.codigo)}` : ''}${variasFechas ? `<br><span class="desc">${dia(i.fechaCliente)}</span>` : ''}</td>
             <td><b>${esc(i.producto)}</b><br><span class="desc">${esc(i.descripcion)}</span></td>
-            <td>${i.ruta ? `<b>${i.ruta.numero}</b><br><span class="desc">${esc(i.estaciones.join(' › '))}</span>` : 'Sin ruta'}${i.lineasPlanta.length ? `<br><b>Línea ${i.lineasPlanta.join(', ')}</b>` : ''}</td>
+            <td class="nw">${i.ruta ? `<b>Ru-${i.ruta.numero}</b>` : '—'}${i.lineasPlanta.length ? `<br><b>Línea ${i.lineasPlanta.join(', ')}</b>` : ''}</td>
             <td>${esc(tallasTexto(i))}</td>
             <td class="r"><b>${i.cantidad}</b>${i.unidad === 'yd' ? ' yd' : ''}</td>
             <td>${
@@ -45,7 +45,6 @@ export async function imprimirHojasDeRuta(ordenes: HojaOrden[], marca: MarcaEmpr
                   ? 'Sin receta'
                   : i.telas.map((t) => `<div class="tela"><b>${yardaje(t.cantidad, t.unidad)}</b> <span class="desc">${esc(t.descripcion)}</span></div>`).join('')
             }</td>
-            <td class="r">${dia(i.fechaCliente)}</td>
           </tr>`,
         )
         .join('')
@@ -57,16 +56,18 @@ export async function imprimirHojasDeRuta(ordenes: HojaOrden[], marca: MarcaEmpr
             <div class="op">${esc(o.codigo)}</div>
             <div class="dato"><span>Cliente</span> <b>${esc(o.cliente ?? '—')}</b></div>
             <div class="dato"><span>Orden de compra</span> <b>${esc(o.ordenCompra ?? '—')}</b></div>
-            <div class="dato"><span>Fecha del cliente</span> <b>${dia(fechas[0] ?? o.fechaCompromiso)}</b></div>
-            <div class="dato">${tipos}</div>
+            <div class="dato"><span>Fecha del cliente</span> <b>${dia(o.fechaEntrega)}</b></div>
+            ${tipos.length ? `<div class="tipos">${tipos.map(marcaTipo).join(' ')}</div>` : ''}
           </div>
+          ${o.semana ? `<div class="semana"${colorSemana ? ` style="background:${o.semana.color}"` : ''}>${esc(o.semana.etiqueta)}</div>` : ''}
           <div class="qrbox"><div class="qr">${await qr(o.codigo)}</div><div class="texto">${esc(o.codigo)}</div></div>
         </header>
         <table>
-          <thead><tr><th>Ítem</th><th>Producto</th><th>Ruta</th><th>Tallas</th><th class="r">Cant.</th><th>Tela</th><th class="r">F. cliente</th></tr></thead>
+          <thead><tr><th>Ítem</th><th>Producto</th><th>Ruta</th><th>Tallas</th><th class="r">Cant.</th><th>Tela</th></tr></thead>
           <tbody>${filas}</tbody>
-          <tfoot><tr><td colspan="4">${o.items.length} ítem(s)</td><td class="r">${[piezas && `${piezas}`, yardas && `${yardas} yd`].filter(Boolean).join(' · ') || '0'}</td><td></td><td></td></tr></tfoot>
+          <tfoot><tr><td colspan="4">${o.items.length} ítem(s)</td><td class="r">${[piezas && `${piezas}`, yardas && `${yardas} yd`].filter(Boolean).join(' · ') || '0'}</td><td></td></tr></tfoot>
         </table>
+        ${rutas.length ? `<div class="rutas">${rutas.map(([n, estaciones]) => `<div><b>Ruta ${n}:</b> ${esc(estaciones.join(' › '))}</div>`).join('')}</div>` : ''}
         ${
           o.telaTotal.length > 0
             ? `<div class="telatotal">
@@ -89,21 +90,26 @@ export async function imprimirHojasDeRuta(ordenes: HojaOrden[], marca: MarcaEmpr
     body{font-size:11px;}
     .hoja{page-break-after:always;}
     .hoja:last-child{page-break-after:auto;}
-    header{display:flex;justify-content:space-between;gap:16px;margin-bottom:12px;}
+    header{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;margin-bottom:12px;}
     .titulo{min-width:0;}
     .sub{font-size:10px;font-weight:bold;letter-spacing:.08em;margin-top:4px;}
     .op{font-size:30px;font-weight:bold;margin:2px 0 6px;}
     .dato{margin-bottom:3px;font-size:12px;} .dato span{display:inline-block;min-width:112px;color:#555;}
-    .qrbox{width:1.9in;flex:none;text-align:center;}
-    .qrbox .texto{font-size:13px;font-weight:bold;margin-top:4px;}
+    .semana{align-self:center;font-size:76px;line-height:1;font-weight:bold;white-space:nowrap;padding:14px 18px;-webkit-print-color-adjust:exact;print-color-adjust:exact;}
+    .tipos{margin-top:6px;}
+    .tipoorden{display:inline-block;background:#ffff00;color:#e60000;font-size:28px;font-weight:bold;padding:2px 30px;-webkit-print-color-adjust:exact;print-color-adjust:exact;}
+    .qrbox{width:1.4in;flex:none;text-align:center;}
+    .qrbox .texto{font-size:12px;font-weight:bold;margin-top:4px;}
     table{width:100%;border-collapse:collapse;}
     thead{display:table-header-group;}
     tr{page-break-inside:avoid;}
     th,td{border:1px solid #888;padding:4px 6px;vertical-align:top;text-align:left;}
     th{background:#eee;}
     .r{text-align:right;white-space:nowrap;}
+    .nw{white-space:nowrap;}
     .desc{color:#444;font-size:9.5px;}
     .tela{margin-bottom:2px;}
+    .rutas{margin-top:6px;font-size:10px;line-height:1.5;page-break-inside:avoid;}
     .telatotal{margin-top:12px;page-break-inside:avoid;}
     .telatotal h2{font-size:12px;margin:0 0 4px;}
     .nota{font-size:9.5px;color:#444;margin:4px 0 0;}

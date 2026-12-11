@@ -157,7 +157,7 @@ solo con letras y números, y espejo a Sheets durante la transición.
     aparece donde se registra salida. La estación manual `TRN` se desactiva (migración `20261211120000`).
   - **Hoja de ruta con tela** por ítem y total de la OP: consumo de la receta × prendas (`common/mes-tela.ts`). Es una
     estimación (talla base); incluye las entretelas de la categoría Telas, con la unidad del insumo.
-  - **Resumen de prendas** (Estaciones → botón; Confección por defecto, imprimible): estilo × deporte × talla de lo que hay
+  - **Resumen de prendas** (pestaña dentro de cada estación y botón en el encabezado de Estaciones; imprimible): estilo × deporte × talla de lo que hay
     ahora. Una parte de un ítem va como "sin desglose" (las parciales no son por talla), así el total siempre cuadra.
   - **Líneas de producción** (`produccion.linea_planta` y sus estilos; la migración siembra las líneas 1 a 20 **sin
     estilos, y mientras ninguna tenga no se pregunta ni se asigna nada**). Se asignan al dar salida de Supermercado (o al
@@ -170,12 +170,21 @@ solo con letras y números, y espejo a Sheets durante la transición.
     `common/mes-planta.ts`.
   - **Configuración de planta** (`/produccion/configuracion`, `produccion.configurar`): líneas, racks, totes, unipacks y sus
     etiquetas.
+  - **Hoja de ruta (2026-12-10, segunda ronda)**: marca grande de semana ISO + día de la fecha del cliente (`28-V`,
+    `common/mes-semana.ts`, la calcula el servidor); su color de fondo solo si un administrador lo activa en Configuración →
+    Hoja de ruta (`produccion.configuracion`, una sola fila; migración `20261213120000_mes_hoja_color`). El tipo de orden va
+    una vez (`STH` en rojo sobre amarillo, siempre a color), rutas como `Ru-1` con su secuencia debajo, sin columna de fecha
+    (solo si los ítems no la comparten) y QR de 1.4 in. ⚠️ **Al 2026-12-10 ningún ítem de producción tiene ruta asignada**: la
+    columna sale con "—" hasta que la plantilla traiga "Ruta".
   - Al desplegar: solo las dos migraciones (`20261211120000` y `20261212120000`; sin seed, sin permisos nuevos, sin volver
     a entrar). El rollback de la segunda borra líneas, racks, contenedores y su historia: correrlo con `psql -1`.
   - Verificado: 125 pruebas unitarias, 69 comprobaciones por API, navegador a 1500, 820 y 390 px, y rollback y reaplicación
     sobre una copia local. **No probado con los lectores reales.**
   - **Pendiente de personas**: elegir los estilos de cada línea, crear racks, niveles, totes y unipacks e imprimir sus
     etiquetas.
+  - ✅ **Desplegado el 2026-12-10 a las 20:57** (`d9005e9`, `fb495e9`), sin actividad y sin seed. Respaldo de `core`, `costeo`,
+    `produccion` y `recetas` en `~/backups/mes-planta-antes-20261210-205657.sql`. **La API no respondió 1.2 s** y la web 0.
+    Producción quedó con 20 líneas sin estilos y 0 lecturas.
 - ⚠️ El id 1 de `produccion.tipo_orden` es NORMAL y es el DEFAULT de la línea: no renumerarlo.
 - `linea_produccion.prioridad` queda como registro del texto original; manda `id_tipo_orden`.
 

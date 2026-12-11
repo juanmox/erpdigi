@@ -29,7 +29,7 @@ export function DialogoHojas({ abierto, onCerrar }: { abierto: boolean; onCerrar
         if (r.noEncontradas.length === 0) avisarError(`No hay órdenes cargadas el ${diaCorto(params.cargadasEl ?? null)} en ${marca.nombre}`)
         return
       }
-      await imprimirHojasDeRuta(r.ordenes, marca)
+      await imprimirHojasDeRuta(r.ordenes, marca, r.colorSemana)
       avisarExito(`${r.ordenes.length} hoja(s) de ruta enviadas a imprimir`)
     } catch (e) {
       avisarError(e instanceof ApiError ? e.message : 'No se pudieron generar las hojas')

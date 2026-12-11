@@ -280,3 +280,13 @@ model ContenedorBulto {
   @@map("contenedor_bulto")
   @@schema("produccion")
 }
+
+/// Configuración de la planta: una sola fila.
+// + SQL: CHECK (id_configuracion = 1).
+model ConfiguracionMes {
+  idConfiguracion Int     @id @default(1) @map("id_configuracion") @db.SmallInt
+  hojaColorSemana Boolean @default(false) @map("hoja_color_semana")
+
+  @@map("configuracion")
+  @@schema("produccion")
+}

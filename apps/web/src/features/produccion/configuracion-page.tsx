@@ -377,6 +377,44 @@ function TabContenedores({ tipo }: { tipo: 'TOTE' | 'UNIPACK' }) {
   )
 }
 
+// ── Hoja de ruta ─────────────────────────────────────────────────────────────
+
+function TabHojaRuta() {
+  const accion = useAccion()
+  const { data, isLoading, error } = useQuery({ queryKey: ['produccion', 'configuracion', 'hoja-ruta'], queryFn: mesConfigApi.hojaRuta })
+  if (isLoading) return <p className="py-6 text-center text-sm text-ink-faint">Cargando…</p>
+  if (error || !data) return <p className="py-6 text-center text-sm text-red-600">No se pudo cargar.</p>
+  return (
+    <div className="space-y-3 rounded-lg border border-border bg-card p-3">
+      <div>
+        <h2 className="text-sm font-bold text-ink">Semana de entrega</h2>
+        <p className="text-sm text-ink-faint">La marca grande (por ejemplo 28-V) se imprime sola o con el color de fondo de su semana.</p>
+      </div>
+      <div className="flex flex-wrap gap-1" role="group" aria-label="Impresión de la semana">
+        {([false, true] as const).map((color) => (
+          <Button
+            key={String(color)}
+            size="sm"
+            variant={data.colorSemana === color ? 'default' : 'outline'}
+            aria-pressed={data.colorSemana === color}
+            disabled={accion.ocupado}
+            onClick={() => data.colorSemana !== color && accion.hacer(() => mesConfigApi.editarHojaRuta(color), color ? 'La semana se imprime a color' : 'La semana se imprime sin color')}
+          >
+            {color ? 'A color' : 'Sin color'}
+          </Button>
+        ))}
+      </div>
+      <div className="flex flex-wrap gap-1.5 text-xs">
+        {data.colores.map((c, i) => (
+          <span key={c.nombre} className="rounded px-2 py-1 font-semibold text-black" style={{ backgroundColor: c.hex }}>
+            {c.nombre}: semanas {i + 1}, {i + 6}, {i + 11}…
+          </span>
+        ))}
+      </div>
+    </div>
+  )
+}
+
 /** Lo que la planta cambia sin pedir cambios al sistema. */
 export function ConfiguracionPlantaPage() {
   return (
@@ -387,6 +425,7 @@ export function ConfiguracionPlantaPage() {
           <TabsTrigger value="lineas">Líneas</TabsTrigger>
           <TabsTrigger value="racks">Racks y totes</TabsTrigger>
           <TabsTrigger value="unipacks">Unipacks</TabsTrigger>
+          <TabsTrigger value="hoja">Hoja de ruta</TabsTrigger>
         </TabsList>
         <TabsContent value="lineas">
           <TabLineas />
@@ -396,6 +435,9 @@ export function ConfiguracionPlantaPage() {
         </TabsContent>
         <TabsContent value="unipacks">
           <TabContenedores tipo="UNIPACK" />
+        </TabsContent>
+        <TabsContent value="hoja">
+          <TabHojaRuta />
         </TabsContent>
       </Tabs>
     </div>

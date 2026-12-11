@@ -354,6 +354,9 @@ días sobre el estimado inicial), más el piloto.
 | D-19 | ¿Dónde se usan totes, racks y unipacks? | Totes en niveles de rack en Supermercado y Pre-confección; Unipack en Auditoría |
 | D-20 | ¿Cómo se vacían? | Solos: el tote al ingresar a una estación sin totes; el unipack al ingresar a otra estación |
 | D-21 | ¿Qué hace leer un tote o un unipack? | Registra el ingreso (o la salida, según la acción elegida) de todo su contenido |
+| D-22 | ¿Qué marca grande lleva la hoja de ruta? | **Semana ISO e inicial del día** de la fecha del cliente más próxima (`28-V`; martes `M`, miércoles `MI`) |
+| D-23 | ¿Se imprime el color de la semana? | **Sin color** hasta que un administrador lo active (Configuración de planta → Hoja de ruta). Cinco colores que se repiten: azul cielo (semanas 1, 6…), verde, naranja, violeta, rosa |
+| D-24 | ¿Cómo se ven el tipo de orden y las rutas en la hoja? | El tipo (`STH`, `MTS`, `RUSH`) una sola vez, en rojo sobre amarillo; en la tabla `Ru-1` y debajo la secuencia de las rutas usadas |
 
 ### Líneas, racks y contenedores (2026-12-10)
 - **Líneas**: tablas `linea_planta` y `linea_planta_estilo` (la migración siembra las líneas 1 a 20, sin

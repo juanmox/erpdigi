@@ -266,6 +266,10 @@ export interface TelaCantidad {
 export interface HojaOrden extends OrdenResumenMes {
   fechaRecibido: string | null
   fechaCompromiso: string | null
+  /** La fecha del cliente más próxima de sus ítems. */
+  fechaEntrega: string | null
+  /** La marca grande de la hoja; null sin fecha. */
+  semana: { etiqueta: string; semana: number; color: string; nombreColor: string } | null
   /** `telas` null: servicio por yardas; vacía: la receta del producto no tiene tela. */
   items: (ItemMes & { estaciones: string[]; telas: TelaCantidad[] | null; lineasPlanta: number[] })[]
   telaTotal: TelaCantidad[]
@@ -273,6 +277,8 @@ export interface HojaOrden extends OrdenResumenMes {
 }
 
 export interface Hojas {
+  /** Si la semana se imprime con su color de fondo (lo decide un administrador). */
+  colorSemana: boolean
   truncado: boolean
   maximo: number
   noEncontradas: string[]
