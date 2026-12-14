@@ -187,6 +187,11 @@ solo con letras y números, y espejo a Sheets durante la transición.
     Producción quedó con 20 líneas sin estilos y 0 lecturas.
   - ✅ **La segunda ronda (`a5aa9b2`, `d5798bc`), el mismo día a las 22:31**: respaldo `~/backups/mes-hoja-antes-20261210-223034.sql`,
     API 1.2 s sin responder y web 0. La semana sale sin color hasta que un administrador la active.
+  - ✅ **QR de línea (`306efca`), desplegado el 2026-12-14 a las 07:34**: sin migraciones ni seed; API 1.3 s sin responder y web 0.
+    ⚠️ **El build de la API se quedó sin memoria en el servidor** (exit 134): el chequeo de tipos usa ~1.85 GB y el límite por
+    defecto de Node es ~2 GB. Se compiló con `NODE_OPTIONS=--max-old-space-size=4096`, que desde entonces pone
+    `scripts/deploy.sh` en el build de la API. ⚠️ Si un build de la API falla igual, `nest build` ya borró `dist`: la API
+    sigue respondiendo solo mientras el proceso no se reinicie, así que hay que volver a compilar de inmediato.
 - ⚠️ El id 1 de `produccion.tipo_orden` es NORMAL y es el DEFAULT de la línea: no renumerarlo.
 - `linea_produccion.prioridad` queda como registro del texto original; manda `id_tipo_orden`.
 

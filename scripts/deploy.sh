@@ -41,7 +41,11 @@ main() {
   pnpm --filter @digitexsa-erp/api exec prisma migrate deploy
 
   echo "==> Build de apps/api y apps/web"
-  pnpm --filter @digitexsa-erp/api build
+  # El chequeo de tipos de la API usa ~1.85 GB y Node se corta cerca de 2 GB por
+  # defecto: el 2026-12-14 el build abortó (exit 134). Como `nest build` borra
+  # `dist` antes de compilar, un fallo acá deja a la API sin archivos para
+  # reiniciar.
+  NODE_OPTIONS=--max-old-space-size=4096 pnpm --filter @digitexsa-erp/api build
   pnpm --filter @digitexsa-erp/web build
 
   echo "==> Reiniciando el proceso de la API (el frontend no necesita reinicio, Nginx"
