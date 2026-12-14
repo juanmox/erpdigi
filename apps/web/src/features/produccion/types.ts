@@ -145,8 +145,24 @@ export interface NivelRack {
   estacion: string
 }
 
+/** Una línea de la planta leída por su QR (LN5): queda activa para asignarle lo que se lea. */
+export interface LecturaLinea {
+  tipo: 'LINEA'
+  linea: { idLineaPlanta: number; numero: number; codigo: string; nombre: string | null; estilos: string[] }
+  enProceso: {
+    bultos: number
+    ordenes: number
+    piezas: number
+    yardas: number
+    porEstacion: { estacion: string; bultos: number }[]
+  }
+}
+
+export type LineaActiva = LecturaLinea['linea']
+
 export type LecturaCodigo =
   | { tipo: 'ESTACION'; estacion: Estacion }
+  | LecturaLinea
   | { tipo: 'OP' | 'BULTO'; orden: OrdenResumenMes; items: ItemParaMover[] }
   | LecturaContenedor
   | { tipo: 'NIVEL'; nivel: NivelRack; totes: { numero: number; bultos: number }[] }

@@ -207,6 +207,29 @@ export async function imprimirEtiquetasPlanta(etiquetas: { codigo: string; titul
   </style></head><body>${paginas.join('')}</body></html>`)
 }
 
+/** Un cartel carta por línea de la planta (QR LN5), para colgar en la línea. */
+export async function imprimirCartelesLineas(lineas: { numero: number; nombre: string | null; estilos: string[] }[]) {
+  const paginas = await Promise.all(
+    lineas.map(async (l) => `<section>
+      <div class="sobre">Línea de producción</div>
+      <h1>Línea ${l.numero}</h1>
+      <div class="estilos">${l.nombre ? `${esc(l.nombre)}${l.estilos.length ? ' · ' : ''}` : ''}${esc(l.estilos.join(', '))}</div>
+      <div class="qr">${await qr(`LN${l.numero}`)}</div>
+      <div class="cod">LN${l.numero}</div>
+    </section>`),
+  )
+  imprimirHTML(`<!doctype html><html><head><meta charset="utf-8"><title>Carteles de línea</title><style>${BASE}
+    @page{size:letter;margin:0.5in;}
+    section{text-align:center;page-break-after:always;}
+    section:last-child{page-break-after:auto;}
+    .sobre{font-size:20px;color:#555;margin-top:0.6in;}
+    h1{font-size:72px;margin:6px 0 8px;}
+    .estilos{font-size:24px;color:#333;min-height:30px;margin-bottom:24px;}
+    .qr{width:5in;margin:0 auto;}
+    .cod{font-size:28px;font-weight:bold;margin-top:20px;}
+  </style></head><body>${paginas.join('')}</body></html>`)
+}
+
 /** Un cartel carta por estación, para pegar en su lugar. */
 export async function imprimirCarteles(estaciones: Estacion[]) {
   const nombre = new Map(estaciones.map((e) => [e.idEstacion, e.nombre]))

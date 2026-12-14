@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Keyboard, Package, Printer, ScanLine, Undo2, X } from 'lucide-react'
+import { Factory, Keyboard, Package, Printer, ScanLine, Undo2, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { Button } from '@/components/ui/button'
@@ -14,7 +14,7 @@ import { mesApi } from './api'
 import { BotonCamara } from './components/boton-camara'
 import { TarjetaItem } from './components/tarjeta-item'
 import { imprimirCarteles, imprimirEtiquetas } from './imprimir'
-import type { Accion, ItemParaMover, LecturaContenedor, MovimientoPayload, NivelRack, Origen, ResumenLectura, Seleccion } from './types'
+import type { Accion, ItemParaMover, LecturaContenedor, LecturaLinea, LineaActiva, MovimientoPayload, NivelRack, Origen, ResumenLectura, Seleccion } from './types'
 import { claveBulto, conUnidad, guardarPreferencia, leerPreferencia, nuevoIdLectura, sePuedeMarcar, sonar, sumaTexto, ubicacionTexto } from './utiles'
 
 /** Lo que se puede mover: una OP, un bulto o el contenido de un tote o unipack. */
@@ -84,6 +84,27 @@ function textoSinMover(p: Pendiente): string | null {
   return `Sin mover: ${fuera.length} (${porque.join(' · ')})`
 }
 
+/**
+ * Con una línea activa, a los ítems que se mueven donde toca línea se les pone esa:
+ * la eligió quien leyó su QR, así que manda sobre la automática y sobre la pregunta.
+ */
+function lineasDeLaActiva(datos: Leido, seleccion: Seleccion, activa: LineaActiva | null): Record<number, number> {
+  const lineas: Record<number, number> = {}
+  if (!activa) return lineas
+  for (const item of datos.items)
+    if (item.eligeLinea && item.bultos.some((b) => seleccion[claveBulto(item.idLinea, b.idBulto)]?.marcado)) lineas[item.idLinea] = activa.idLineaPlanta
+  return lineas
+}
+
+/** Ítems que van a una línea que no hace su estilo: se registra igual, pero se avisa. */
+function fueraDeEstilo(datos: Leido, lineas: Record<number, number>, activa: LineaActiva | null): string[] {
+  if (!activa || activa.estilos.length === 0) return []
+  const items = datos.items.filter((i) => lineas[i.idLinea] !== undefined && (!i.estilo || !activa.estilos.includes(i.estilo)))
+  if (items.length === 0) return []
+  const estilos = [...new Set(items.map((i) => i.estilo ?? 'Sin estilo'))]
+  return [`${estilos.join(', ')} ${estilos.length > 1 ? 'no están' : 'no está'} entre los estilos de la línea ${activa.numero}`]
+}
+
 /** Los ítems marcados que esperan línea, juntos por estilo: un toque para todos. */
 function porElegirLinea(p: Pendiente) {
   const grupos = new Map<string, { estilo: string; opciones: number[]; items: ItemParaMover[] }>()
@@ -126,6 +147,8 @@ export function EscanearPage() {
   const [contenedor, setContenedor] = useState<ContenedorActivo | null>(null)
   // Un nivel de rack leído, esperando el tote que va ahí.
   const [nivel, setNivel] = useState<NivelRack | null>(null)
+  // Una línea de la planta leída por su QR: lo que se lea después se le asigna.
+  const [lineaActiva, setLineaActiva] = useState<LineaActiva | null>(null)
 
   const campo = useRef<HTMLInputElement>(null)
   const inicioTecleo = useRef(0)
@@ -138,9 +161,14 @@ export function EscanearPage() {
   const faltaPlanta = areas.length > 0 && !area
 
   // Lo que está seleccionado al momento de procesar cada lectura de la cola.
-  const ajustes = useRef({ idEstacion, accion, revisar, contenedor, nivel })
-  ajustes.current = { idEstacion, accion, revisar, contenedor, nivel }
+  const ajustes = useRef({ idEstacion, accion, revisar, contenedor, nivel, lineaActiva })
+  ajustes.current = { idEstacion, accion, revisar, contenedor, nivel, lineaActiva }
   const lineas = (catalogos?.lineas ?? []).filter((l) => l.activa)
+
+  function fijarLineaActiva(l: LineaActiva | null) {
+    setLineaActiva(l)
+    ajustes.current = { ...ajustes.current, lineaActiva: l }
+  }
 
   function fijarContenedor(c: ContenedorActivo | null) {
     setContenedor(c)
@@ -183,6 +211,7 @@ export function EscanearPage() {
     soltar()
     fijarContenedor(null)
     fijarNivel(null)
+    fijarLineaActiva(null)
   }
 
   function elegirAccion(a: Accion) {
@@ -206,7 +235,7 @@ export function EscanearPage() {
     enfocar()
   }
 
-  async function registrar(p: Pendiente, movimientos: MovimientoPayload[], confirmar: boolean, textoMotivo: string, nota: string | null = null) {
+  async function registrar(p: Pendiente, movimientos: MovimientoPayload[], confirmar: boolean, textoMotivo: string, nota: string | null = null, conAviso = false) {
     const { idEstacion: est, accion: acc } = ajustes.current
     if (!est) return
     try {
@@ -231,7 +260,7 @@ export function EscanearPage() {
       const avisos = [...fuera, ...r.avisos]
       const items = [...new Set(movidos.map((m) => (m.lineaPlanta ? `${m.codigoLine} → Línea ${m.lineaPlanta}` : m.codigoLine)))]
       decir({
-        tono: avisos.length > 0 ? 'aviso' : 'bien',
+        tono: avisos.length > 0 || conAviso ? 'aviso' : 'bien',
         titulo: soloCarga(r)
           ? `Cargado en ${p.contenedor?.nombre}: ${total}`
           : `${r.tipo === 'SALIDA' ? 'Salida de' : 'Ingreso a'} ${r.estacion}: ${total}${p.contenedor ? ` · ${p.contenedor.nombre}` : ''}`,
@@ -263,9 +292,11 @@ export function EscanearPage() {
 
   /** Registra al leer, o muestra lo leído si hay algo que decidir. */
   async function mover(datos: Leido, codigo: string, origen: Origen, activo: ContenedorActivo | null) {
-    const { idEstacion: est, revisar: conRevision } = ajustes.current
+    const { idEstacion: est, revisar: conRevision, lineaActiva: lineaElegida } = ajustes.current
     const actual = estaciones.find((e) => e.idEstacion === est)
-    const nuevo: Pendiente = { datos, codigo, origen, contenedor: activo, lineas: {}, idLectura: nuevoIdLectura(), seleccion: seleccionInicial(datos) }
+    const seleccion = seleccionInicial(datos)
+    const nuevo: Pendiente = { datos, codigo, origen, contenedor: activo, lineas: lineasDeLaActiva(datos, seleccion, lineaElegida), idLectura: nuevoIdLectura(), seleccion }
+    const avisoEstilo = fueraDeEstilo(datos, nuevo.lineas, lineaElegida)
     setMotivo('')
     const bultos = datos.items.flatMap((i) => i.bultos.map((b) => ({ item: i, b })))
     if (datos.tipo === 'BULTO') {
@@ -279,14 +310,15 @@ export function EscanearPage() {
     const marcados = bultos.filter(({ item, b }) => nuevo.seleccion[claveBulto(item.idLinea, b.idBulto)].marcado)
     // Se registra al leer, salvo aviso grave, motivo, planta sin elegir, línea por elegir o que se haya pedido revisar.
     const directo = !conRevision && marcados.length > 0 && !marcados.some(({ b }) => b.pideConfirmar) && !actual?.requiereMotivo && !faltaPlanta
-    if (directo && !marcados.some(({ b }) => b.pideLinea)) {
+    if (directo && !marcados.some(({ item, b }) => b.pideLinea && !nuevo.lineas[item.idLinea])) {
       setPendiente(null)
       await registrar(
         nuevo,
-        marcados.map(({ item, b }) => ({ idLinea: item.idLinea, idBulto: b.idBulto, cantidad: b.cantidad })),
+        marcados.map(({ item, b }) => ({ idLinea: item.idLinea, idBulto: b.idBulto, cantidad: b.cantidad, idLineaPlanta: nuevo.lineas[item.idLinea] })),
         false,
         '',
-        textoSinMover(nuevo),
+        [textoSinMover(nuevo), ...avisoEstilo].filter(Boolean).join(' · ') || null,
+        avisoEstilo.length > 0,
       )
       return
     }
@@ -324,6 +356,35 @@ export function EscanearPage() {
     })
   }
 
+  /** Una línea de la planta: queda activa y lo que se lea ahora se le asigna. */
+  function procesarLinea(datos: LecturaLinea) {
+    soltar()
+    const { linea: l, enProceso: e } = datos
+    fijarLineaActiva(l)
+    const { idEstacion: est, accion: acc } = ajustes.current
+    const actual = estaciones.find((x) => x.idEstacion === est)
+    const madre = actual?.idEstacionPadre ? estaciones.find((x) => x.idEstacion === actual.idEstacionPadre) : undefined
+    const aplica = !!actual && (acc === 'SALIDA' ? actual.asignaLinea || !!madre?.asignaLinea : actual.usaLinea || !!madre?.usaLinea)
+    const nombres = (f: (x: (typeof estaciones)[number]) => boolean) => estaciones.filter((x) => !x.idEstacionPadre && f(x)).map((x) => x.nombre).join(', ')
+    const encabezado = [l.nombre, l.estilos.join(', ')].filter(Boolean).join(' · ')
+    const carga = sumaTexto([
+      { cantidad: e.piezas, unidad: 'pz' },
+      { cantidad: e.yardas, unidad: 'yd' },
+    ])
+    decir({
+      tono: actual && !aplica ? 'aviso' : 'bien',
+      titulo: `Línea ${l.numero}${encabezado ? ` · ${encabezado}` : ''}`,
+      detalle: [
+        e.bultos > 0 ? `En proceso: ${e.bultos} bulto(s) de ${e.ordenes} OP (${carga}) · ${e.porEstacion.map((x) => `${x.estacion} ${x.bultos}`).join(', ')}` : 'Sin bultos en proceso',
+        !actual
+          ? `Elegí la estación: la línea se asigna al dar salida de ${nombres((x) => x.asignaLinea) || 'Supermercado'} o al dar ingreso a ${nombres((x) => x.usaLinea) || 'una estación de líneas'}.`
+          : aplica
+            ? 'Lo que leas ahora se le asigna a esta línea.'
+            : `En ${actual.nombre} (${acc === 'SALIDA' ? 'salida' : 'ingreso'}) no se asigna línea: se hace al dar salida de ${nombres((x) => x.asignaLinea) || 'Supermercado'} o al dar ingreso a ${nombres((x) => x.usaLinea) || 'una estación de líneas'}.`,
+      ].join(' · '),
+    })
+  }
+
   async function procesar(leido: string, origenLeido: Origen) {
     let codigo = leido.trim().toUpperCase()
     if (!codigo) return
@@ -357,7 +418,8 @@ export function EscanearPage() {
             detalle: datos.totes.length ? `Ahí están: ${datos.totes.map((t) => `tote ${t.numero}`).join(', ')}` : 'El nivel está libre',
           })
         }
-      } else if (datos.tipo === 'CONTENEDOR') await procesarContenedor(datos, codigo, origen)
+      } else if (datos.tipo === 'LINEA') procesarLinea(datos)
+      else if (datos.tipo === 'CONTENEDOR') await procesarContenedor(datos, codigo, origen)
       else
         await mover(
           {
@@ -428,6 +490,8 @@ export function EscanearPage() {
       elegidos.map((x) => ({ idLinea: x.item.idLinea, idBulto: x.b.idBulto, cantidad: x.cantidad, idLineaPlanta: pendiente.lineas[x.item.idLinea] })),
       conAvisos || !!pendiente.pidioConfirmar,
       motivo,
+      fueraDeEstilo(pendiente.datos, pendiente.lineas, lineaActiva).join(' · ') || null,
+      fueraDeEstilo(pendiente.datos, pendiente.lineas, lineaActiva).length > 0,
     )
     setOcupado(false)
     enfocar()
@@ -599,7 +663,7 @@ export function EscanearPage() {
       </label>
       {tactil && (
         <p className="text-xs text-ink-faint">
-          Tocá <b>Cámara</b> para leer un QR (estación, OP, bulto, tote o unipack). Para escribir la OP, tocá el ícono del teclado.
+          Tocá <b>Cámara</b> para leer un QR (estación, OP, bulto, línea, tote o unipack). Para escribir la OP, tocá el ícono del teclado.
         </p>
       )}
 
@@ -611,6 +675,18 @@ export function EscanearPage() {
             {contenedor.ubicacion && ` · ${ubicacionTexto(contenedor.ubicacion)}`}
           </div>
           <Button variant="outline" size="sm" onClick={() => { fijarContenedor(null); enfocar() }}>
+            <X /> Soltar
+          </Button>
+        </div>
+      )}
+      {lineaActiva && (
+        <div className="flex items-center gap-2 rounded-xl border-2 border-accent-brand bg-accent-brand-soft p-3">
+          <Factory className="size-5 shrink-0 text-accent-brand-strong" aria-hidden />
+          <div className="min-w-0 flex-1 text-sm text-ink">
+            <b>Asignando a la línea {lineaActiva.numero}</b>
+            {lineaActiva.estilos.length > 0 && ` · ${lineaActiva.estilos.join(', ')}`}
+          </div>
+          <Button variant="outline" size="sm" onClick={() => { fijarLineaActiva(null); enfocar() }}>
             <X /> Soltar
           </Button>
         </div>

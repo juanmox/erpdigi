@@ -10,11 +10,15 @@ export type CodigoMes =
   | { tipo: 'BULTO'; idBulto: number }
   | { tipo: 'ESTACION'; codigo: string }
   | { tipo: 'CONTENEDOR'; contenedor: TipoContenedor; numero: number }
-  | { tipo: 'NIVEL'; rack: string; numero: number };
+  | { tipo: 'NIVEL'; rack: string; numero: number }
+  | { tipo: 'LINEA'; numero: number };
 
 export function parsearCodigoMes(texto: string): CodigoMes | null {
   const t = texto.replace(/\s+/g, '').toUpperCase();
   if (/^\d{2}OP\d{1,6}$/.test(t)) return { tipo: 'OP', codigo: t };
+  const linea = /^LN(\d{1,3})$/.exec(t);
+  if (linea && Number(linea[1]) > 0)
+    return { tipo: 'LINEA', numero: Number(linea[1]) };
   const bulto = /^BU(\d{1,9})$/.exec(t);
   if (bulto && Number(bulto[1]) > 0)
     return { tipo: 'BULTO', idBulto: Number(bulto[1]) };
@@ -45,6 +49,11 @@ export function codigoContenedor(tipo: string, numero: number): string {
 /** "Tote 12", "Unipack 3". */
 export function nombreContenedor(tipo: string, numero: number): string {
   return `${tipo === 'TOTE' ? 'Tote' : 'Unipack'} ${numero}`;
+}
+
+/** El QR de una línea de producción de la planta: LN5. */
+export function codigoLinea(numero: number): string {
+  return `LN${numero}`;
 }
 
 /** El QR de un nivel de rack: NVA03. */

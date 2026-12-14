@@ -1,4 +1,4 @@
-import { codigoNivel, parsearCodigoMes } from './mes-codigos';
+import { codigoLinea, codigoNivel, parsearCodigoMes } from './mes-codigos';
 import {
   asignarLinea,
   bajaDelContenedor,
@@ -130,5 +130,22 @@ describe('códigos QR', () => {
     });
     expect(parsearCodigoMes('TT0')).toBeNull();
     expect(parsearCodigoMes('NVA0')).toBeNull();
+  });
+
+  it('reconoce las líneas de producción de la planta', () => {
+    expect(parsearCodigoMes('LN5')).toEqual({ tipo: 'LINEA', numero: 5 });
+    expect(parsearCodigoMes(' ln12 ')).toEqual({ tipo: 'LINEA', numero: 12 });
+    expect(parsearCodigoMes(codigoLinea(20))).toEqual({
+      tipo: 'LINEA',
+      numero: 20,
+    });
+    expect(parsearCodigoMes('LN0')).toBeNull();
+    expect(parsearCodigoMes('LN')).toBeNull();
+    expect(parsearCodigoMes('LN1234')).toBeNull();
+    // No se confunde con una estación.
+    expect(parsearCodigoMes('ESLN')).toEqual({
+      tipo: 'ESTACION',
+      codigo: 'LN',
+    });
   });
 });

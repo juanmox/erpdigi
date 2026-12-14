@@ -185,6 +185,8 @@ solo con letras y números, y espejo a Sheets durante la transición.
   - ✅ **Desplegado el 2026-12-10 a las 20:57** (`d9005e9`, `fb495e9`), sin actividad y sin seed. Respaldo de `core`, `costeo`,
     `produccion` y `recetas` en `~/backups/mes-planta-antes-20261210-205657.sql`. **La API no respondió 1.2 s** y la web 0.
     Producción quedó con 20 líneas sin estilos y 0 lecturas.
+  - ✅ **La segunda ronda (`a5aa9b2`, `d5798bc`), el mismo día a las 22:31**: respaldo `~/backups/mes-hoja-antes-20261210-223034.sql`,
+    API 1.2 s sin responder y web 0. La semana sale sin color hasta que un administrador la active.
 - ⚠️ El id 1 de `produccion.tipo_orden` es NORMAL y es el DEFAULT de la línea: no renumerarlo.
 - `linea_produccion.prioridad` queda como registro del texto original; manda `id_tipo_orden`.
 

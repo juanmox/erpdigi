@@ -357,6 +357,7 @@ días sobre el estimado inicial), más el piloto.
 | D-22 | ¿Qué marca grande lleva la hoja de ruta? | **Semana ISO e inicial del día** de la fecha del cliente más próxima (`28-V`; martes `M`, miércoles `MI`) |
 | D-23 | ¿Se imprime el color de la semana? | **Sin color** hasta que un administrador lo active (Configuración de planta → Hoja de ruta). Cinco colores que se repiten: azul cielo (semanas 1, 6…), verde, naranja, violeta, rosa |
 | D-24 | ¿Cómo se ven el tipo de orden y las rutas en la hoja? | El tipo (`STH`, `MTS`, `RUSH`) una sola vez, en rojo sobre amarillo; en la tabla `Ru-1` y debajo la secuencia de las rutas usadas |
+| D-25 | ¿Cómo se identifica una línea de la planta? | Con un QR `LN` + número (`LN5`). Al leerlo en Escanear la línea queda **activa** (como un tote) y lo que se lea después, donde toca línea (salida de Supermercado o ingreso a Confección, Despite o Empaque), se le asigna aunque la automática o la pregunta dijeran otra. Si el estilo no es de esa línea se registra igual y se avisa. Se suelta con "Soltar" o al cambiar de estación. Los carteles se imprimen en Configuración → Líneas |
 
 ### Líneas, racks y contenedores (2026-12-10)
 - **Líneas**: tablas `linea_planta` y `linea_planta_estilo` (la migración siembra las líneas 1 a 20, sin
@@ -367,7 +368,7 @@ días sobre el estimado inicial), más el piloto.
   queda en el historial; se puede anular.
 - **Estaciones** se filtra y se desglosa por línea (más "Sin línea"); la línea sale en la etiqueta del
   bulto y en la hoja de ruta.
-- **Códigos QR**: `TT`n (tote), `UP`n (unipack), `NV` + rack + nivel (`NVA03`).
+- **Códigos QR**: `TT`n (tote), `UP`n (unipack), `NV` + rack + nivel (`NVA03`), `LN`n (línea de la planta).
 - **Escanear**: leer un tote lo deja activo y lo siguiente entra en él, hasta "Soltar" u otro tote. Leer un
   nivel y luego el tote (en cualquier orden) lo ubica. Leer una OP sin estación elegida lleva a su
   Seguimiento, que dice dónde está.

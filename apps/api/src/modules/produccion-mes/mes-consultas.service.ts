@@ -7,6 +7,7 @@ import { rangoDeDiasGT } from '../../common/dia-guatemala';
 import {
   codigoBulto,
   codigoContenedor,
+  codigoLinea,
   codigoNivel,
   CodigoMes,
   nombreContenedor,
@@ -174,6 +175,7 @@ export class MesConsultasService {
       return { tipo: 'ESTACION' as const, estacion };
     }
     if (codigo.tipo === 'NIVEL') return this.leerNivel(codigo, actor);
+    if (codigo.tipo === 'LINEA') return this.leerLinea(codigo, actor);
 
     const secuencia = await cargarSecuencia(this.prisma);
     const estacion =
@@ -457,6 +459,82 @@ export class MesConsultasService {
         numero: t.numero,
         bultos: t._count.contenido,
       })),
+    };
+  }
+
+  /**
+   * Una línea de la planta (QR LN5): quién es y qué lleva en proceso. En
+   * Escanear queda activa y lo que se lea después se le asigna.
+   */
+  private async leerLinea(
+    codigo: Extract<CodigoMes, { tipo: 'LINEA' }>,
+    actor: Actor,
+  ) {
+    const linea = await this.prisma.lineaPlanta.findUnique({
+      where: { numero: codigo.numero },
+      include: { estilos: { include: { estilo: true } } },
+    });
+    if (!linea)
+      throw new NotFoundException(
+        `No existe la línea ${codigo.numero} de la planta`,
+      );
+    if (!linea.activa)
+      throw new NotFoundException(
+        `La línea ${codigo.numero} está retirada: ya no se le asigna nada`,
+      );
+    const [secuencia, bultos] = await Promise.all([
+      cargarSecuencia(this.prisma),
+      this.prisma.bulto.findMany({
+        where: {
+          idEmpresa: actor.idEmpresa,
+          idLineaPlanta: linea.idLineaPlanta,
+          estado: 'EN_PROCESO',
+        },
+        include: {
+          linea: {
+            include: {
+              ...INCLUDE_LINEA,
+              ordenProduccion: { select: { codigo: true } },
+            },
+          },
+        },
+      }),
+    ]);
+    const porEstacion = new Map<string, number>();
+    const ordenes = new Set<string>();
+    let piezas = 0;
+    let yardas = 0;
+    for (const b of bultos) {
+      ordenes.add(b.linea.ordenProduccion.codigo);
+      const nombre =
+        (b.idEstacion === null
+          ? null
+          : secuencia.estaciones.get(b.idEstacion)?.nombre) ?? 'Sin estación';
+      porEstacion.set(nombre, (porEstacion.get(nombre) ?? 0) + 1);
+      if (cantidadDeLinea(b.linea).unidad === 'yd') yardas += b.cantidad;
+      else piezas += b.cantidad;
+    }
+    return {
+      tipo: 'LINEA' as const,
+      linea: {
+        idLineaPlanta: linea.idLineaPlanta,
+        numero: linea.numero,
+        codigo: codigoLinea(linea.numero),
+        nombre: linea.nombre,
+        estilos: linea.estilos
+          .map((e) => e.estilo.nombre)
+          .sort((a, b) => a.localeCompare(b)),
+      },
+      enProceso: {
+        bultos: bultos.length,
+        ordenes: ordenes.size,
+        piezas,
+        yardas,
+        porEstacion: [...porEstacion.entries()].map(([estacion, n]) => ({
+          estacion,
+          bultos: n,
+        })),
+      },
     };
   }
 

@@ -11,7 +11,7 @@ import { ApiError } from '@/lib/api'
 import { avisarError, avisarExito } from '@/lib/avisos'
 import { cn } from '@/lib/utils'
 import { mesConfigApi } from './api'
-import { imprimirEtiquetasPlanta } from './imprimir'
+import { imprimirCartelesLineas, imprimirEtiquetasPlanta } from './imprimir'
 import type { ConfiguracionContenedores, ConfiguracionLineas } from './types'
 import { ubicacionTexto } from './utiles'
 
@@ -66,6 +66,11 @@ function Confirmar({ pregunta, onConfirmar, onCerrar, ocupado }: { pregunta: { t
 
 const imprimir = (etiquetas: Parameters<typeof imprimirEtiquetasPlanta>[0]) =>
   imprimirEtiquetasPlanta(etiquetas).catch(() => avisarError('No se pudieron generar las etiquetas'))
+
+const imprimirLineas = (lineas: { numero: number; nombre: string | null; estilos: string[] }[]) =>
+  imprimirCartelesLineas(lineas).catch(() => avisarError('No se pudieron generar los carteles'))
+
+const cartelDe = (l: { numero: number; nombre: string | null; estilos: { nombre: string }[] }) => ({ numero: l.numero, nombre: l.nombre, estilos: l.estilos.map((e) => e.nombre) })
 
 // ── Líneas ───────────────────────────────────────────────────────────────────
 
@@ -137,7 +142,10 @@ function TabLineas() {
           Sin línea que los haga: <b>{data.estilosSinLinea.join(', ')}</b>. Para esos ítems siempre se preguntará.
         </p>
       )}
-      <div className="flex justify-end">
+      <div className="flex flex-wrap justify-end gap-2">
+        <Button size="sm" variant="outline" disabled={!data.lineas.some((l) => l.activa)} onClick={() => imprimirLineas(data.lineas.filter((l) => l.activa).map(cartelDe))}>
+          <Printer /> Imprimir todos los carteles
+        </Button>
         <Button size="sm" onClick={() => accion.hacer(mesConfigApi.crearLinea, 'Línea agregada')} disabled={accion.ocupado}>
           <Plus /> Agregar línea
         </Button>
@@ -159,6 +167,11 @@ function TabLineas() {
             </div>
             <span className="text-xs text-ink-muted">{!l.activa ? 'Retirada' : l.enProceso > 0 ? `${l.enProceso} bulto(s) en proceso` : 'Libre'}</span>
             <div className="flex gap-1">
+              {l.activa && (
+                <Button variant="ghost" size="icon-sm" aria-label={`Imprimir el cartel de la línea ${l.numero}`} onClick={() => imprimirLineas([cartelDe(l)])}>
+                  <Printer />
+                </Button>
+              )}
               <Button variant="outline" size="sm" onClick={() => setEditando(l.idLineaPlanta)} aria-label={`Editar la línea ${l.numero}`}>
                 <Pencil /> Editar
               </Button>
