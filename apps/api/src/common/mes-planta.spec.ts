@@ -3,6 +3,7 @@ import {
   asignarLinea,
   bajaDelContenedor,
   banderasDe,
+  etiquetasDeReglas,
   momentoDeAsignar,
 } from './mes-planta';
 
@@ -36,29 +37,39 @@ const estaciones = new Map(
 );
 
 // Estilos: 1 jersey, 2 pants, 3 short, 4 sin línea.
+const linea = (
+  idLineaPlanta: number,
+  idEstilo: number,
+  deporte: string | null = null,
+  activa = true,
+) => ({ idLineaPlanta, activa, reglas: [{ idEstilo, deporte }] });
 const lineas = [
-  { idLineaPlanta: 1, activa: true, estilos: [2] },
-  { idLineaPlanta: 5, activa: true, estilos: [1] },
-  { idLineaPlanta: 7, activa: true, estilos: [3] },
-  { idLineaPlanta: 8, activa: true, estilos: [3] },
-  { idLineaPlanta: 9, activa: false, estilos: [1] },
+  linea(1, 2),
+  linea(5, 1),
+  linea(7, 3),
+  linea(8, 3),
+  linea(9, 1, null, false),
 ];
+const de = (idEstilo: number | null, deporte: string | null = 'Football') => ({
+  idEstilo,
+  deporte,
+});
 
 describe('líneas de producción', () => {
   it('con una sola línea del estilo, se asigna sola', () => {
-    expect(asignarLinea(null, 2, lineas)).toEqual({
+    expect(asignarLinea(null, de(2), lineas)).toEqual({
       tipo: 'AUTOMATICA',
       idLineaPlanta: 1,
     });
     // La línea retirada no cuenta como segunda opción.
-    expect(asignarLinea(null, 1, lineas)).toEqual({
+    expect(asignarLinea(null, de(1), lineas)).toEqual({
       tipo: 'AUTOMATICA',
       idLineaPlanta: 5,
     });
   });
 
   it('con varias, se elige entre ellas', () => {
-    expect(asignarLinea(null, 3, lineas)).toEqual({
+    expect(asignarLinea(null, de(3), lineas)).toEqual({
       tipo: 'PREGUNTAR',
       opciones: [7, 8],
     });
@@ -66,30 +77,71 @@ describe('líneas de producción', () => {
 
   it('sin ninguna del estilo, o sin estilo, se elige entre todas las activas', () => {
     const todas = { tipo: 'PREGUNTAR', opciones: [1, 5, 7, 8] };
-    expect(asignarLinea(null, 4, lineas)).toEqual(todas);
-    expect(asignarLinea(null, null, lineas)).toEqual(todas);
+    expect(asignarLinea(null, de(4), lineas)).toEqual(todas);
+    expect(asignarLinea(null, de(null), lineas)).toEqual(todas);
   });
 
   it('la que ya tiene se mantiene, salvo que se haya retirado', () => {
-    expect(asignarLinea(8, 2, lineas)).toEqual({ tipo: 'MANTENER' });
-    expect(asignarLinea(9, 2, lineas)).toEqual({
+    expect(asignarLinea(8, de(2), lineas)).toEqual({ tipo: 'MANTENER' });
+    expect(asignarLinea(9, de(2), lineas)).toEqual({
       tipo: 'AUTOMATICA',
       idLineaPlanta: 1,
     });
   });
 
+  it('manda lo más específico: estilo y deporte sobre solo estilo', () => {
+    const conDeporte = [
+      linea(2, 1),
+      linea(3, 1, 'Soccer'),
+      linea(4, 1, 'Soccer'),
+      linea(6, 1, 'Football'),
+    ];
+    expect(asignarLinea(null, de(1, 'football '), conDeporte)).toEqual({
+      tipo: 'AUTOMATICA',
+      idLineaPlanta: 6,
+    });
+    expect(asignarLinea(null, de(1, 'Soccer'), conDeporte)).toEqual({
+      tipo: 'PREGUNTAR',
+      opciones: [3, 4],
+    });
+    // Un deporte que nadie declara va a la que hace el estilo de cualquiera.
+    for (const deporte of ['Baseball', null])
+      expect(asignarLinea(null, de(1, deporte), conDeporte)).toEqual({
+        tipo: 'AUTOMATICA',
+        idLineaPlanta: 2,
+      });
+  });
+
+  it('sin línea del deporte ni general, se elige entre todas', () => {
+    const solo = [linea(3, 1, 'Soccer'), linea(5, 2)];
+    expect(asignarLinea(null, de(1, 'Baseball'), solo)).toEqual({
+      tipo: 'PREGUNTAR',
+      opciones: [3, 5],
+    });
+  });
+
+  it('las etiquetas agrupan los deportes de cada estilo', () => {
+    expect(
+      etiquetasDeReglas([
+        { estilo: 'SHORT', deporte: null },
+        { estilo: 'JERSEY', deporte: 'Soccer' },
+        { estilo: 'JERSEY', deporte: 'Football' },
+      ]),
+    ).toEqual(['JERSEY: Football, Soccer', 'SHORT']);
+  });
+
   it('sin estilos configurados no pregunta nada', () => {
-    const vacias = lineas.map((l) => ({ ...l, estilos: [] }));
-    expect(asignarLinea(null, 2, vacias)).toEqual({ tipo: 'MANTENER' });
+    const vacias = lineas.map((l) => ({ ...l, reglas: [] }));
+    expect(asignarLinea(null, de(2), vacias)).toEqual({ tipo: 'MANTENER' });
   });
 
   it('se asigna al salir de Supermercado o al entrar a una estación de líneas', () => {
-    const de = (id: number) => banderasDe(id, estaciones);
-    expect(momentoDeAsignar('SALIDA', de(SUP))).toBe(true);
-    expect(momentoDeAsignar('INGRESO', de(SUP))).toBe(false);
-    expect(momentoDeAsignar('INGRESO', de(CON))).toBe(true);
-    expect(momentoDeAsignar('INGRESO', de(SUB_CON))).toBe(true);
-    expect(momentoDeAsignar('SALIDA', de(CON))).toBe(false);
+    const banderas = (id: number) => banderasDe(id, estaciones);
+    expect(momentoDeAsignar('SALIDA', banderas(SUP))).toBe(true);
+    expect(momentoDeAsignar('INGRESO', banderas(SUP))).toBe(false);
+    expect(momentoDeAsignar('INGRESO', banderas(CON))).toBe(true);
+    expect(momentoDeAsignar('INGRESO', banderas(SUB_CON))).toBe(true);
+    expect(momentoDeAsignar('SALIDA', banderas(CON))).toBe(false);
   });
 });
 

@@ -201,6 +201,7 @@ export function ModalDetalleReposicion({ fila, onCerrar }: { fila: FilaSeguimien
               {fila.corteEn && <Dato etiqueta="Corte" valor={fechaHoraGT(fila.corteEn)} />}
               {fila.requisicion?.numeroTalonario && <Dato etiqueta="Nº talonario" valor={fila.requisicion.numeroTalonario} />}
               {fila.requisicion?.recibidoPor && <Dato etiqueta="Recibido por" valor={fila.requisicion.recibidoPor} />}
+              {fila.requisicion?.comentarioEntrega && <Dato etiqueta="Comentario de entrega" valor={fila.requisicion.comentarioEntrega} />}
             </div>
 
             {/* Cada defecto con su departamento, consumo y las prendas que cubre. */}
@@ -306,7 +307,7 @@ export function ModalDetalleReposicion({ fila, onCerrar }: { fila: FilaSeguimien
                         </div>
                         {e.motivo && (
                           <div className="mt-1 rounded-md bg-muted/60 px-2.5 py-1.5 text-xs">
-                            <span className="font-medium">{e.accion === 'CORREGIR' ? 'Nota: ' : 'Motivo: '}</span>
+                            <span className="font-medium">{e.accion === 'CORREGIR' ? 'Nota: ' : e.accion === 'DESPACHAR' ? 'Comentario: ' : 'Motivo: '}</span>
                             {e.motivo}
                           </div>
                         )}

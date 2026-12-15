@@ -98,11 +98,19 @@ function lineasDeLaActiva(datos: Leido, seleccion: Seleccion, activa: LineaActiv
 
 /** Ítems que van a una línea que no hace su estilo: se registra igual, pero se avisa. */
 function fueraDeEstilo(datos: Leido, lineas: Record<number, number>, activa: LineaActiva | null): string[] {
-  if (!activa || activa.estilos.length === 0) return []
-  const items = datos.items.filter((i) => lineas[i.idLinea] !== undefined && (!i.estilo || !activa.estilos.includes(i.estilo)))
+  if (!activa || activa.reglas.length === 0) return []
+  const hace = (i: ItemParaMover) =>
+    activa.reglas.some((r) => r.estilo === i.estilo && (r.deporte === null || r.deporte.toLowerCase() === i.deporte?.trim().toLowerCase()))
+  const items = datos.items.filter((i) => lineas[i.idLinea] !== undefined && !hace(i))
   if (items.length === 0) return []
-  const estilos = [...new Set(items.map((i) => i.estilo ?? 'Sin estilo'))]
-  return [`${estilos.join(', ')} ${estilos.length > 1 ? 'no están' : 'no está'} entre los estilos de la línea ${activa.numero}`]
+  const que = [...new Set(items.map((i) => [i.estilo ?? 'Sin estilo', i.deporte].filter(Boolean).join(' ')))]
+  return [`${que.join(', ')} ${que.length > 1 ? 'no están' : 'no está'} entre lo que hace la línea ${activa.numero}`]
+}
+
+/** " · Football, Soccer": dos grupos del mismo estilo se distinguen por el deporte. */
+const deportesDe = (items: ItemParaMover[]) => {
+  const deportes = [...new Set(items.map((i) => i.deporte).filter(Boolean))]
+  return deportes.length > 0 ? ` · ${deportes.join(', ')}` : ''
 }
 
 /** Los ítems marcados que esperan línea, juntos por estilo: un toque para todos. */
@@ -731,7 +739,8 @@ export function EscanearPage() {
             return (
               <div key={`${g.estilo}|${g.opciones.join()}`} className="rounded-xl border-2 border-amber-500 bg-amber-500/10 p-3">
                 <div className="mb-2 text-sm text-ink">
-                  <b>{g.estilo}</b>: ¿a qué línea? <span className="text-ink-muted">({g.items.map((i) => i.codigoLine).join(', ')})</span>
+                  <b>{g.estilo}</b>
+                  {deportesDe(g.items)}: ¿a qué línea? <span className="text-ink-muted">({g.items.map((i) => i.codigoLine).join(', ')})</span>
                 </div>
                 <div className="grid grid-cols-4 gap-2 sm:grid-cols-6">
                   {g.opciones.map((id) => {

@@ -200,15 +200,19 @@ model LineaPlanta {
   @@schema("produccion")
 }
 
-/// Qué estilos de prenda hace cada línea.
+/// Qué estilos de prenda hace cada línea, y opcionalmente solo de qué deporte.
+// + SQL: UNIQUE NULLS NOT DISTINCT (línea, estilo, deporte).
 model LineaPlantaEstilo {
-  idLineaPlanta Int @map("id_linea_planta")
-  idEstilo      Int @map("id_estilo")
+  idLineaPlantaEstilo Int  @id(map: "pk_linea_planta_estilo") @default(autoincrement()) @map("id_linea_planta_estilo")
+  idLineaPlanta       Int  @map("id_linea_planta")
+  idEstilo            Int  @map("id_estilo")
+  /// NULL = de cualquier deporte.
+  idDeporte           Int? @map("id_deporte")
 
   lineaPlanta LineaPlanta @relation(fields: [idLineaPlanta], references: [idLineaPlanta], onDelete: Cascade, onUpdate: NoAction)
   estilo      Estilo      @relation(fields: [idEstilo], references: [idEstilo], onDelete: Cascade, onUpdate: NoAction)
+  deporte     Deporte?    @relation(fields: [idDeporte], references: [idDeporte], onDelete: Restrict, onUpdate: Cascade)
 
-  @@id([idLineaPlanta, idEstilo], map: "pk_linea_planta_estilo")
   @@map("linea_planta_estilo")
   @@schema("produccion")
 }

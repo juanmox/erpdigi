@@ -17,6 +17,7 @@ import { IngresoFacturaPapelDto } from './dto/ingreso-factura-papel.dto';
 import { ListarIngresosDto } from './dto/listar-ingresos.dto';
 import { AsignarUbicacionDto } from './dto/asignar-ubicacion.dto';
 import { ListarRollosDto } from './dto/listar-rollos.dto';
+import { CambiarEstadoRolloDto } from './dto/cambiar-estado-rollo.dto';
 import { MarcarConsumidoFueraDto } from './dto/marcar-consumido-fuera.dto';
 import { MontarRolloDto } from './dto/montar-rollo.dto';
 
@@ -957,6 +958,138 @@ export class CosteoRollosService {
         ];
       }),
     );
+  }
+
+  // ── Corregir el estado de un rollo ───────────────────────────────────────
+
+  /**
+   * Busca por el código de la etiqueta (factura-total-secuencia) o por número de
+   * factura, con lo que hace falta para decidir a qué estado pasarlo.
+   */
+  async buscarParaEstado(texto: string) {
+    const q = texto.trim();
+    if (q.length < 2)
+      throw new BadRequestException(
+        'Escribí el código del rollo o el número de factura',
+      );
+    const codigo = /^(.+)-(\d{1,6})-(\d{1,6})$/.exec(q);
+    const include = {
+      facturaPapel: true,
+      tipoPapel: { select: { nombre: true } },
+      montajes: {
+        orderBy: { montadoEn: 'desc' as const },
+        include: { impresora: { select: { codigo: true } } },
+      },
+    };
+    const orderBy = [{ idFacturaPapel: 'asc' }, { secuencia: 'asc' }] as const;
+    let rollos = codigo
+      ? await this.prisma.rolloPapel.findMany({
+          where: {
+            secuencia: Number(codigo[3]),
+            facturaPapel: {
+              numeroFactura: codigo[1],
+              totalRollos: Number(codigo[2]),
+            },
+          },
+          include,
+          orderBy: [...orderBy],
+        })
+      : [];
+    if (rollos.length === 0)
+      rollos = await this.prisma.rolloPapel.findMany({
+        where: { facturaPapel: { numeroFactura: q } },
+        include,
+        orderBy: [...orderBy],
+        take: 500,
+      });
+
+    const consumo = await this.consumoPorMontajeIds(
+      rollos.flatMap((r) => r.montajes.map((m) => m.idMontajeRollo)),
+    );
+    return {
+      rollos: rollos.map((r) => {
+        const iniciales =
+          r.yardasIniciales == null ? null : Number(r.yardasIniciales);
+        const consumidas = r.montajes.reduce(
+          (s, m) => s + (consumo.get(m.idMontajeRollo) ?? 0),
+          0,
+        );
+        const ultimo = r.montajes[0];
+        return {
+          idRolloPapel: r.idRolloPapel,
+          codigo: `${r.facturaPapel.numeroFactura}-${r.facturaPapel.totalRollos}-${r.secuencia}`,
+          tipoPapel: r.tipoPapel.nombre,
+          estado: r.estado,
+          yardasIniciales: iniciales,
+          yardasRestantes:
+            iniciales == null
+              ? null
+              : Math.round((iniciales - consumidas) * 1e4) / 1e4,
+          ultimoMontaje: ultimo
+            ? {
+                impresora: ultimo.impresora.codigo,
+                montadoEn: ultimo.montadoEn,
+                desmontadoEn: ultimo.desmontadoEn,
+              }
+            : null,
+        };
+      }),
+    };
+  }
+
+  async cambiarEstado(
+    idRolloPapel: number,
+    dto: CambiarEstadoRolloDto,
+    idUsuarioActor: number,
+  ) {
+    const rollo = await this.prisma.rolloPapel.findUnique({
+      where: { idRolloPapel },
+      include: {
+        facturaPapel: true,
+        montajes: {
+          where: { desmontadoEn: null },
+          include: { impresora: { select: { codigo: true } } },
+        },
+      },
+    });
+    if (!rollo) throw new NotFoundException('Rollo no encontrado');
+    const montado = rollo.montajes[0];
+    if (rollo.estado === 'MONTADO' || montado)
+      throw new ConflictException(
+        `El rollo está montado${montado ? ` en ${montado.impresora.codigo}` : ''}: su estado se elige al desmontarlo, en la pestaña Montaje.`,
+      );
+    if (rollo.estado === 'CONSUMIDO_FUERA')
+      throw new ConflictException(
+        'El rollo está marcado como consumido fuera del ERP: se revierte desde "Corregir ingreso".',
+      );
+    if (rollo.estado === dto.estado) return { modificado: false };
+
+    // Condicionado al estado que se leyó: si alguien lo montó entretanto, no se pisa.
+    const { count } = await this.prisma.rolloPapel.updateMany({
+      where: { idRolloPapel, estado: rollo.estado },
+      data: { estado: dto.estado },
+    });
+    if (count === 0)
+      throw new ConflictException(
+        'El rollo cambió mientras tanto: volvé a buscarlo.',
+      );
+
+    await this.auditoria.registrar({
+      idUsuario: idUsuarioActor,
+      entidad: 'costeo.rollo_papel',
+      idEntidad: String(rollo.idFacturaPapel),
+      accion: 'UPDATE',
+      datosAnteriores: { estadoRollo: rollo.estado },
+      datosNuevos: {
+        accion: 'CORREGIR_ESTADO',
+        numeroFactura: rollo.facturaPapel.numeroFactura,
+        desde: rollo.secuencia,
+        hasta: rollo.secuencia,
+        estadoRollo: dto.estado,
+        motivo: dto.motivo,
+      },
+    });
+    return { modificado: true };
   }
 
   private async consumoPorMontajeIds(

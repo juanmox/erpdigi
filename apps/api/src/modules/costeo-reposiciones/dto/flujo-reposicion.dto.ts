@@ -132,6 +132,12 @@ export class EntregaItemDto {
   @IsString()
   @MaxLength(80)
   recibidoPor?: string;
+
+  /** Nota de bodega al entregar, opcional. */
+  @IsOptional()
+  @IsString()
+  @MaxLength(300)
+  comentario?: string;
 }
 
 /** El solicitante recogió: bodega marca la entrega (paso 9). */

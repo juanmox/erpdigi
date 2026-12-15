@@ -22,6 +22,7 @@ import { ExportarConsumosDto } from './dto/exportar-consumos.dto';
 import { EmpresaActual } from '../auth/decorators/empresa-actual.decorator';
 import { AplicarImportarIngresosDto } from './dto/aplicar-importar-ingresos.dto';
 import { AsignarUbicacionDto } from './dto/asignar-ubicacion.dto';
+import { CambiarEstadoRolloDto } from './dto/cambiar-estado-rollo.dto';
 import { DesmontarMontajeDto } from './dto/desmontar-montaje.dto';
 import { EditarIngresoDto } from './dto/editar-ingreso.dto';
 import { IngresoFacturaPapelDto } from './dto/ingreso-factura-papel.dto';
@@ -278,6 +279,23 @@ export class CosteoRollosController {
     @CurrentUser() usuario: JwtPayload,
   ) {
     return this.service.marcarConsumidoFuera(dto, usuario.sub);
+  }
+
+  /** Buscar un rollo para corregirle el estado. Antes de @Get(':id'). */
+  @RequirePermissions('costeo.rollo.corregir_estado')
+  @Get('estado')
+  buscarParaEstado(@Query('texto') texto?: string) {
+    return this.service.buscarParaEstado(String(texto ?? ''));
+  }
+
+  @RequirePermissions('costeo.rollo.corregir_estado')
+  @Patch(':id/estado')
+  cambiarEstado(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() dto: CambiarEstadoRolloDto,
+    @CurrentUser() usuario: JwtPayload,
+  ) {
+    return this.service.cambiarEstado(id, dto, usuario.sub);
   }
 
   // Mismo permiso que el ingreso (`costeo.rollo.ingresar`), a diferencia de

@@ -33,11 +33,62 @@ export function banderasDe(
   };
 }
 
+/** Un estilo que hace la línea; `deporte` null = de cualquier deporte. */
+export interface ReglaLinea {
+  idEstilo: number;
+  deporte: string | null;
+}
+
 export interface LineaPlantaMes {
   idLineaPlanta: number;
   activa: boolean;
-  /** Ids de los estilos que hace. */
-  estilos: number[];
+  reglas: ReglaLinea[];
+}
+
+/** Lo del producto que decide a qué línea va. */
+export interface ProductoMes {
+  idEstilo: number | null;
+  deporte: string | null;
+}
+
+const normal = (s: string | null) => s?.trim().toLowerCase() ?? '';
+
+/**
+ * Las líneas que hacen el producto. Manda lo más específico: si alguna declara su
+ * estilo Y su deporte, solo esas; si no, las que hacen el estilo de cualquier
+ * deporte.
+ */
+export function lineasDelProducto<L extends LineaPlantaMes>(
+  producto: ProductoMes,
+  lineas: L[],
+): L[] {
+  const con = (cumple: (r: ReglaLinea) => boolean) =>
+    lineas.filter(
+      (l) =>
+        l.activa &&
+        l.reglas.some((r) => r.idEstilo === producto.idEstilo && cumple(r)),
+    );
+  const deporte = normal(producto.deporte);
+  const exactas = con(
+    (r) => r.deporte !== null && normal(r.deporte) === deporte,
+  );
+  return exactas.length > 0 ? exactas : con((r) => r.deporte === null);
+}
+
+/** Cómo se lee lo que hace una línea: "JERSEY: Football, Soccer" o "SHORT". */
+export function etiquetasDeReglas(
+  reglas: { estilo: string; deporte: string | null }[],
+): string[] {
+  const porEstilo = new Map<string, (string | null)[]>();
+  for (const r of reglas)
+    porEstilo.set(r.estilo, [...(porEstilo.get(r.estilo) ?? []), r.deporte]);
+  return [...porEstilo.entries()]
+    .sort(([a], [b]) => a.localeCompare(b, 'es'))
+    .map(([estilo, deportes]) =>
+      deportes.includes(null)
+        ? estilo
+        : `${estilo}: ${(deportes as string[]).sort((a, b) => a.localeCompare(b, 'es')).join(', ')}`,
+    );
 }
 
 /**
@@ -45,7 +96,7 @@ export interface LineaPlantaMes {
  * pregunta ni se asigna nada.
  */
 export function lineasEnUso(lineas: LineaPlantaMes[]): boolean {
-  return lineas.some((l) => l.activa && l.estilos.length > 0);
+  return lineas.some((l) => l.activa && l.reglas.length > 0);
 }
 
 /** Registrar esto aquí, ¿es el momento de poner la línea? */
@@ -62,28 +113,24 @@ export type Asignacion =
   | { tipo: 'PREGUNTAR'; opciones: number[] };
 
 /**
- * A qué línea va un bulto según el estilo de su producto: si solo una lo hace, a
- * esa; si lo hacen varias o ninguna, Supermercado elige.
+ * A qué línea va un bulto según el estilo y el deporte de su producto: si solo
+ * una lo hace, a esa; si lo hacen varias o ninguna, Supermercado elige.
  */
 export function asignarLinea(
   idLineaActual: number | null,
-  idEstilo: number | null,
+  producto: ProductoMes,
   lineas: LineaPlantaMes[],
 ): Asignacion {
   if (!lineasEnUso(lineas)) return { tipo: 'MANTENER' };
   const activas = lineas.filter((l) => l.activa);
   if (activas.some((l) => l.idLineaPlanta === idLineaActual))
     return { tipo: 'MANTENER' };
-  const delEstilo = activas.filter(
-    (l) => idEstilo !== null && l.estilos.includes(idEstilo),
-  );
-  if (delEstilo.length === 1)
-    return { tipo: 'AUTOMATICA', idLineaPlanta: delEstilo[0].idLineaPlanta };
+  const suyas = lineasDelProducto(producto, activas);
+  if (suyas.length === 1)
+    return { tipo: 'AUTOMATICA', idLineaPlanta: suyas[0].idLineaPlanta };
   return {
     tipo: 'PREGUNTAR',
-    opciones: (delEstilo.length > 0 ? delEstilo : activas).map(
-      (l) => l.idLineaPlanta,
-    ),
+    opciones: (suyas.length > 0 ? suyas : activas).map((l) => l.idLineaPlanta),
   };
 }
 

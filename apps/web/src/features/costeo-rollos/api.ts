@@ -1,5 +1,7 @@
 import { apiFetch, descargarArchivo } from '@/lib/api'
 import type {
+  EstadoEditable,
+  RolloParaEstado,
   EstadoRollo,
   FacturaConRollos,
   FiltrosExportarConsumo,
@@ -103,6 +105,14 @@ export const costeoRollosApi = {
       '/costeo/rollos/marcar-consumido-fuera',
       { method: 'PATCH', body: JSON.stringify(body) },
     ),
+
+  buscarParaEstado: (texto: string) =>
+    apiFetch<{ rollos: RolloParaEstado[] }>(`/costeo/rollos/estado?texto=${encodeURIComponent(texto)}`),
+  cambiarEstado: (idRolloPapel: number, estado: EstadoEditable, motivo: string) =>
+    apiFetch<{ modificado: boolean }>(`/costeo/rollos/${idRolloPapel}/estado`, {
+      method: 'PATCH',
+      body: JSON.stringify({ estado, motivo }),
+    }),
 
   /** Ubica un rango de rollos de una factura, sin importar su estado. */
   asignarUbicacion: (body: { idFacturaPapel: number; desde: number; hasta: number; idUbicacion: number }) =>

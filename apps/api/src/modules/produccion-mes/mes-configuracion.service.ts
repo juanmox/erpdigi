@@ -10,7 +10,7 @@ import {
   codigoNivel,
   nombreContenedor,
 } from '../../common/mes-codigos';
-import { banderasDe } from '../../common/mes-planta';
+import { banderasDe, etiquetasDeReglas } from '../../common/mes-planta';
 import { COLORES_SEMANA } from '../../common/mes-semana';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AuditoriaService } from '../auditoria/auditoria.service';
@@ -20,6 +20,7 @@ import {
   CrearRackDto,
   EditarLineaPlantaDto,
   EditarRackDto,
+  ReglaLineaDto,
 } from './dto/configuracion.dto';
 
 interface Actor {
@@ -29,6 +30,18 @@ interface Actor {
 
 /** Lo que todavía está en planta. */
 const EN_PLANTA = ['EN_PROCESO', 'TERMINADO'];
+
+const INCLUDE_REGLAS = {
+  include: {
+    estilo: { select: { nombre: true } },
+    deporte: { select: { nombre: true } },
+  },
+} as const;
+
+const reglaTexto = (r: {
+  estilo: { nombre: string };
+  deporte: { nombre: string } | null;
+}) => ({ estilo: r.estilo.nombre, deporte: r.deporte?.nombre ?? null });
 
 /**
  * Líneas de producción, racks, totes y unipacks. Son de la planta, que comparten
@@ -93,14 +106,11 @@ export class MesConfiguracionService {
   // ── Líneas ────────────────────────────────────────────────────────────────
 
   async lineas() {
-    const [lineas, estilos, enProceso] = await Promise.all([
+    const [lineas, estilos, deportes, enProceso] = await Promise.all([
       this.prisma.lineaPlanta.findMany({
         orderBy: { numero: 'asc' },
         include: {
-          estilos: {
-            include: { estilo: { select: { nombre: true } } },
-            orderBy: { estilo: { nombre: 'asc' } },
-          },
+          estilos: INCLUDE_REGLAS,
           _count: { select: { bultos: true, movimientos: true, antes: true } },
         },
       }),
@@ -115,6 +125,7 @@ export class MesConfiguracionService {
         orderBy: { nombre: 'asc' },
         select: { idEstilo: true, nombre: true },
       }),
+      this.deportesEnUso(),
       this.prisma.bulto.groupBy({
         by: ['idLineaPlanta'],
         where: await this.enEstacionesDeLinea(),
@@ -122,33 +133,74 @@ export class MesConfiguracionService {
       }),
     ]);
     const bultos = new Map(enProceso.map((g) => [g.idLineaPlanta, g._count]));
-    const conLinea = new Set(
-      lineas
-        .filter((l) => l.activa)
-        .flatMap((l) => l.estilos.map((e) => e.idEstilo)),
-    );
+    // Por estilo: null si alguna línea lo hace de cualquier deporte; si no, los
+    // deportes cubiertos.
+    const cubierto = new Map<number, Set<string> | null>();
+    for (const l of lineas.filter((x) => x.activa))
+      for (const e of l.estilos) {
+        if (!e.deporte) cubierto.set(e.idEstilo, null);
+        else if (cubierto.get(e.idEstilo) !== null)
+          cubierto.set(
+            e.idEstilo,
+            (cubierto.get(e.idEstilo) ?? new Set()).add(e.deporte.nombre),
+          );
+      }
     return {
       lineas: lineas.map((l) => ({
         idLineaPlanta: l.idLineaPlanta,
         numero: l.numero,
         nombre: l.nombre,
         activa: l.activa,
-        estilos: l.estilos.map((e) => ({
+        reglas: l.estilos.map((e) => ({
           idEstilo: e.idEstilo,
-          nombre: e.estilo.nombre,
+          idDeporte: e.idDeporte,
         })),
+        etiquetas: etiquetasDeReglas(l.estilos.map(reglaTexto)),
         enProceso: bultos.get(l.idLineaPlanta) ?? 0,
         usada: l._count.bultos + l._count.movimientos + l._count.antes > 0,
       })),
       estilos,
+      deportes,
       // Sus ítems siempre van a preguntar la línea.
       estilosSinLinea:
-        conLinea.size === 0
+        cubierto.size === 0
           ? []
           : estilos
-              .filter((e) => !conLinea.has(e.idEstilo))
+              .filter((e) => !cubierto.has(e.idEstilo))
               .map((e) => e.nombre),
+      // Lo mismo, pero solo para los deportes que no están en la lista.
+      estilosParciales: estilos.flatMap((e) => {
+        const suyos = cubierto.get(e.idEstilo);
+        return suyos
+          ? [`${e.nombre} (solo ${[...suyos].sort().join(', ')})`]
+          : [];
+      }),
     };
+  }
+
+  /** Los deportes que algún producto usa (más los que ya estén puestos). */
+  private async deportesEnUso() {
+    const [todos, deProductos] = await Promise.all([
+      this.prisma.deporte.findMany({
+        orderBy: { nombre: 'asc' },
+        include: { _count: { select: { lineasPlanta: true } } },
+      }),
+      this.prisma.producto.findMany({
+        where: { deporte: { not: null } },
+        distinct: ['deporte'],
+        select: { deporte: true },
+      }),
+    ]);
+    const usados = new Set(
+      deProductos.map((p) => p.deporte!.trim().toLowerCase()),
+    );
+    return todos
+      .filter(
+        (d) =>
+          d._count.lineasPlanta > 0 ||
+          usados.has(d.nombre.trim().toLowerCase()),
+      )
+      .map((d) => ({ idDeporte: d.idDeporte, nombre: d.nombre }));
   }
 
   /** Bultos en una estación de líneas, o recién salidos de Supermercado hacia ella. */
@@ -185,7 +237,7 @@ export class MesConfiguracionService {
   async editarLinea(id: number, dto: EditarLineaPlantaDto, actor: Actor) {
     const linea = await this.prisma.lineaPlanta.findUnique({
       where: { idLineaPlanta: id },
-      include: { estilos: { include: { estilo: true } } },
+      include: { estilos: INCLUDE_REGLAS },
     });
     if (!linea) throw new NotFoundException('No existe esa línea');
     if (dto.activa === false && linea.activa)
@@ -196,23 +248,18 @@ export class MesConfiguracionService {
       cambios.push(`nombre: ${linea.nombre ?? '—'} → ${dto.nombre ?? '—'}`);
     if (dto.activa !== undefined && dto.activa !== linea.activa)
       cambios.push(dto.activa ? 'reactivada' : 'retirada');
-    let estilos: number[] | undefined;
-    if (dto.estilos !== undefined) {
-      const pedidos = [...new Set(dto.estilos)];
-      const nombres = await this.prisma.estilo.findMany({
-        where: { idEstilo: { in: pedidos } },
-        select: { nombre: true },
-        orderBy: { nombre: 'asc' },
-      });
-      if (nombres.length !== pedidos.length)
-        throw new BadRequestException('Alguno de los estilos no existe');
-      const antes = linea.estilos
-        .map((e) => e.estilo.nombre)
-        .sort()
-        .join(', ');
-      const despues = nombres.map((n) => n.nombre).join(', ');
+    let reglas: { idEstilo: number; idDeporte: number | null }[] | undefined;
+    if (dto.reglas !== undefined) {
+      const pedidas = await this.reglasValidas(dto.reglas);
+      const antes = etiquetasDeReglas(linea.estilos.map(reglaTexto)).join(
+        ' · ',
+      );
+      const despues = etiquetasDeReglas(pedidas.map(reglaTexto)).join(' · ');
       if (antes !== despues) {
-        estilos = pedidos;
+        reglas = pedidas.map(({ idEstilo, idDeporte }) => ({
+          idEstilo,
+          idDeporte,
+        }));
         cambios.push(
           `estilos: ${antes || 'ninguno'} → ${despues || 'ninguno'}`,
         );
@@ -228,12 +275,12 @@ export class MesConfiguracionService {
           ...(dto.activa === undefined ? {} : { activa: dto.activa }),
         },
       });
-      if (estilos) {
+      if (reglas) {
         await tx.lineaPlantaEstilo.deleteMany({
           where: { idLineaPlanta: id },
         });
         await tx.lineaPlantaEstilo.createMany({
-          data: estilos.map((idEstilo) => ({ idLineaPlanta: id, idEstilo })),
+          data: reglas.map((r) => ({ idLineaPlanta: id, ...r })),
         });
       }
     });
@@ -246,6 +293,48 @@ export class MesConfiguracionService {
       cambios.join(' · '),
     );
     return { modificado: true };
+  }
+
+  /** Sin repetidas; un estilo "de cualquier deporte" absorbe los sueltos. */
+  private async reglasValidas(pedidas: ReglaLineaDto[]) {
+    const [estilos, deportes] = await Promise.all([
+      this.prisma.estilo.findMany({
+        where: { idEstilo: { in: pedidas.map((r) => r.idEstilo) } },
+      }),
+      this.prisma.deporte.findMany(),
+    ]);
+    const deEstilo = new Map(estilos.map((e) => [e.idEstilo, e]));
+    const deDeporte = new Map(deportes.map((d) => [d.idDeporte, d]));
+    const sinDeporte = new Set(
+      pedidas.filter((r) => r.idDeporte == null).map((r) => r.idEstilo),
+    );
+    const unicas = new Map<
+      string,
+      {
+        idEstilo: number;
+        idDeporte: number | null;
+        estilo: { nombre: string };
+        deporte: { nombre: string } | null;
+      }
+    >();
+    for (const r of pedidas) {
+      const idDeporte = sinDeporte.has(r.idEstilo)
+        ? null
+        : (r.idDeporte ?? null);
+      const estilo = deEstilo.get(r.idEstilo);
+      const deporte = idDeporte === null ? null : deDeporte.get(idDeporte);
+      if (!estilo || deporte === undefined)
+        throw new BadRequestException(
+          'Alguno de los estilos o deportes no existe',
+        );
+      unicas.set(`${r.idEstilo}|${idDeporte}`, {
+        idEstilo: r.idEstilo,
+        idDeporte,
+        estilo,
+        deporte,
+      });
+    }
+    return [...unicas.values()];
   }
 
   private async exigirLibre(id: number, numero: number) {

@@ -192,6 +192,14 @@ solo con letras y números, y espejo a Sheets durante la transición.
     defecto de Node es ~2 GB. Se compiló con `NODE_OPTIONS=--max-old-space-size=4096`, que desde entonces pone
     `scripts/deploy.sh` en el build de la API. ⚠️ Si un build de la API falla igual, `nest build` ya borró `dist`: la API
     sigue respondiendo solo mientras el proceso no se reinicie, así que hay que volver a compilar de inmediato.
+- **Cinco cambios pedidos el 2026-12-14** (migraciones `20261214120000_mes_lineas_deporte` y
+  `20261214130000_mes_totes_corte_impresion`; MES: D-26 a D-28 del documento):
+  - Líneas por estilo **y deporte** (`linea_planta_estilo.id_deporte`, NULL = todos; manda lo más específico).
+  - Excel del resumen de prendas. Totes también en Impresión y Corte (se vacían al entrar a una estación sin totes).
+  - Reposiciones: comentario opcional al entregar; vive en el `motivo` del evento `DESPACHAR` (sin columna nueva).
+  - Gestión de Rollos → **Estado de rollos**: En bodega / Agotado / Descartado con motivo, permiso nuevo
+    `costeo.rollo.corregir_estado` (ADMIN y ADMIN_IT_COSTEO; correr el seed y volver a entrar). Montado y consumido
+    fuera siguen por su propio camino.
 - ⚠️ El id 1 de `produccion.tipo_orden` es NORMAL y es el DEFAULT de la línea: no renumerarlo.
 - `linea_produccion.prioridad` queda como registro del texto original; manda `id_tipo_orden`.
 

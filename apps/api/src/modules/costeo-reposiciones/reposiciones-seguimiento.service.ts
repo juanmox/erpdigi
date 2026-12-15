@@ -507,6 +507,10 @@ export class ReposicionesSeguimientoService {
             listaEn: r.requisicion.listaEn,
             despachadaEn: r.requisicion.despachadaEn,
             recibidoPor: r.requisicion.recibidoPor,
+            // El comentario de bodega vive en el evento de la entrega.
+            comentarioEntrega:
+              [...r.eventos].reverse().find((e) => e.accion === 'DESPACHAR')
+                ?.motivo ?? null,
           }
         : null,
       acciones: {

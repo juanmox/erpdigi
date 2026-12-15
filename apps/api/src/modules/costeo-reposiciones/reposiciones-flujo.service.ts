@@ -1439,6 +1439,7 @@ export class ReposicionesFlujoService {
               // Desde que quedó lista: lo que tardó el solicitante en recoger.
               desde,
               ahora,
+              motivo: item.comentario,
               cambios,
               idUsuario,
               usuarioNombre,

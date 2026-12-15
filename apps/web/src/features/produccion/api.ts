@@ -1,4 +1,4 @@
-import { apiFetch } from '@/lib/api'
+import { apiFetch, descargarArchivo } from '@/lib/api'
 import type {
   Accion,
   BultosDeEstacion,
@@ -28,7 +28,7 @@ export const mesConfigApi = {
   editarHojaRuta: (colorSemana: boolean) => patch<{ modificado: boolean }>(`${CFG}/hoja-ruta`, { colorSemana }),
   lineas: () => apiFetch<ConfiguracionLineas>(`${CFG}/lineas`),
   crearLinea: () => post<{ idLineaPlanta: number; numero: number }>(`${CFG}/lineas`, {}),
-  editarLinea: (id: number, cambios: { nombre?: string | null; activa?: boolean; estilos?: number[] }) => patch<{ modificado: boolean }>(`${CFG}/lineas/${id}`, cambios),
+  editarLinea: (id: number, cambios: { nombre?: string | null; activa?: boolean; reglas?: { idEstilo: number; idDeporte: number | null }[] }) => patch<{ modificado: boolean }>(`${CFG}/lineas/${id}`, cambios),
   quitarLinea: (id: number) => borrar<{ eliminada: boolean }>(`${CFG}/lineas/${id}`),
   contenedores: () => apiFetch<ConfiguracionContenedores>(`${CFG}/contenedores`),
   crearRack: (dto: { codigo: string; nombre?: string; idEstacion: number; niveles: number }) => post<{ idRack: number }>(`${CFG}/racks`, dto),
@@ -57,6 +57,11 @@ export const mesApi = {
     apiFetch<BultosDeEstacion>(`/produccion/mes/estaciones/${idEstacion}/bultos?${filtros(f)}`),
   resumenPrendas: (idEstacion: number, f: FiltrosEstaciones) =>
     apiFetch<ResumenPrendas>(`/produccion/mes/estaciones/${idEstacion}/resumen-prendas?${filtros(f)}`),
+  excelResumenPrendas: (idEstacion: number, f: FiltrosEstaciones, alcance: string[], nombre: string) => {
+    const q = new URLSearchParams(filtros(f))
+    if (alcance.length > 0) q.set('alcance', alcance.join(' · '))
+    return descargarArchivo(`/produccion/mes/estaciones/${idEstacion}/resumen-prendas/excel?${q}`, nombre)
+  },
   /** Lo que salió de su estación y todavía no entró a otra. */
   bultosEnTransito: (f: FiltrosEstaciones) => apiFetch<BultosDeEstacion>(`/produccion/mes/estaciones/transito/bultos?${filtros(f)}`),
   /** null = usar el límite de la estación madre o el general. */

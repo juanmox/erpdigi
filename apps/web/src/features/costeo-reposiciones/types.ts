@@ -199,6 +199,7 @@ export interface Requisicion {
   /** El solicitante recogió (paso 9). */
   despachadaEn: string | null
   recibidoPor: string | null
+  comentarioEntrega?: string | null
 }
 
 export type ColorSemaforo = 'verde' | 'amarillo' | 'rojo' | 'neutro'

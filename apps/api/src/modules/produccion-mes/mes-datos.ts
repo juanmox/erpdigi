@@ -70,7 +70,11 @@ export async function cargarLineasPlanta(
   db: Prisma.TransactionClient,
 ): Promise<(LineaPlantaMes & { numero: number; nombre: string | null })[]> {
   const lineas = await db.lineaPlanta.findMany({
-    include: { estilos: { select: { idEstilo: true } } },
+    include: {
+      estilos: {
+        select: { idEstilo: true, deporte: { select: { nombre: true } } },
+      },
+    },
     orderBy: { numero: 'asc' },
   });
   return lineas.map((l) => ({
@@ -78,7 +82,10 @@ export async function cargarLineasPlanta(
     numero: l.numero,
     nombre: l.nombre,
     activa: l.activa,
-    estilos: l.estilos.map((e) => e.idEstilo),
+    reglas: l.estilos.map((e) => ({
+      idEstilo: e.idEstilo,
+      deporte: e.deporte?.nombre ?? null,
+    })),
   }));
 }
 

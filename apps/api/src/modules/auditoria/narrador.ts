@@ -89,6 +89,13 @@ const VERBOS: Record<string, string> = {
   LOGIN: 'inició sesión',
 };
 
+/** El estado como se llama en pantalla, para el "de X a Y" de una corrección. */
+const NOMBRE_ESTADO_ROLLO: Record<string, string> = {
+  EN_BODEGA: 'En bodega',
+  AGOTADO: 'Agotado',
+  DESCARTADO: 'Descartado',
+};
+
 /** Nombre legible de un estado de rollo, para no mostrar el ENUM crudo. */
 const ESTADO_ROLLO: Record<string, string> = {
   EN_BODEGA: 'regresó a bodega',
@@ -182,6 +189,16 @@ export function narrar(
         : 'unos rollos';
     const factura = codigo ? ` de la factura ${codigo}` : '';
     const motivo = txt(nuevos.motivo);
+    if (nuevos.accion === 'CORREGIR_ESTADO') {
+      const nombre = (v: unknown) => {
+        const e = txt(v);
+        return e ? (NOMBRE_ESTADO_ROLLO[e] ?? e) : '—';
+      };
+      return {
+        texto: `corrigió el estado del rollo ${desde ?? ''}${factura}: de ${nombre(antes.estadoRollo)} a ${nombre(nuevos.estadoRollo)}`,
+        detalle: motivo,
+      };
+    }
     return nuevos.accion === 'CONSUMIDO_FUERA'
       ? {
           texto: `sacó de circulación ${rango}${factura}`,

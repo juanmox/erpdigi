@@ -84,6 +84,7 @@ export function TabPorValidar({ onVer }: { onVer: (f: FilaSeguimiento) => void }
   // Las requisiciones por numerar que se están por imprimir: piden su talonario (null = cerrado).
   const [pidiendoTalonario, setPidiendoTalonario] = useState<ItemTalonario[] | null>(null)
   const [recibidos, setRecibidos] = useState<Record<number, string>>({})
+  const [comentarios, setComentarios] = useState<Record<number, string>>({})
 
   useEffect(() => {
     setSeleccion(new Set())
@@ -224,10 +225,12 @@ export function TabPorValidar({ onVer }: { onVer: (f: FilaSeguimiento) => void }
       const items = [...seleccion].map((id) => ({
         idReposicion: id,
         recibidoPor: recibidos[id]?.trim() || undefined,
+        comentario: comentarios[id]?.trim() || undefined,
       }))
       terminar(await costeoReposicionesApi.entregar(items), 'entregada(s) al solicitante')
       setEntregando(false)
       setRecibidos({})
+      setComentarios({})
     } catch (e) {
       avisarError(e instanceof ApiError ? e.message : 'No se pudo marcar la entrega')
     } finally {
@@ -388,7 +391,7 @@ export function TabPorValidar({ onVer }: { onVer: (f: FilaSeguimiento) => void }
           <DialogHeader>
             <DialogTitle>Marcar {sel} como entregada(s)</DialogTitle>
             <DialogDescription>
-              Quién recogió, si querés dejarlo anotado (es opcional).
+              Quién recogió y un comentario, si querés dejarlos anotados (son opcionales).
               {cola?.estado === 'por_despachar' && ' Se dejan listas y entregadas en el mismo momento.'}
             </DialogDescription>
           </DialogHeader>
@@ -396,7 +399,7 @@ export function TabPorValidar({ onVer }: { onVer: (f: FilaSeguimiento) => void }
             {filas
               .filter((f) => seleccion.has(f.idReposicion))
               .map((f) => (
-                <div key={f.idReposicion} className="grid grid-cols-[7.5rem_1fr] items-center gap-2">
+                <div key={f.idReposicion} className="grid grid-cols-[7.5rem_1fr] items-center gap-x-2 gap-y-1 border-b border-border pb-2 last:border-b-0 last:pb-0">
                   <span className="truncate font-mono text-xs" title={f.codigo}>
                     {f.requisicion ? `RQ-${String(f.requisicion.numero).padStart(6, '0')}` : f.codigo}
                   </span>
@@ -406,6 +409,14 @@ export function TabPorValidar({ onVer }: { onVer: (f: FilaSeguimiento) => void }
                     placeholder="Recibió"
                     maxLength={80}
                     aria-label={`Quién recibió ${f.codigo}`}
+                  />
+                  <Input
+                    className="col-start-2"
+                    value={comentarios[f.idReposicion] ?? ''}
+                    onChange={(e) => setComentarios((t) => ({ ...t, [f.idReposicion]: e.target.value }))}
+                    placeholder="Comentario (opcional)"
+                    maxLength={300}
+                    aria-label={`Comentario de la entrega de ${f.codigo}`}
                   />
                 </div>
               ))}

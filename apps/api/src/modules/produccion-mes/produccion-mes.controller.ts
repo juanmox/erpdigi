@@ -9,7 +9,9 @@ import {
   Patch,
   Post,
   Query,
+  Res,
 } from '@nestjs/common';
+import type { Response } from 'express';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { EmpresaActual } from '../auth/decorators/empresa-actual.decorator';
 import { RequirePermissions } from '../auth/decorators/permissions.decorator';
@@ -26,6 +28,7 @@ import {
 import { MesConfiguracionService } from './mes-configuracion.service';
 import { MesConsultasService } from './mes-consultas.service';
 import { MesEstacionesService } from './mes-estaciones.service';
+import { excelResumenPrendas } from './mes-resumen-excel';
 import { MesMovimientosService } from './mes-movimientos.service';
 
 const VER = 'produccion.mes.ver';
@@ -119,6 +122,34 @@ export class ProduccionMesController {
     );
     if (!r) throw new NotFoundException('No existe esa estación');
     return r;
+  }
+
+  @RequirePermissions(VER)
+  @Get('estaciones/:id/resumen-prendas/excel')
+  async resumenPrendasExcel(
+    @Param('id', ParseIntPipe) id: number,
+    @EmpresaActual() idEmpresa: number,
+    @CurrentUser() usuario: JwtPayload,
+    @Query() q: Record<string, string>,
+    @Res() res: Response,
+  ) {
+    const r = await this.estaciones.resumenPrendas(
+      id,
+      filtrosDe(q),
+      actorPlanta(idEmpresa, usuario),
+    );
+    if (!r) throw new NotFoundException('No existe esa estación');
+    // Los filtros en palabras, para el encabezado de la hoja.
+    const { buffer, nombre } = await excelResumenPrendas(
+      r,
+      String(q.alcance ?? '').slice(0, 300),
+    );
+    res.setHeader(
+      'Content-Type',
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    );
+    res.setHeader('Content-Disposition', `attachment; filename="${nombre}"`);
+    res.send(buffer);
   }
 
   // Antes de ':id' a propósito: es lo que salió de una estación y no ha entrado a otra.

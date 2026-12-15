@@ -33,13 +33,21 @@ export interface Planta {
   nombre: string
 }
 
+/** Un estilo que hace una línea; `deporte` null = de cualquier deporte. */
+export interface ReglaLinea {
+  estilo: string
+  deporte: string | null
+}
+
 /** Línea de producción de la planta (1 a 20), con los estilos que hace. */
 export interface LineaPlanta {
   idLineaPlanta: number
   numero: number
   nombre: string | null
   activa: boolean
+  /** Para mostrar: "JERSEY: Football, Soccer", "SHORT". */
   estilos: string[]
+  reglas: ReglaLinea[]
 }
 
 export interface Contenedor {
@@ -98,6 +106,7 @@ export interface ItemMes {
   producto: string
   descripcion: string
   estilo: string | null
+  deporte: string | null
   tallas: { talla: string; cantidad: number }[]
   cantidad: number
   unidad: 'pz' | 'yd'
@@ -148,7 +157,7 @@ export interface NivelRack {
 /** Una línea de la planta leída por su QR (LN5): queda activa para asignarle lo que se lea. */
 export interface LecturaLinea {
   tipo: 'LINEA'
-  linea: { idLineaPlanta: number; numero: number; codigo: string; nombre: string | null; estilos: string[] }
+  linea: { idLineaPlanta: number; numero: number; codigo: string; nombre: string | null; estilos: string[]; reglas: ReglaLinea[] }
   enProceso: {
     bultos: number
     ordenes: number
@@ -416,6 +425,7 @@ export interface ResumenPrendas {
   ordenes: number
   piezas: number
   yardas: number
+  tallas: string[]
   estilos: (GrupoPrendas & {
     estilo: string
     deportes: (GrupoPrendas & { deporte: string; ordenes: { codigo: string; piezas: number }[] })[]
@@ -439,12 +449,16 @@ export interface ConfiguracionLineas {
     numero: number
     nombre: string | null
     activa: boolean
-    estilos: { idEstilo: number; nombre: string }[]
+    reglas: { idEstilo: number; idDeporte: number | null }[]
+    etiquetas: string[]
     enProceso: number
     usada: boolean
   }[]
   estilos: { idEstilo: number; nombre: string }[]
+  deportes: { idDeporte: number; nombre: string }[]
   estilosSinLinea: string[]
+  /** Estilos que solo tienen línea para algunos deportes. */
+  estilosParciales: string[]
 }
 
 export interface ConfiguracionContenedores {

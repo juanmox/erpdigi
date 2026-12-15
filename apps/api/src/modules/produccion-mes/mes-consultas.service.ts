@@ -15,6 +15,7 @@ import {
 } from '../../common/mes-codigos';
 import {
   asignarLinea,
+  etiquetasDeReglas,
   banderasDe,
   evaluarCarga,
   lineasEnUso,
@@ -135,13 +136,20 @@ export class MesConsultasService {
     const nombreEstilo = new Map(estilos.map((e) => [e.idEstilo, e.nombre]));
     return {
       estaciones,
-      lineas: lineas.map((l) => ({
-        idLineaPlanta: l.idLineaPlanta,
-        numero: l.numero,
-        nombre: l.nombre,
-        activa: l.activa,
-        estilos: l.estilos.map((id) => nombreEstilo.get(id) ?? ''),
-      })),
+      lineas: lineas.map((l) => {
+        const reglas = l.reglas.map((r) => ({
+          estilo: nombreEstilo.get(r.idEstilo) ?? '',
+          deporte: r.deporte,
+        }));
+        return {
+          idLineaPlanta: l.idLineaPlanta,
+          numero: l.numero,
+          nombre: l.nombre,
+          activa: l.activa,
+          estilos: etiquetasDeReglas(reglas),
+          reglas,
+        };
+      }),
       lineasEnUso: lineasEnUso(lineas),
       rutas: rutas.map((r) => ({
         idRuta: r.idRuta,
@@ -280,9 +288,7 @@ export class MesConsultasService {
         banderasDe(estacion.idEstacion, secuencia.estaciones),
       ) && lineasEnUso(lineas);
     const asignaciones = bultos.map((b) =>
-      eligeLinea
-        ? asignarLinea(b.idLineaPlanta, linea.producto.idEstilo, lineas)
-        : null,
+      eligeLinea ? asignarLinea(b.idLineaPlanta, linea.producto, lineas) : null,
     );
     const automatica = asignaciones.find((a) => a?.tipo === 'AUTOMATICA');
     const pregunta = asignaciones.find((a) => a?.tipo === 'PREGUNTAR');
@@ -472,7 +478,7 @@ export class MesConsultasService {
   ) {
     const linea = await this.prisma.lineaPlanta.findUnique({
       where: { numero: codigo.numero },
-      include: { estilos: { include: { estilo: true } } },
+      include: { estilos: { include: { estilo: true, deporte: true } } },
     });
     if (!linea)
       throw new NotFoundException(
@@ -500,6 +506,10 @@ export class MesConsultasService {
         },
       }),
     ]);
+    const reglas = linea.estilos.map((e) => ({
+      estilo: e.estilo.nombre,
+      deporte: e.deporte?.nombre ?? null,
+    }));
     const porEstacion = new Map<string, number>();
     const ordenes = new Set<string>();
     let piezas = 0;
@@ -521,9 +531,8 @@ export class MesConsultasService {
         numero: linea.numero,
         codigo: codigoLinea(linea.numero),
         nombre: linea.nombre,
-        estilos: linea.estilos
-          .map((e) => e.estilo.nombre)
-          .sort((a, b) => a.localeCompare(b)),
+        estilos: etiquetasDeReglas(reglas),
+        reglas,
       },
       enProceso: {
         bultos: bultos.length,
@@ -545,6 +554,7 @@ export class MesConsultasService {
       producto: linea.producto.codigo,
       descripcion: linea.producto.descripcion,
       estilo: linea.producto.estilo?.nombre ?? null,
+      deporte: linea.producto.deporte,
       tallas: tallasDeLinea(linea),
       ...cantidadDeLinea(linea),
       ruta: linea.ruta

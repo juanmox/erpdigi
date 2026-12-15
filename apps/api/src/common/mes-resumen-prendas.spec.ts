@@ -35,6 +35,7 @@ describe('resumirPrendas', () => {
       { talla: 'M', cantidad: 5 },
       { talla: 'L', cantidad: 10 },
     ]);
+    expect(r.tallas).toEqual(['S', 'M', 'L']);
     expect(r.estilos[0].deportes.map((d) => [d.deporte, d.total])).toEqual([
       ['Football', 25],
       ['Soccer', 5],

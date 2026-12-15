@@ -288,3 +288,16 @@ export interface FiltrosExportarConsumo {
   origen?: string
   incluirAnulados?: boolean
 }
+
+/** Los estados que se pueden poner a mano. */
+export type EstadoEditable = 'EN_BODEGA' | 'AGOTADO' | 'DESCARTADO'
+
+export interface RolloParaEstado {
+  idRolloPapel: number
+  codigo: string
+  tipoPapel: string
+  estado: EstadoRollo
+  yardasIniciales: number | null
+  yardasRestantes: number | null
+  ultimoMontaje: { impresora: string; montadoEn: string; desmontadoEn: string | null } | null
+}

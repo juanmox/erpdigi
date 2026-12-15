@@ -1,11 +1,13 @@
 import { useQuery } from '@tanstack/react-query'
-import { Printer } from 'lucide-react'
+import { FileSpreadsheet, Printer } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
 import { useMarcaEmpresa } from '@/app/marca-empresa'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { ApiError } from '@/lib/api'
+import { avisarError } from '@/lib/avisos'
 import { mesApi } from '../api'
 import { imprimirResumenPrendas } from '../imprimir'
 import type { EstacionResumen, FiltrosEstaciones, GrupoPrendas } from '../types'
@@ -41,13 +43,31 @@ export function ResumenPrendas({
     queryFn: () => mesApi.resumenPrendas(idEstacion, filtros),
     refetchInterval: 60_000,
   })
+  const [exportando, setExportando] = useState(false)
+  async function exportar() {
+    if (!data) return
+    setExportando(true)
+    const hoy = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Guatemala' })
+    try {
+      await mesApi.excelResumenPrendas(idEstacion, filtros, alcance, `resumen_prendas_${data.estacion.codigo}_${hoy}.xlsx`)
+    } catch (e) {
+      avisarError(e instanceof ApiError ? e.message : 'No se pudo exportar')
+    } finally {
+      setExportando(false)
+    }
+  }
   return (
     <>
       <div className="flex flex-wrap items-end justify-between gap-2">
         <div className="min-w-0">{children}</div>
-        <Button onClick={() => data && imprimirResumenPrendas(data, marca, alcance)} disabled={!data || data.ordenes === 0}>
-          <Printer /> Imprimir
-        </Button>
+        <div className="flex gap-2">
+          <Button variant="outline" onClick={exportar} disabled={!data || data.ordenes === 0 || exportando}>
+            <FileSpreadsheet /> {exportando ? 'Exportando…' : 'Excel'}
+          </Button>
+          <Button onClick={() => data && imprimirResumenPrendas(data, marca, alcance)} disabled={!data || data.ordenes === 0}>
+            <Printer /> Imprimir
+          </Button>
+        </div>
       </div>
       {isLoading && <p className="py-6 text-center text-sm text-ink-faint">Cargando…</p>}
       {error && <p className="py-6 text-center text-sm text-red-600">No se pudo cargar el resumen.</p>}

@@ -1,11 +1,12 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Pencil, Plus, Printer, Trash2 } from 'lucide-react'
+import { Pencil, Plus, Printer, Trash2, X } from 'lucide-react'
 import { useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { ApiError } from '@/lib/api'
 import { avisarError, avisarExito } from '@/lib/avisos'
@@ -70,15 +71,89 @@ const imprimir = (etiquetas: Parameters<typeof imprimirEtiquetasPlanta>[0]) =>
 const imprimirLineas = (lineas: { numero: number; nombre: string | null; estilos: string[] }[]) =>
   imprimirCartelesLineas(lineas).catch(() => avisarError('No se pudieron generar los carteles'))
 
-const cartelDe = (l: { numero: number; nombre: string | null; estilos: { nombre: string }[] }) => ({ numero: l.numero, nombre: l.nombre, estilos: l.estilos.map((e) => e.nombre) })
+const cartelDe = (l: Linea) => ({ numero: l.numero, nombre: l.nombre, estilos: l.etiquetas })
 
 // ── Líneas ───────────────────────────────────────────────────────────────────
 
-function EditarLinea({ linea, estilos, accion, onCerrar }: { linea: Linea; estilos: ConfiguracionLineas['estilos']; accion: Accion; onCerrar: () => void }) {
+type Opciones = Pick<ConfiguracionLineas, 'estilos' | 'deportes'>
+
+/** Un estilo de la línea: marcado, y opcionalmente solo de algunos deportes. */
+function EstiloDeLinea({
+  nombre,
+  marcado,
+  deportes,
+  elegidos,
+  onMarcar,
+  onDeportes,
+}: {
+  nombre: string
+  marcado: boolean
+  deportes: Opciones['deportes']
+  elegidos: number[]
+  onMarcar: (marcado: boolean) => void
+  onDeportes: (deportes: number[]) => void
+}) {
+  const libres = deportes.filter((d) => !elegidos.includes(d.idDeporte))
+  return (
+    <div className={cn('rounded-lg border p-2', marcado ? 'border-accent-brand/40' : 'border-border')}>
+      <label className="flex items-center gap-2 text-sm font-semibold">
+        <Checkbox checked={marcado} onCheckedChange={(v) => onMarcar(v === true)} />
+        {nombre}
+      </label>
+      {marcado && (
+        <div className="mt-2 flex flex-wrap items-center gap-1 pl-6">
+          {elegidos.length === 0 && <span className="mr-1 text-xs text-ink-muted">Todos los deportes</span>}
+          {deportes
+            .filter((d) => elegidos.includes(d.idDeporte))
+            .map((d) => (
+              <button
+                key={d.idDeporte}
+                type="button"
+                className="flex items-center gap-1 rounded-md border border-border px-1.5 py-0.5 text-xs font-medium text-ink hover:bg-muted"
+                aria-label={`Quitar ${d.nombre} de ${nombre}`}
+                onClick={() => onDeportes(elegidos.filter((i) => i !== d.idDeporte))}
+              >
+                {d.nombre} <X className="size-3" />
+              </button>
+            ))}
+          <Select value="" onValueChange={(v) => onDeportes([...elegidos, Number(v)])}>
+            <SelectTrigger size="sm" className="h-7 text-xs" aria-label={`Limitar ${nombre} a un deporte`}>
+              <SelectValue placeholder={elegidos.length === 0 ? 'Solo un deporte…' : 'Otro deporte…'} />
+            </SelectTrigger>
+            <SelectContent>
+              {libres.map((d) => (
+                <SelectItem key={d.idDeporte} value={String(d.idDeporte)}>
+                  {d.nombre}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+      )}
+    </div>
+  )
+}
+
+function EditarLinea({ linea, opciones, accion, onCerrar }: { linea: Linea; opciones: Opciones; accion: Accion; onCerrar: () => void }) {
   const [nombre, setNombre] = useState(linea.nombre ?? '')
-  const [elegidos, setElegidos] = useState(() => linea.estilos.map((e) => e.idEstilo))
+  // Estilo -> deportes a los que se limita (lista vacía = todos).
+  const [elegidos, setElegidos] = useState(() => {
+    const m = new Map<number, number[]>()
+    for (const r of linea.reglas) m.set(r.idEstilo, [...(m.get(r.idEstilo) ?? []), ...(r.idDeporte === null ? [] : [r.idDeporte])])
+    return m
+  })
+  const cambiar = (idEstilo: number, deportes: number[] | null) =>
+    setElegidos((antes) => {
+      const m = new Map(antes)
+      if (deportes === null) m.delete(idEstilo)
+      else m.set(idEstilo, deportes)
+      return m
+    })
   async function guardar() {
-    const bien = await accion.hacer(() => mesConfigApi.editarLinea(linea.idLineaPlanta, { nombre: nombre.trim() || null, estilos: elegidos }), `Línea ${linea.numero} guardada`)
+    const reglas = [...elegidos].flatMap(([idEstilo, deportes]): { idEstilo: number; idDeporte: number | null }[] =>
+      deportes.length === 0 ? [{ idEstilo, idDeporte: null }] : deportes.map((idDeporte) => ({ idEstilo, idDeporte })),
+    )
+    const bien = await accion.hacer(() => mesConfigApi.editarLinea(linea.idLineaPlanta, { nombre: nombre.trim() || null, reglas }), `Línea ${linea.numero} guardada`)
     if (bien) onCerrar()
   }
   return (
@@ -86,7 +161,9 @@ function EditarLinea({ linea, estilos, accion, onCerrar }: { linea: Linea; estil
       <DialogContent className="max-h-[90svh] max-w-md overflow-y-auto">
         <DialogHeader>
           <DialogTitle>Línea {linea.numero}</DialogTitle>
-          <DialogDescription>Los estilos que marqués definen qué se le asigna solo. Si dos líneas hacen el mismo, Supermercado elige.</DialogDescription>
+          <DialogDescription>
+            Lo que marqués define qué se le asigna solo. Una línea con el deporte indicado manda sobre las que hacen ese estilo de cualquier deporte. Si quedan dos, Supermercado elige.
+          </DialogDescription>
         </DialogHeader>
         <div>
           <Label htmlFor="linea-nombre" className="mb-1 block text-xs">
@@ -96,15 +173,17 @@ function EditarLinea({ linea, estilos, accion, onCerrar }: { linea: Linea; estil
         </div>
         <fieldset>
           <legend className="mb-1 text-xs font-medium">Estilos que hace</legend>
-          <div className="grid grid-cols-2 gap-2">
-            {estilos.map((e) => (
-              <label key={e.idEstilo} className="flex items-center gap-2 text-sm">
-                <Checkbox
-                  checked={elegidos.includes(e.idEstilo)}
-                  onCheckedChange={(v) => setElegidos((x) => (v === true ? [...x, e.idEstilo] : x.filter((i) => i !== e.idEstilo)))}
-                />
-                {e.nombre}
-              </label>
+          <div className="space-y-2">
+            {opciones.estilos.map((e) => (
+              <EstiloDeLinea
+                key={e.idEstilo}
+                nombre={e.nombre}
+                marcado={elegidos.has(e.idEstilo)}
+                deportes={opciones.deportes}
+                elegidos={elegidos.get(e.idEstilo) ?? []}
+                onMarcar={(v) => cambiar(e.idEstilo, v ? [] : null)}
+                onDeportes={(d) => cambiar(e.idEstilo, d)}
+              />
             ))}
           </div>
         </fieldset>
@@ -129,7 +208,7 @@ function TabLineas() {
   if (error) return <p className="text-sm text-red-600">No se pudieron cargar las líneas.</p>
   if (!data) return <p className="text-sm text-ink-faint">Cargando…</p>
   const enEdicion = data.lineas.find((l) => l.idLineaPlanta === editando)
-  const sinEstilos = data.lineas.every((l) => l.estilos.length === 0)
+  const sinEstilos = data.lineas.every((l) => l.reglas.length === 0)
   return (
     <div className="space-y-3">
       {sinEstilos && (
@@ -140,6 +219,11 @@ function TabLineas() {
       {data.estilosSinLinea.length > 0 && (
         <p className="rounded-lg border border-border bg-card p-3 text-sm text-ink-muted">
           Sin línea que los haga: <b>{data.estilosSinLinea.join(', ')}</b>. Para esos ítems siempre se preguntará.
+        </p>
+      )}
+      {data.estilosParciales.length > 0 && (
+        <p className="rounded-lg border border-border bg-card p-3 text-sm text-ink-muted">
+          Con línea solo para algunos deportes: <b>{data.estilosParciales.join(' · ')}</b>. Los demás deportes preguntarán.
         </p>
       )}
       <div className="flex flex-wrap justify-end gap-2">
@@ -157,10 +241,10 @@ function TabLineas() {
             <div className="min-w-0 flex-1 basis-40">
               {l.nombre && <div className="truncate text-sm text-ink">{l.nombre}</div>}
               <div className="flex flex-wrap gap-1">
-                {l.estilos.length === 0 && <span className="text-xs text-ink-faint">Sin estilos</span>}
-                {l.estilos.map((e) => (
-                  <span key={e.idEstilo} className="rounded-md border border-border px-1.5 py-0.5 text-xs font-semibold text-ink">
-                    {e.nombre}
+                {l.etiquetas.length === 0 && <span className="text-xs text-ink-faint">Sin estilos</span>}
+                {l.etiquetas.map((e) => (
+                  <span key={e} className="rounded-md border border-border px-1.5 py-0.5 text-xs font-semibold text-ink">
+                    {e}
                   </span>
                 ))}
               </div>
@@ -188,7 +272,7 @@ function TabLineas() {
           </li>
         ))}
       </ul>
-      {enEdicion && <EditarLinea linea={enEdicion} estilos={data.estilos} accion={accion} onCerrar={() => setEditando(null)} />}
+      {enEdicion && <EditarLinea linea={enEdicion} opciones={data} accion={accion} onCerrar={() => setEditando(null)} />}
       <Confirmar
         pregunta={quitar && { titulo: `¿Quitar la línea ${quitar.numero}?`, detalle: quitar.usada ? 'Ya tiene historia: se retira (no se borra) y deja de ofrecerse.' : 'Nunca se usó: se elimina.' }}
         ocupado={accion.ocupado}

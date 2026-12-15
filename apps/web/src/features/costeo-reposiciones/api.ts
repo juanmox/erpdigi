@@ -190,7 +190,7 @@ export const costeoReposicionesApi = {
       method: 'POST',
       body: JSON.stringify({ ids }),
     }),
-  entregar: (items: { idReposicion: number; recibidoPor?: string }[]) =>
+  entregar: (items: { idReposicion: number; recibidoPor?: string; comentario?: string }[]) =>
     apiFetch<ResultadoLote>('/costeo/reposiciones/requisiciones/entregar', {
       method: 'POST',
       body: JSON.stringify({ items }),

@@ -2,6 +2,7 @@ import { useSearchParams } from 'react-router-dom'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useAuth } from '@/features/auth/auth-context'
 import { TabCorregirIngreso } from './components/tab-corregir-ingreso'
+import { TabEstado } from './components/tab-estado'
 import { TabHistorial } from './components/tab-historial'
 import { TabIngreso } from './components/tab-ingreso'
 import { TabInventario } from './components/tab-inventario'
@@ -19,6 +20,7 @@ export function RollosPage() {
   // quien hace el conteo físico es BODEGUERO, que no tiene el de tableros.
   // La valorización en dinero sí es aparte, resuelta en el servidor.
   const puedeVerInventario = tienePermiso('costeo.rollo.ver')
+  const puedeCorregirEstado = tienePermiso('costeo.rollo.corregir_estado')
 
   // La pestaña viaja en la URL para poder enlazar directo a Montaje desde el
   // error de "sin rollo montado" de Impresión de OPs. Se valida contra los
@@ -31,6 +33,7 @@ export function RollosPage() {
     ...(puedeIngresar ? ['ingreso', 'corregir'] : []),
     ...(puedeVerInventario ? ['inventario'] : []),
     ...(puedeVerHistorial ? ['historial'] : []),
+    ...(puedeCorregirEstado ? ['estado'] : []),
   ]
   const tab = pedida && disponibles.includes(pedida) ? pedida : 'panel'
 
@@ -49,6 +52,7 @@ export function RollosPage() {
           {puedeIngresar && <TabsTrigger value="corregir">Corregir ingreso</TabsTrigger>}
           {puedeVerInventario && <TabsTrigger value="inventario">Inventario</TabsTrigger>}
           {puedeVerHistorial && <TabsTrigger value="historial">Historial</TabsTrigger>}
+          {puedeCorregirEstado && <TabsTrigger value="estado">Estado de rollos</TabsTrigger>}
         </TabsList>
         <TabsContent value="panel">
           <TabPanel />
@@ -76,6 +80,11 @@ export function RollosPage() {
         {puedeVerHistorial && (
           <TabsContent value="historial">
             <TabHistorial />
+          </TabsContent>
+        )}
+        {puedeCorregirEstado && (
+          <TabsContent value="estado">
+            <TabEstado />
           </TabsContent>
         )}
       </Tabs>

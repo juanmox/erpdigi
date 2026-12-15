@@ -11,10 +11,21 @@ import {
   Max,
   MaxLength,
   Min,
+  ValidateNested,
 } from 'class-validator';
 
 const recortado = ({ value }: { value: unknown }) =>
   typeof value === 'string' ? value.trim() || null : value;
+
+export class ReglaLineaDto {
+  @IsInt()
+  idEstilo!: number;
+
+  /** Sin deporte = el estilo de cualquier deporte. */
+  @IsOptional()
+  @IsInt()
+  idDeporte?: number | null;
+}
 
 export class EditarLineaPlantaDto {
   @IsOptional()
@@ -27,13 +38,13 @@ export class EditarLineaPlantaDto {
   @IsBoolean()
   activa?: boolean;
 
-  /** El conjunto completo de estilos que hace la línea. */
+  /** El conjunto completo de lo que hace la línea. */
   @IsOptional()
   @IsArray()
-  @ArrayMaxSize(200)
-  @Type(() => Number)
-  @IsInt({ each: true })
-  estilos?: number[];
+  @ArrayMaxSize(500)
+  @ValidateNested({ each: true })
+  @Type(() => ReglaLineaDto)
+  reglas?: ReglaLineaDto[];
 }
 
 export class CrearRackDto {

@@ -81,6 +81,9 @@ const PERMISOS_COSTEO = [
   // abrirlo después basta agregarlo a un rol desde /usuarios, sin tocar código.
   'costeo.rollo.historial',
   'costeo.rollo.marcar_consumido_fuera',
+  // Cambiar a mano En bodega / Agotado / Descartado, para corregir un desmontaje
+  // mal marcado. Mismo criterio: solo ADMIN y ADMIN_IT_COSTEO de fábrica.
+  'costeo.rollo.corregir_estado',
   // Exportar a Excel el informe de consumo de papel (montajes, rollos, tipos de
   // papel, impresoras, operarios y detalle). Mismo criterio que `historial`:
   // vive solo acá, así que lo reciben ADMIN y ADMIN_IT_COSTEO; para abrirlo a
@@ -869,6 +872,8 @@ const DESCRIPCIONES_PERMISOS: Record<string, string> = {
     'Informe COMPLETO de consumo de papel en Excel (montajes, rollos, operarios y detalle). Pensado para administradores',
   'costeo.rollo.exportar_consumos':
     'Reporte «Consumos» en Excel: yardas de papel por impresora, por día y detalle, sin costos',
+  'costeo.rollo.corregir_estado':
+    'Corregir el estado de un rollo (En bodega, Agotado o Descartado), por ejemplo si se desmontó con el estado equivocado',
   'costeo.rollo.marcar_consumido_fuera':
     'Sacar de circulación rollos que ya se gastaron fuera de este ERP (por ejemplo antes de arrancarlo), para que no se monten por error',
 

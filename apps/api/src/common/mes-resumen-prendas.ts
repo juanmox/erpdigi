@@ -38,6 +38,8 @@ export interface ResumenPrendas {
   piezas: number;
   /** Servicios de sublimación: no son prendas. */
   yardas: number;
+  /** Las tallas que aparecen, en el orden del catálogo. */
+  tallas: string[];
   estilos: (Grupo & {
     estilo: string;
     deportes: (Grupo & {
@@ -82,6 +84,7 @@ export function resumirPrendas(items: ItemEnEstacion[]): ResumenPrendas {
     Acumulado & { deportes: Map<string, Deporte> }
   >();
   const ordenes = new Set<string>();
+  const todo = acumulado();
   let piezas = 0;
   let yardas = 0;
 
@@ -121,6 +124,7 @@ export function resumirPrendas(items: ItemEnEstacion[]): ResumenPrendas {
         const v = a.tallas.get(t.talla) ?? { orden: t.orden, cantidad: 0 };
         v.cantidad += t.cantidad;
         a.tallas.set(t.talla, v);
+        todo.tallas.set(t.talla, v);
       }
     }
     const op = deporte.ordenes.get(item.claveOrden) ?? {
@@ -135,6 +139,7 @@ export function resumirPrendas(items: ItemEnEstacion[]): ResumenPrendas {
     ordenes: ordenes.size,
     piezas,
     yardas,
+    tallas: cerrar(todo).porTalla.map((t) => t.talla),
     estilos: [...estilos.keys()].sort(porNombre(SIN_ESTILO)).map((nombre) => {
       const e = estilos.get(nombre)!;
       return {

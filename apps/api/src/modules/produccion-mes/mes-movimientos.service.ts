@@ -436,15 +436,11 @@ export class MesMovimientosService {
         p.idLineaPlanta = p.pedida;
         continue;
       }
-      const a = asignarLinea(
-        p.idLineaPlanta,
-        p.linea.producto.idEstilo,
-        lineas,
-      );
+      const a = asignarLinea(p.idLineaPlanta, p.linea.producto, lineas);
       if (a.tipo === 'AUTOMATICA') p.idLineaPlanta = a.idLineaPlanta;
       else if (a.tipo === 'PREGUNTAR')
         faltan.push(
-          `${p.linea.codigoLine}: elegí la línea (${p.linea.producto.estilo?.nombre ?? 'sin estilo'})`,
+          `${p.linea.codigoLine}: elegí la línea (${[p.linea.producto.estilo?.nombre ?? 'sin estilo', p.linea.producto.deporte].filter(Boolean).join(' ')})`,
         );
     }
     if (faltan.length > 0)

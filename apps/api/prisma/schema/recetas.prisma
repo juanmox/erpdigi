@@ -137,6 +137,8 @@ model Deporte {
   idDeporte Int    @id @default(autoincrement()) @map("id_deporte")
   nombre    String @unique @db.VarChar(60)
 
+  lineasPlanta LineaPlantaEstilo[]
+
   @@map("deportes")
   @@schema("recetas")
 }

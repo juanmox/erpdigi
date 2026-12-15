@@ -351,13 +351,16 @@ días sobre el estimado inicial), más el piloto.
 | D-16 | Líneas de producción | Número fijo + estilos editables; las asigna Supermercado (elige si hay varias del mismo estilo); de Confección a Empaque |
 | D-17 | Resumen para repartir en líneas | Lo que hay en la estación (Confección por defecto) por estilo, deporte y talla; imprimible |
 | D-18 | ¿Qué pasa mientras ninguna línea tiene estilos? | Nada se pregunta ni se asigna: la planta arranca sin líneas hasta que se configuren |
-| D-19 | ¿Dónde se usan totes, racks y unipacks? | Totes en niveles de rack en Supermercado y Pre-confección; Unipack en Auditoría |
+| D-19 | ¿Dónde se usan totes, racks y unipacks? | Totes en Impresión, Corte (D-27), Supermercado y Pre-confección; Unipack en Auditoría |
 | D-20 | ¿Cómo se vacían? | Solos: el tote al ingresar a una estación sin totes; el unipack al ingresar a otra estación |
 | D-21 | ¿Qué hace leer un tote o un unipack? | Registra el ingreso (o la salida, según la acción elegida) de todo su contenido |
 | D-22 | ¿Qué marca grande lleva la hoja de ruta? | **Semana ISO e inicial del día** de la fecha del cliente más próxima (`28-V`; martes `M`, miércoles `MI`) |
 | D-23 | ¿Se imprime el color de la semana? | **Sin color** hasta que un administrador lo active (Configuración de planta → Hoja de ruta). Cinco colores que se repiten: azul cielo (semanas 1, 6…), verde, naranja, violeta, rosa |
 | D-24 | ¿Cómo se ven el tipo de orden y las rutas en la hoja? | El tipo (`STH`, `MTS`, `RUSH`) una sola vez, en rojo sobre amarillo; en la tabla `Ru-1` y debajo la secuencia de las rutas usadas |
 | D-25 | ¿Cómo se identifica una línea de la planta? | Con un QR `LN` + número (`LN5`). Al leerlo en Escanear la línea queda **activa** (como un tote) y lo que se lea después, donde toca línea (salida de Supermercado o ingreso a Confección, Despite o Empaque), se le asigna aunque la automática o la pregunta dijeran otra. Si el estilo no es de esa línea se registra igual y se avisa. Se suelta con "Soltar" o al cambiar de estación. Los carteles se imprimen en Configuración → Líneas |
+| D-26 | ¿Se puede limitar una línea por deporte? | Sí: cada estilo de una línea puede quedar para "todos los deportes" o solo para algunos. **Manda lo más específico**: si alguna línea declara el estilo y el deporte del producto, solo esas cuentan; si no, las que hacen el estilo de cualquier deporte. Si quedan dos o ninguna, Supermercado elige |
+| D-27 | ¿Hay totes en Impresión y Corte? | Sí (también se les pueden crear racks). Sigue D-20: un tote cargado en Impresión llega con su contenido a Corte, pero **se vacía solo al ingresar a una estación sin totes** (Transferencia, Láser, etc.) |
+| D-28 | ¿Se exporta el resumen de prendas? | Sí, a Excel: la matriz estilo × deporte × talla con totales, una tabla por talla y otra por OP, con los mismos filtros que la pantalla |
 
 ### Líneas, racks y contenedores (2026-12-10)
 - **Líneas**: tablas `linea_planta` y `linea_planta_estilo` (la migración siembra las líneas 1 a 20, sin
