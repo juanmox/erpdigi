@@ -14,6 +14,7 @@ import { avisarError, avisarExito } from '@/lib/avisos'
 import { normalizarCodigoCosteo } from '@/lib/codigos-costeo'
 import { cn } from '@/lib/utils'
 import { mesApi } from './api'
+import { BotonCamara } from './components/boton-camara'
 import { DialogoHojas } from './components/dialogo-hojas'
 import { InsigniaTipo } from './components/insignia-tipo'
 import { TarjetaSeguimiento } from './components/item-seguimiento'
@@ -148,13 +149,17 @@ export function SeguimientoOpPage() {
   const datos = consulta.data
   const estaciones = catalogos.data?.estaciones ?? []
 
-  function buscar(e: React.FormEvent) {
-    e.preventDefault()
-    if (!texto.trim()) return
-    const c = normalizarCodigoCosteo(texto, 'OP')
+  function consultar(valor: string) {
+    if (!valor.trim()) return
+    const c = normalizarCodigoCosteo(valor, 'OP')
     setTexto(c)
     if (c === codigo) void consulta.refetch()
     else setParams({ op: c })
+  }
+
+  function buscar(e: React.FormEvent) {
+    e.preventDefault()
+    consultar(texto)
   }
 
   async function actuar(accion: () => Promise<unknown>, exito: string) {
@@ -245,11 +250,15 @@ export function SeguimientoOpPage() {
         </div>
       </div>
 
-      <form onSubmit={buscar} className="flex gap-2">
+      <form onSubmit={buscar} className="flex flex-wrap gap-2">
         <Input value={texto} onChange={(e) => setTexto(e.target.value)} placeholder="OP: código, correlativo o lectura del QR" aria-label="Orden de producción" autoFocus className="h-10 max-w-sm font-mono" />
         <Button type="submit" className="h-10" disabled={!texto.trim()}>
           Buscar
         </Button>
+        <BotonCamara
+          onLeido={(leido) => consultar(leido.trim().toUpperCase())}
+          onFallo={(detalle) => avisarError(detalle)}
+        />
       </form>
 
       {consulta.isFetching && !datos && <p className="text-sm text-ink-muted">Buscando…</p>}
