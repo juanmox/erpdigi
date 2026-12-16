@@ -11,8 +11,9 @@ import { verificarRutasGateadas } from './common/verificar-rutas-gateadas';
 // `express.raw()` montado solo en estas rutas). Se registran antes que el `express.json()`
 // global (ver bootstrap más abajo) para que tengan prioridad sin importar el Content-Type.
 const RUTAS_IMPORT_EXCEL = [
-  '/erp/api/recetas/insumos/importar/preview',
-  '/erp/api/recetas/insumos/importar-altas/preview',
+  '/erp/api/inventario/insumos/importar/preview',
+  '/erp/api/inventario/insumos/importar-altas/preview',
+  '/erp/api/usuarios/importar/preview',
   '/erp/api/recetas/productos/importar-altas/preview',
   '/erp/api/recetas/desarrollos/importar/preview',
   '/erp/api/costeo/ordenes/importar/preview',

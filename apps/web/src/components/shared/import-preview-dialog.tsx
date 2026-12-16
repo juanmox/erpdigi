@@ -128,8 +128,8 @@ export function ImportPreviewDialog<F>({
             <DialogTitle>{titulo}</DialogTitle>
           </DialogHeader>
 
-          <div className="flex items-center gap-3 py-2">
-            <input ref={inputRef} type="file" accept=".xlsx" onChange={onFileChange} className="text-sm" />
+          <div className="flex min-w-0 flex-wrap items-center gap-3 py-2">
+            <input ref={inputRef} type="file" accept=".xlsx" onChange={onFileChange} className="max-w-full text-sm" />
             {onDescargarPlantilla && (
               <Button variant="link" size="sm" className="h-auto p-0 text-xs" onClick={() => onDescargarPlantilla()}>
                 Descargar plantilla

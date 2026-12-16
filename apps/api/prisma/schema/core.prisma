@@ -43,7 +43,7 @@ model Usuario {
   // uso funcional hoy (no hay recuperación de contraseña ni notificaciones
   // por correo) — solo un dato de referencia si algún día hace falta.
   username       String              @unique
-  email          String?             @unique
+  email          String?
   passwordHash   String              @map("password_hash")
   nombreCompleto String              @map("nombre_completo")
   activo         Boolean             @default(true)
@@ -60,6 +60,8 @@ model Usuario {
   refreshTokens  RefreshToken[]
   empresaRoles   UsuarioEmpresaRol[]
 
+  // El correo se puede repetir: no identifica a nadie (se entra con username).
+  @@index([email])
   @@map("usuarios")
   @@schema("core")
 }

@@ -98,7 +98,7 @@ Cosas que el usuario pidió o aprobó y dejó para después a propósito. Al ret
   (`PUT /api/v1/dataset/<id>/refresh`, para ver la columna `area` y la vista nueva `v_reposicion_defectos`) y pasar a mano los gráficos "por defecto"
   a `v_reposicion_defectos` (`construir-tableros` no toca tableros ya existentes). Mientras tanto los tableros existentes siguen funcionando.
 - **Receta por talla, escalado sugerido, precio preparado y papel desde la receta**: plan completo en
-  `C:\Users\PETER\.claude\plans\serene-popping-lemur.md` (4 fases desplegables por separado, con interruptor por empresa para la fuente del consumo
+  `docs/06-PLAN-RECETA-POR-TALLA.md` (4 fases desplegables por separado, con interruptor por empresa para la fuente del consumo
   de papel). Pensado para un fin de semana; no ejecutar sin pedirlo.
 
 ## MES — seguimiento de producción por OP (2026-12-04; Fases 0 y 1 y WIP desplegados el 2026-12-09)
@@ -1701,6 +1701,17 @@ recetas confidenciales. El catálogo de insumos salió de "Gestión de datos" y 
 - **Fuera de este cambio**: `recetas.catalogo.ver` sigue abriendo productos y desarrollos con sus costos (mismo problema,
   más grande; merece su propio plan); rollos de papel y Explosión de materiales también serían Inventario, pero hoy
   funcionan en Costeo.
+
+## Carga masiva de usuarios por plantilla (2026-12-16)
+Botón "Importar usuarios" en `/usuarios` (`plataforma.usuarios.administrar`; sin permisos ni seed nuevos).
+- `usuarios-import.service.ts` + `usuarios-import.reglas.ts` (reglas puras con spec, las mismas en preview y aplicar).
+  Una fila por usuario y empresa; roles por código separados por coma; contraseña inicial obligatoria.
+- A un usuario que ya existe **solo se le agregan roles** (nunca se toca nombre, e-mail ni contraseña, ni se quitan).
+- **El e-mail dejó de ser único** (migración `20261216120000_usuario_email_repetible` + rollback): varias personas
+  comparten correo. El login sigue siendo por `username`.
+- De paso: `RUTAS_IMPORT_EXCEL` (`main.ts`) seguía con las rutas viejas `recetas/insumos`, así que los imports de
+  precios y altas de insumos de **Inventario** no recibían el archivo desde el 2026-11-26. Corregido aquí.
+- **Al desplegar**: solo la migración de `core` (respaldo previo); nadie tiene que volver a entrar.
 
 ## Indexación con codebase-memory MCP
 **Este repo debe estar indexado con las herramientas de `codebase-memory-mcp` antes de explorar

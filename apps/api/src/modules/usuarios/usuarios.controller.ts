@@ -7,24 +7,62 @@ import {
   ParseIntPipe,
   Patch,
   Post,
+  Req,
+  Res,
 } from '@nestjs/common';
+import type { Request, Response } from 'express';
+import { EmpresaActual } from '../auth/decorators/empresa-actual.decorator';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { RequirePermissions } from '../auth/decorators/permissions.decorator';
 import type { JwtPayload } from '../auth/types/jwt-payload.type';
+import { AplicarImportarUsuariosDto } from './dto/aplicar-importar-usuarios.dto';
 import { AsignarRolDto } from './dto/asignar-rol.dto';
 import { CrearUsuarioDto } from './dto/crear-usuario.dto';
 import { EditarUsuarioDto } from './dto/editar-usuario.dto';
 import { EstablecerPasswordDto } from './dto/establecer-password.dto';
+import { UsuariosImportService } from './usuarios-import.service';
 import { UsuariosService } from './usuarios.service';
 
 @RequirePermissions('plataforma.usuarios.administrar')
 @Controller('usuarios')
 export class UsuariosController {
-  constructor(private readonly usuariosService: UsuariosService) {}
+  constructor(
+    private readonly usuariosService: UsuariosService,
+    private readonly importacion: UsuariosImportService,
+  ) {}
 
   @Get()
   listar() {
     return this.usuariosService.listar();
+  }
+
+  // Antes de @Get(':id'): si no, "plantilla-importar" caería en el parámetro.
+  @Get('plantilla-importar')
+  async plantillaImportar(@Res() res: Response) {
+    const buffer = await this.importacion.plantilla();
+    res.setHeader(
+      'Content-Type',
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    );
+    res.setHeader(
+      'Content-Disposition',
+      'attachment; filename="plantilla_usuarios.xlsx"',
+    );
+    res.send(buffer);
+  }
+
+  @Post('importar/preview')
+  previewImportar(@Req() req: Request, @EmpresaActual() idEmpresa: number) {
+    return this.importacion.preview(req.body as Buffer, idEmpresa);
+  }
+
+  @Post('importar/aplicar')
+  aplicarImportar(
+    @Body() dto: AplicarImportarUsuariosDto,
+    @EmpresaActual() idEmpresa: number,
+    @CurrentUser() usuario: JwtPayload,
+  ) {
+    return this.importacion.aplicar(dto.filas, idEmpresa, usuario.sub);
   }
 
   @Get(':id')

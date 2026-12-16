@@ -1,5 +1,5 @@
-import { apiFetch } from '@/lib/api'
-import type { EmpresaOpcion, RolOpcion, UsuarioAdmin } from './types'
+import { apiFetch, descargarArchivo } from '@/lib/api'
+import type { EmpresaOpcion, FilaImportUsuario, RolOpcion, UsuarioAdmin } from './types'
 
 export const usuariosApi = {
   listar: () => apiFetch<UsuarioAdmin[]>('/usuarios'),
@@ -26,4 +26,12 @@ export const usuariosApi = {
     apiFetch<UsuarioAdmin>(`/usuarios/${id}/roles/${idEmpresa}/${idRol}`, { method: 'DELETE' }),
   listarRoles: () => apiFetch<RolOpcion[]>('/roles'),
   listarEmpresas: () => apiFetch<EmpresaOpcion[]>('/empresas'),
+  plantillaImportar: () => descargarArchivo('/usuarios/plantilla-importar', 'plantilla_usuarios.xlsx'),
+  previewImportar: (archivo: File) =>
+    apiFetch<{ filas: FilaImportUsuario[] }>('/usuarios/importar/preview', { method: 'POST', body: archivo }),
+  aplicarImportar: (filas: FilaImportUsuario[]) =>
+    apiFetch<{ creados: number; rolesAsignados: number; sinCambios: number }>('/usuarios/importar/aplicar', {
+      method: 'POST',
+      body: JSON.stringify({ filas }),
+    }),
 }

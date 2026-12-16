@@ -1,5 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
+import { ImportPreviewDialog } from '@/components/shared/import-preview-dialog'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -7,6 +8,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { useAuth } from '@/features/auth/auth-context'
 import { ApiError } from '@/lib/api'
 import { usuariosApi } from './api'
+import { COLUMNAS_IMPORT_USUARIOS } from './columnas-import'
 import { ModalPassword } from './components/modal-password'
 import { ModalRoles } from './components/modal-roles'
 import { ModalUsuario } from './components/modal-usuario'
@@ -24,6 +26,7 @@ export function UsuariosPage() {
   const [usuarioEditando, setUsuarioEditando] = useState<UsuarioAdmin | null>(null)
   const [usuarioPassword, setUsuarioPassword] = useState<UsuarioAdmin | null>(null)
   const [usuarioRoles, setUsuarioRoles] = useState<UsuarioAdmin | null>(null)
+  const [importando, setImportando] = useState(false)
   const [mensaje, setMensaje] = useState<{ tipo: 'ok' | 'error'; texto: string } | null>(null)
 
   function invalidar() {
@@ -43,20 +46,25 @@ export function UsuariosPage() {
 
   return (
     <div className="mx-auto max-w-6xl space-y-4 p-4">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h1 className="text-xl font-semibold text-ink">Usuarios</h1>
           <p className="text-sm text-ink-muted">{usuarios?.length ?? 0} usuarios registrados</p>
         </div>
-        <Button
-          size="sm"
-          onClick={() => {
-            setUsuarioEditando(null)
-            setModalUsuarioAbierto(true)
-          }}
-        >
-          Nuevo usuario
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          <Button variant="outline" size="sm" onClick={() => setImportando(true)}>
+            Importar usuarios
+          </Button>
+          <Button
+            size="sm"
+            onClick={() => {
+              setUsuarioEditando(null)
+              setModalUsuarioAbierto(true)
+            }}
+          >
+            Nuevo usuario
+          </Button>
+        </div>
       </div>
 
       {mensaje && (
@@ -140,6 +148,22 @@ export function UsuariosPage() {
           </TableBody>
         </Table>
       </div>
+
+      <ImportPreviewDialog
+        open={importando}
+        onOpenChange={setImportando}
+        titulo="Importar usuarios"
+        columnas={COLUMNAS_IMPORT_USUARIOS}
+        getKey={(f) => f.fila}
+        getError={(f) => f.error}
+        onArchivoElegido={async (archivo) => (await usuariosApi.previewImportar(archivo)).filas}
+        onDescargarPlantilla={() => usuariosApi.plantillaImportar()}
+        onAplicar={async (filas) => {
+          const r = await usuariosApi.aplicarImportar(filas)
+          invalidar()
+          return `${r.creados} usuario(s) creado(s), ${r.rolesAsignados} rol(es) asignado(s), ${r.sinCambios} fila(s) sin cambios.`
+        }}
+      />
 
       <ModalUsuario
         usuario={usuarioEditando}

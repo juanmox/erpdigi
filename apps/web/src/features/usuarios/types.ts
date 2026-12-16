@@ -33,3 +33,18 @@ export interface RolOpcion {
   codigo: string
   nombre: string
 }
+
+export interface FilaImportUsuario {
+  fila: number
+  username: string
+  nombreCompleto: string
+  email: string
+  password: string
+  empresaCodigo: string
+  empresaNombre: string
+  roles: string[]
+  rolesNuevos: { idRol: number; codigo: string }[]
+  estado: 'NUEVO' | 'AGREGA_ROLES' | 'SIN_CAMBIOS' | 'ERROR'
+  avisos: string[]
+  error: string | null
+}

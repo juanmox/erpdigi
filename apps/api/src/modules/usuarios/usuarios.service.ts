@@ -14,7 +14,7 @@ import { EstablecerPasswordDto } from './dto/establecer-password.dto';
 
 const PERMISO_ADMINISTRAR_USUARIOS = 'plataforma.usuarios.administrar';
 
-const RONDAS_BCRYPT = 12;
+export const RONDAS_BCRYPT = 12;
 
 @Injectable()
 export class UsuariosService {
@@ -74,14 +74,6 @@ export class UsuariosService {
         'Ya existe un usuario con ese nombre de usuario',
       );
 
-    if (dto.email) {
-      const existenteEmail = await this.prisma.usuario.findUnique({
-        where: { email: dto.email },
-      });
-      if (existenteEmail)
-        throw new ConflictException('Ya existe un usuario con ese email');
-    }
-
     const passwordHash = await bcrypt.hash(dto.password, RONDAS_BCRYPT);
     const usuario = await this.prisma.usuario.create({
       data: {
@@ -121,14 +113,6 @@ export class UsuariosService {
         throw new ConflictException(
           'Ya existe un usuario con ese nombre de usuario',
         );
-    }
-
-    if (dto.email) {
-      const existente = await this.prisma.usuario.findUnique({
-        where: { email: dto.email },
-      });
-      if (existente && existente.idUsuario !== idUsuario)
-        throw new ConflictException('Ya existe un usuario con ese email');
     }
 
     const usuario = await this.prisma.usuario.update({
