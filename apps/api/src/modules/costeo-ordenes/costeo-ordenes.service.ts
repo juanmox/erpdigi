@@ -654,6 +654,12 @@ export class CosteoOrdenesService {
       idx[c] == null ? '' : textoCelda(row.getCell(idx[c]).value).trim();
     const fecha = (row: ExcelJS.Row, c: ClaveColumna) =>
       idx[c] == null ? null : fechaCelda(row.getCell(idx[c]).value);
+    // Una celda de fecha con algo escrito que no se pudo leer como fecha: tiene
+    // que verse como error de la fila, no guardarse vacía ni como un año absurdo.
+    const fechaIlegible = (row: ExcelJS.Row, c: ClaveColumna) =>
+      idx[c] != null &&
+      textoCelda(row.getCell(idx[c]).value).trim() !== '' &&
+      fechaCelda(row.getCell(idx[c]).value) === null;
 
     const crudo: {
       fila: number;
@@ -676,6 +682,7 @@ export class CosteoOrdenesService {
       tallas: FilaTallaCantidad[];
       /** Columnas que el import no reconoce y que esta fila usó con cantidad. */
       tallasIgnoradas: string[];
+      fechasIlegibles: string[];
     }[] = [];
 
     ws.eachRow((row, rowNumber) => {
@@ -703,6 +710,18 @@ export class CosteoOrdenesService {
           tallasIgnoradas.push(`${nombre} (${n})`);
       }
 
+      const fechasIlegibles = (
+        [
+          ['fechaRecibidoOp', 'Fecha recibido'],
+          ['fechaCompromisoOp', 'Fecha compromiso'],
+          ['fechaData', 'Fecha data'],
+          ['fechaCliente', 'Fecha cliente'],
+          ['fechaEntregar', 'Fecha entregar'],
+        ] as [ClaveColumna, string][]
+      )
+        .filter(([c]) => fechaIlegible(row, c))
+        .map(([, nombre]) => nombre);
+
       crudo.push({
         fila: rowNumber,
         // Sin la columna, la orden simplemente no lleva papel en blanco: es el
@@ -727,6 +746,7 @@ export class CosteoOrdenesService {
         ruta: texto(row, 'ruta'),
         tallas,
         tallasIgnoradas,
+        fechasIlegibles,
       });
     });
 
@@ -863,6 +883,8 @@ export class CosteoOrdenesService {
         error = `Desarrollo "${r.desarrollo}" no coincide con el desarrollo ya registrado para "${r.producto}" ("${desarrolloPorIdProducto.get(idProducto)}")`;
       else if (r.impresora && idImpresora === null)
         error = `Impresora "${r.impresora}" no reconocida`;
+      else if (r.fechasIlegibles.length > 0)
+        error = `${r.fechasIlegibles.join(', ')}: no se pudo leer como fecha (usá el formato dd/mm/aaaa)`;
       // Va ANTES del chequeo de totalPiezas a propósito: una fila cuya única
       // cantidad esté en una columna desconocida daría "Sin cantidad en
       // ninguna talla reconocida", que manda a buscar el problema donde no

@@ -92,6 +92,18 @@ type BultoConLinea = Prisma.BultoGetPayload<{ include: typeof INCLUDE_BULTO }>;
  */
 const ESTADOS_EN_PLANTA = ['EN_PROCESO', 'TERMINADO'];
 
+/**
+ * "aaaa-mm-dd" de una fecha del cliente, o null si falta o es inválida. Una
+ * fecha corrupta (año 46393, de un número de Excel mal leído) no puede tumbar
+ * toda la pantalla: sería un 500 por un solo ítem (2026-12-17).
+ */
+function diaDeFecha(fecha: Date | null | undefined): string | null {
+  if (!fecha || Number.isNaN(fecha.getTime())) return null;
+  const anio = fecha.getUTCFullYear();
+  if (anio < 1990 || anio > 2100) return null;
+  return fecha.toISOString().slice(0, 10);
+}
+
 /** La siguiente estación según la ruta del ítem. */
 function destinoDe(
   b: BultoConLinea,
@@ -240,7 +252,7 @@ export class MesEstacionesService {
         acum.set(b.idEstacion!, a);
       }
       const urgente = b.linea.tipoOrden.codigo === 'RUSH';
-      const fecha = b.linea.fechaCliente?.toISOString().slice(0, 10);
+      const fecha = diaDeFecha(b.linea.fechaCliente);
       const vencido = !!fecha && fecha < hoy;
       const semaforo = semaforoWip(
         horasEntre(b.desde, ahora),
@@ -666,7 +678,7 @@ export class MesEstacionesService {
       bultos: filas.map((b) => {
         const contenedor = contenedorDe(b);
         const q = this.cantidadDe(b);
-        const fecha = b.linea.fechaCliente?.toISOString().slice(0, 10) ?? null;
+        const fecha = diaDeFecha(b.linea.fechaCliente);
         const horas = horasEntre(b.desde, ahora);
         const limiteHoras = limites.get(b.idEstacion!)!;
         return {
