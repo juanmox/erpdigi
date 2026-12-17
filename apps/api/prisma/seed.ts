@@ -130,6 +130,10 @@ const PERMISOS_COSTEO = [
   // reciben avisos) y el rol aditivo REPOSICION_ASIGNA_IMPRESORA, que se asigna por persona
   // desde /usuarios (Edson y quien los administradores elijan).
   'costeo.reposicion.asignar_impresora',
+  // Corregir el consumo de una reposición que está en validación SIN devolverla (2026-12-16).
+  // Lo traen los roles REPOSICION_AUDITORIA y REPOSICION_ADMINISTRACION; ADMIN y ADMIN_IT_COSTEO
+  // lo reciben por estar acá. Pide motivo y deja rastro; no genera avisos ni cola propia.
+  'costeo.reposicion.corregir_consumo',
   // Mantenimiento del catálogo de piezas de una prenda (cuello, manga…) que se
   // elige en Reposiciones. Lo reciben ADMIN, ADMIN_IT_COSTEO y los roles que
   // listan el permiso abajo; asignable a otro rol desde /roles.
@@ -325,6 +329,10 @@ const ROLES_GRANULARES_COSTEO: Array<[codigo: string, nombre: string, permisos: 
       // (Gaby y Marjorie). Para darle esto a otra persona sin hacerla auditora, ver el
       // rol REPOSICION_IMPRESION.
       'costeo.reposicion.imprimir_requisicion',
+      // Si el consumo viene mal lo corrige ella misma en vez de devolver la reposición
+      // y empezar de cero (2026-12-16). `rollo.ver` es la lista de impresoras del diálogo.
+      'costeo.reposicion.corregir_consumo',
+      'costeo.rollo.ver',
     ],
   ],
   // Solo el privilegio de imprimir requisiciones, para asignárselo a cualquier
@@ -337,7 +345,14 @@ const ROLES_GRANULARES_COSTEO: Array<[codigo: string, nombre: string, permisos: 
   [
     'REPOSICION_ADMINISTRACION',
     'Reposiciones — Administración (paso 5)',
-    ['costeo.reposicion.ver', 'costeo.reposicion.validar_administracion'],
+    [
+      'costeo.reposicion.ver',
+      'costeo.reposicion.validar_administracion',
+      // Corrige el consumo sin devolver la reposición (2026-12-16). `rollo.ver` es la lista
+      // de impresoras del diálogo de corrección.
+      'costeo.reposicion.corregir_consumo',
+      'costeo.rollo.ver',
+    ],
   ],
   // Pasos 8 y 9: bodega deja lista la requisición (y avisa) y marca la entrega. Rol aparte
   // (y no dentro de BODEGUERO) porque en producción BODEGUERO fue personalizado desde
@@ -912,6 +927,8 @@ const DESCRIPCIONES_PERMISOS: Record<string, string> = {
     'Configurar el flujo de reposiciones: modo transitorio sin validaciones, horarios de corte y minutos del semáforo',
   'costeo.reposicion.asignar_impresora':
     'Asignar (o corregir) la impresora, la tela y las yardas de papel y tela de cada defecto de las reposiciones: es del equipo de impresión. Recibe el aviso de cada reposición nueva. El papel sale del rollo cuando están autorización y consumos; si la reposición ya estaba autorizada, descuenta al asignar',
+  'costeo.reposicion.corregir_consumo':
+    'Corregir la impresora, la tela y las yardas de una reposición que está en validación, sin devolverla a quien la creó. Pide el motivo y queda en la línea de tiempo. Solo mientras el papel no haya salido del rollo',
   'costeo.pieza.administrar':
     'Agregar, renombrar y retirar piezas del catálogo (cuello, manga, frontal…) que se eligen al registrar una reposición',
 

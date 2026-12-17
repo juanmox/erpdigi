@@ -44,7 +44,14 @@ function ResumenFallas({ fallidas }: { fallidas: FallaLote[] }) {
   )
 }
 
-export function TabPorValidar({ onVer }: { onVer: (f: FilaSeguimiento) => void }) {
+export function TabPorValidar({
+  onVer,
+  acciones,
+}: {
+  onVer: (f: FilaSeguimiento) => void
+  /** Botones extra por fila (hoy: "Corregir consumo" de Auditoría y Administración). */
+  acciones?: (f: FilaSeguimiento) => React.ReactNode
+}) {
   const qc = useQueryClient()
   const marca = useMarcaEmpresa()
   const { tienePermiso, usuario } = useAuth()
@@ -348,7 +355,14 @@ export function TabPorValidar({ onVer }: { onVer: (f: FilaSeguimiento) => void }
       {filas.length === 0 ? (
         <p className="rounded-md border p-6 text-center text-sm text-ink-faint">No hay nada pendiente en esta cola.</p>
       ) : (
-        <TablaSeguimiento filas={filas} seleccion={seleccion} onAlternar={alternar} onVer={onVer} bloqueo={motivoBloqueo} />
+        <TablaSeguimiento
+          filas={filas}
+          seleccion={seleccion}
+          onAlternar={alternar}
+          onVer={onVer}
+          acciones={acciones}
+          bloqueo={motivoBloqueo}
+        />
       )}
       {data && data.total > filas.length && (
         <p className="text-xs text-ink-faint">Se muestran las {filas.length} más antiguas de {data.total}.</p>

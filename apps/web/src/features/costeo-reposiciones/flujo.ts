@@ -20,6 +20,8 @@ export const NOMBRE_PASO: Record<number, string> = {
 
 /** Quién puede asignar (o reasignar) la impresora de una reposición. */
 export const PERMISO_ASIGNAR_IMPRESORA = 'costeo.reposicion.asignar_impresora'
+/** Quién corrige el consumo de una reposición en validación sin devolverla. */
+export const PERMISO_CORREGIR_CONSUMO = 'costeo.reposicion.corregir_consumo'
 
 export const PASOS_VALIDACION = [2, 3, 4, 5, 6]
 /** Cantidad de pasos del flujo; `pasoEnCurso` devuelve más que esto cuando terminó. */

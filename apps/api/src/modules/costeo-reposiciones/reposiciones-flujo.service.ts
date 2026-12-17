@@ -33,6 +33,9 @@ import {
   PASO_ENTREGA,
   PASO_IMPRESION,
   PASO_PREPARACION,
+  pasoActual,
+  PERMISO_ASIGNAR_IMPRESORA,
+  PERMISO_CORREGIR_CONSUMO,
   PERMISO_SIN_VALIDACION,
   permisoDelPaso,
 } from './flujo';
@@ -689,9 +692,21 @@ export class ReposicionesFlujoService {
    */
   async asignarConsumoLote(
     dto: AsignarConsumoDto,
-    usuario: { sub: number },
+    usuario: { sub: number; permisos: string[] },
     idEmpresa: number,
   ) {
+    const puedeAsignar = usuario.permisos.includes(PERMISO_ASIGNAR_IMPRESORA);
+    const puedeCorregir = usuario.permisos.includes(PERMISO_CORREGIR_CONSUMO);
+    if (!puedeAsignar && !puedeCorregir)
+      throw new ForbiddenException(
+        'No tenés permiso para asignar ni corregir consumos.',
+      );
+    // CORRECCIÓN (Auditoría y Administración): con motivo, solo sobre lo que ya tiene consumo
+    // y sigue en validación. Sin permiso de asignar el motivo es obligatorio.
+    const motivo = dto.motivo?.trim() || null;
+    if (!puedeAsignar && !motivo)
+      throw new BadRequestException('Escribí el motivo de la corrección.');
+    const correccion = puedeCorregir ? motivo : null;
     const usuarioNombre = await nombreParaHistorial(this.prisma, usuario.sub);
     // Si una reposición viene dos veces, vale la última.
     const porId = new Map(dto.items.map((i) => [i.idReposicion, i.defectos]));
@@ -712,6 +727,7 @@ export class ReposicionesFlujoService {
               usuario.sub,
               usuarioNombre,
               idEmpresa,
+              correccion,
             ),
           { timeout: 20_000 },
         );
@@ -733,11 +749,85 @@ export class ReposicionesFlujoService {
         entidad: 'costeo.reposicion',
         idEntidad: hechas.join(','),
         accion: 'UPDATE',
-        datosNuevos: { consumoAsignado: hechas.length },
+        datosNuevos: correccion
+          ? { consumoCorregido: hechas.length, motivo: correccion }
+          : { consumoAsignado: hechas.length },
       });
     if (espejables.length > 0) void this.espejar(espejables, idEmpresa);
 
     return { hechas: hechas.length, idsHechas: hechas, fallidas };
+  }
+
+  /**
+   * Valida el consumo de uno o varios defectos contra los catálogos (impresora activa,
+   * tela activa de la categoría Telas, impresora obligatoria si gastó papel) y lo deja
+   * normalizado. No escribe nada. `consumos[i]` es el defecto i del formulario o de la
+   * reposición: los mensajes lo nombran como "Defecto i+1".
+   *
+   * Lo comparten la asignación de impresión, el registro sin validaciones y la
+   * corrección de quien creó la reposición, para que las tres exijan exactamente lo mismo.
+   */
+  async resolverConsumos(
+    tx: TxCliente,
+    consumos: {
+      idImpresora?: number | null;
+      idInsumoTela: number;
+      yardasPapel: number;
+      yardasTela: number;
+    }[],
+    /** Número de defecto (1, 2…) de cada entrada para los mensajes; por defecto, su posición. */
+    numeros: number[] = consumos.map((_, i) => i + 1),
+  ): Promise<
+    {
+      idImpresora: number | null;
+      idInsumoTela: number;
+      yardasPapel: number;
+      yardasTela: number;
+      codigoImpresora: string | undefined;
+      codigoTela: string;
+    }[]
+  > {
+    const [impresoras, telas] = await Promise.all([
+      tx.impresora.findMany({
+        where: {
+          idImpresora: { in: consumos.flatMap((c) => c.idImpresora ?? []) },
+          activo: true,
+        },
+        select: { idImpresora: true, codigo: true },
+      }),
+      tx.insumo.findMany({
+        where: {
+          idInsumo: { in: consumos.map((c) => c.idInsumoTela) },
+          activo: true,
+          categoria: { nombre: 'Telas' },
+        },
+        select: { idInsumo: true, codigo: true },
+      }),
+    ]);
+    return consumos.map((c, i) => {
+      const yardasPapel = redondear4(c.yardasPapel);
+      const impresora = impresoras.find((x) => x.idImpresora === c.idImpresora);
+      const tela = telas.find((x) => x.idInsumo === c.idInsumoTela);
+      const n = numeros[i];
+      if (c.idImpresora != null && !impresora)
+        throw new ConflictException(
+          `Defecto ${n}: esa impresora no existe o está retirada.`,
+        );
+      if (yardasPapel > 0 && !impresora)
+        throw new ConflictException(`Defecto ${n}: falta la impresora.`);
+      if (!tela)
+        throw new ConflictException(
+          `Defecto ${n}: la tela no existe, está retirada o no es de la categoría Telas.`,
+        );
+      return {
+        idImpresora: impresora?.idImpresora ?? null,
+        idInsumoTela: tela.idInsumo,
+        yardasPapel,
+        yardasTela: redondear4(c.yardasTela),
+        codigoImpresora: impresora?.codigo,
+        codigoTela: tela.codigo,
+      };
+    });
   }
 
   /**
@@ -774,45 +864,19 @@ export class ReposicionesFlujoService {
         'Los defectos no coinciden con los de la reposición: recargá y volvé a intentar.',
       );
 
-    const [impresoras, telas] = await Promise.all([
-      tx.impresora.findMany({
-        where: {
-          idImpresora: { in: consumos.flatMap((c) => c.idImpresora ?? []) },
-          activo: true,
-        },
-        select: { idImpresora: true, codigo: true },
-      }),
-      tx.insumo.findMany({
-        where: {
-          idInsumo: { in: consumos.map((c) => c.idInsumoTela) },
-          activo: true,
-          categoria: { nombre: 'Telas' },
-        },
-        select: { idInsumo: true, codigo: true },
-      }),
-    ]);
+    const resueltos = await this.resolverConsumos(
+      tx,
+      defectos.map((d) => porDefecto.get(d.idReposicionDefecto)!),
+    );
 
     const nuevos = defectos.map((d, i) => {
-      const c = porDefecto.get(d.idReposicionDefecto)!;
-      const yardasPapel = redondear4(c.yardasPapel);
-      const impresora = impresoras.find((x) => x.idImpresora === c.idImpresora);
-      const tela = telas.find((x) => x.idInsumo === c.idInsumoTela);
-      if (c.idImpresora != null && !impresora)
-        throw new ConflictException(
-          `Defecto ${i + 1}: esa impresora no existe o está retirada.`,
-        );
-      if (yardasPapel > 0 && !impresora)
-        throw new ConflictException(`Defecto ${i + 1}: falta la impresora.`);
-      if (!tela)
-        throw new ConflictException(
-          `Defecto ${i + 1}: la tela no existe, está retirada o no es de la categoría Telas.`,
-        );
+      const r = resueltos[i];
       return {
         idReposicionDefecto: d.idReposicionDefecto,
-        idImpresora: impresora?.idImpresora ?? null,
-        idInsumoTela: tela.idInsumo,
-        yardasPapel,
-        yardasTela: redondear4(c.yardasTela),
+        idImpresora: r.idImpresora,
+        idInsumoTela: r.idInsumoTela,
+        yardasPapel: r.yardasPapel,
+        yardasTela: r.yardasTela,
         antes: textoConsumo(
           d.impresora?.codigo,
           d.insumoTela?.codigo,
@@ -820,10 +884,10 @@ export class ReposicionesFlujoService {
           Number(d.yardasTela),
         ),
         despues: textoConsumo(
-          impresora?.codigo,
-          tela.codigo,
-          yardasPapel,
-          redondear4(c.yardasTela),
+          r.codigoImpresora,
+          r.codigoTela,
+          r.yardasPapel,
+          r.yardasTela,
         ),
       };
     });
@@ -860,6 +924,8 @@ export class ReposicionesFlujoService {
     idUsuario: number,
     usuarioNombre: string,
     idEmpresa: number,
+    /** Motivo de una CORRECCIÓN (Auditoría/Administración); null = asignación de impresión. */
+    correccion: string | null = null,
   ): Promise<boolean> {
     const r = await this.bloquear(tx, id, idEmpresa);
     if (r.anuladoEn) throw new ConflictException('La reposición está anulada.');
@@ -872,6 +938,20 @@ export class ReposicionesFlujoService {
       throw new ConflictException(
         'El papel de esta reposición ya salió del rollo: para cambiar el consumo hay que anularla y registrarla de nuevo.',
       );
+    if (correccion != null) {
+      // Corregir NO es asignar: solo vale sobre lo que ya tiene consumo y sigue esperando
+      // validación. Una devuelta la corrige quien la creó; una sin consumo, impresión.
+      if (r.estado !== 'EN_VALIDACION')
+        throw new ConflictException(
+          r.estado === 'DEVUELTA'
+            ? 'Está devuelta: el consumo lo corrige quien la creó, al corregirla.'
+            : 'Solo se corrige el consumo de una reposición que está esperando validación.',
+        );
+      if (!consumoAsignado(r))
+        throw new ConflictException(
+          'Todavía no tiene consumos: los asigna el equipo de impresión.',
+        );
+    }
 
     const { cabecera, cambios } = await this.escribirConsumos(tx, id, consumos);
 
@@ -903,6 +983,32 @@ export class ReposicionesFlujoService {
         antes: 'Pendiente de descontar',
         despues: `Descontado del rollo ${d.nrollo}${d.alRegistrar ? ' (el montado cuando se registró)' : ''}`,
       });
+    }
+    if (correccion != null) {
+      // Una corrección que no cambia nada no se registra: sería ruido en la línea de tiempo.
+      const reales = cambios.filter((c) => c.antes !== c.despues);
+      if (reales.length === 0)
+        throw new ConflictException(
+          'No cambió ningún valor: el consumo es el mismo que ya tenía.',
+        );
+      await tx.reposicion.update({ where: { idReposicion: id }, data: datos });
+      // Se queda en el mismo paso: las validaciones ya hechas siguen valiendo y quien
+      // corrige no devuelve nada ni empieza de cero. El rastro es el evento y su motivo.
+      await crearEventosReposicion(tx, [
+        {
+          idEmpresa,
+          idReposicion: id,
+          accion: 'EDITAR',
+          paso: pasoActual(r.estado, r.pasoPendiente),
+          desde: ahora,
+          ahora,
+          motivo: `Consumo corregido: ${correccion}`,
+          cambios: reales,
+          idUsuario,
+          usuarioNombre,
+        },
+      ]);
+      return false;
     }
     await tx.reposicion.update({ where: { idReposicion: id }, data: datos });
     await crearEventosReposicion(tx, [

@@ -39,6 +39,8 @@ export function SeguimientoReposicionesPage() {
   const [editar, setEditar] = useState<FilaSeguimiento | null>(null)
   // La reposición que se está pasando de "con validaciones" a "sin validaciones".
   const [sinValidar, setSinValidar] = useState<FilaSeguimiento | null>(null)
+  // La reposición cuyo consumo corrige Auditoría o Administración sin devolverla.
+  const [corrigiendoConsumo, setCorrigiendoConsumo] = useState<FilaSeguimiento | null>(null)
   // La requisición cuyo talonario se está anotando o corrigiendo.
   const [talonarioDe, setTalonarioDe] = useState<ItemTalonario | null>(null)
   const [guardandoTalonario, setGuardandoTalonario] = useState(false)
@@ -46,7 +48,7 @@ export function SeguimientoReposicionesPage() {
   const { data: panelRollos } = useQuery({
     queryKey: ['costeo-rollos', 'panel'],
     queryFn: () => costeoRollosApi.panel(),
-    enabled: !!sinValidar && tienePermiso('costeo.rollo.ver'),
+    enabled: (!!sinValidar || !!corrigiendoConsumo) && tienePermiso('costeo.rollo.ver'),
   })
 
   const validaAlgo =
@@ -105,8 +107,17 @@ export function SeguimientoReposicionesPage() {
     }
   }
 
+  // Se ofrece también dentro de la cola "Por validar": ahí es donde quien audita ve el consumo mal.
+  const accionCorregirConsumo = (f: FilaSeguimiento) =>
+    f.acciones.corregirConsumo ? (
+      <Button size="sm" variant="outline" onClick={() => setCorrigiendoConsumo(f)}>
+        Corregir consumo
+      </Button>
+    ) : null
+
   const acciones = (f: FilaSeguimiento) => (
     <>
+      {accionCorregirConsumo(f)}
       {f.acciones.autorizarDirecto && (
         <Button size="sm" variant="outline" onClick={() => autorizarSinValidacion(f)}>
           Autorizar sin validación
@@ -178,7 +189,7 @@ export function SeguimientoReposicionesPage() {
         </TabsContent>
         {validaAlgo && (
           <TabsContent value="por-validar" className="mt-3">
-            <TabPorValidar onVer={setDetalle} />
+            <TabPorValidar onVer={setDetalle} acciones={accionCorregirConsumo} />
           </TabsContent>
         )}
         {veMetricas && (
@@ -201,6 +212,14 @@ export function SeguimientoReposicionesPage() {
       <ModalEditarDatos fila={editar} onCerrar={() => setEditar(null)} onGuardada={() => qc.invalidateQueries({ queryKey: ['costeo-reposiciones'] })} />
       {sinValidar && (
         <DialogoConsumo filas={[sinValidar]} panelRollos={panelRollos} modo="sinValidacion" onCerrar={() => setSinValidar(null)} />
+      )}
+      {corrigiendoConsumo && (
+        <DialogoConsumo
+          filas={[corrigiendoConsumo]}
+          panelRollos={panelRollos}
+          modo="corregirConsumo"
+          onCerrar={() => setCorrigiendoConsumo(null)}
+        />
       )}
       <ModalAnular
         // El modal solo usa el id y el código.

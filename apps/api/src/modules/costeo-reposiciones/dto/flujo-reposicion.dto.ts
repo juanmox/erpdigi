@@ -218,6 +218,17 @@ export class AsignarConsumoDto {
   @ValidateNested({ each: true })
   @Type(() => AsignacionConsumoDto)
   items!: AsignacionConsumoDto[];
+
+  /**
+   * Con motivo, la operación es una CORRECCIÓN de consumo (Auditoría y Administración,
+   * `costeo.reposicion.corregir_consumo`): solo sobre lo que ya tiene consumo y sigue en
+   * validación, sin devolverlo. Quien no tiene `asignar_impresora` está obligado a ponerlo.
+   */
+  @IsOptional()
+  @IsString()
+  @MinLength(3)
+  @MaxLength(1000)
+  motivo?: string;
 }
 
 /**

@@ -926,11 +926,6 @@ export class CosteoReposicionesService {
         'Solo se corrige una reposición devuelta, o una que todavía nadie validó.',
       );
 
-    // Una corrección siempre vuelve al flujo, y ahí el consumo lo asigna impresión.
-    if (dto.defectos.some(tieneConsumo))
-      throw new BadRequestException(
-        'Al corregir no se mandan consumos: los asigna el equipo de impresión.',
-      );
     const area = await this.resolverArea(dto.idArea, idEmpresa);
     const v = await this.validarDatos(dto, actual.idOrdenProduccion);
     const usuarioNombre = await nombreParaHistorial(
@@ -938,10 +933,57 @@ export class CosteoReposicionesService {
       idUsuarioActor,
     );
 
-    // El consumo asignado sobrevive a la corrección SOLO en los defectos que no cambiaron
-    // (mismo defecto y departamento en la misma posición). Si todos sobreviven, la
-    // asignación sigue valiendo; si no, impresión tiene que revisarla.
-    const consumos = v.defectos.map((d, i) => {
+    // El CONSUMO (impresora, tela y yardas) también lo corrige quien corrige la reposición:
+    // si la devolvieron por un consumo mal puesto, es justo lo que tiene que poder cambiar.
+    // Un defecto que trae consumo lo trae COMPLETO; el que no lo trae conserva el de antes
+    // solo si no cambió (abajo). Las validaciones son las mismas que usa impresión.
+    if (v.tipo === 'MATERIALES' && dto.defectos.some(tieneConsumo))
+      throw new BadRequestException(
+        'Una reposición de materiales no lleva papel ni tela.',
+      );
+    const indicesConConsumo = dto.defectos.flatMap((d, i) =>
+      tieneConsumo(d) ? [i] : [],
+    );
+    for (const i of indicesConConsumo) {
+      const d = dto.defectos[i];
+      const falta = [
+        d.idInsumoTela == null && 'la tela',
+        d.yardasPapel == null && 'las yardas de papel',
+        d.yardasTela == null && 'las yardas de tela',
+      ].filter((x): x is string => !!x);
+      if (falta.length > 0)
+        throw new BadRequestException(
+          `Defecto ${i + 1}: falta ${falta.join(', ')}.`,
+        );
+    }
+    const resueltos = await this.flujo.resolverConsumos(
+      this.prisma,
+      indicesConConsumo.map((i) => ({
+        idImpresora: dto.defectos[i].idImpresora,
+        idInsumoTela: dto.defectos[i].idInsumoTela!,
+        yardasPapel: dto.defectos[i].yardasPapel!,
+        yardasTela: dto.defectos[i].yardasTela!,
+      })),
+      indicesConConsumo.map((i) => i + 1),
+    );
+    const explicitos = new Map<number, ConsumoDeDefecto>(
+      indicesConConsumo.map((i, k) => [
+        i,
+        {
+          idInsumoTela: resueltos[k].idInsumoTela,
+          idImpresora: resueltos[k].idImpresora,
+          yardasPapel: resueltos[k].yardasPapel,
+          yardasTela: resueltos[k].yardasTela,
+        },
+      ]),
+    );
+
+    // Sin lo que mande el formulario, el consumo asignado sobrevive SOLO en los defectos que
+    // no cambiaron (mismo defecto y departamento en la misma posición). Si todos sobreviven,
+    // la asignación sigue valiendo; si no, impresión tiene que revisarla.
+    const consumos = v.defectos.map((d, i): ConsumoDeDefecto | null => {
+      const explicito = explicitos.get(i);
+      if (explicito) return explicito;
       const antes = actual.defectos[i];
       return v.tipo !== 'MATERIALES' &&
         antes?.insumoTela &&
@@ -956,21 +998,53 @@ export class CosteoReposicionesService {
         : null;
     });
     const completos = consumos.filter((c) => c !== null);
+    const todosCompletos =
+      v.defectos.length > 0 && completos.length === v.defectos.length;
+    if (
+      todosCompletos &&
+      explicitos.size > 0 &&
+      cabeceraDeConsumo(completos).yardasPapel <= 0
+    )
+      throw new BadRequestException(
+        'Faltan las yardas de papel: al menos un defecto tiene que haber gastado.',
+      );
+    // ¿Lo que mandó el formulario es lo mismo que ya estaba asignado? Entonces no se
+    // vuelve a firmar la asignación (queda quien la hizo, no quien corrigió).
+    const mismoQueAntes = (i: number, c: ConsumoDeDefecto) => {
+      const a = actual.defectos[i];
+      return (
+        !!a &&
+        a.idInsumoTela === c.idInsumoTela &&
+        a.idImpresora === c.idImpresora &&
+        Number(a.yardasPapel) === c.yardasPapel &&
+        Number(a.yardasTela) === c.yardasTela
+      );
+    };
     const sigueAsignado =
       consumoAsignado(actual) &&
-      completos.length === v.defectos.length &&
-      v.defectos.length === actual.defectos.length;
+      todosCompletos &&
+      v.defectos.length === actual.defectos.length &&
+      [...explicitos].every(([i, c]) => mismoQueAntes(i, c));
+    const asignadoPorQuienCorrige =
+      todosCompletos && explicitos.size > 0 && !sigueAsignado;
+    const instante = new Date();
     // Las yardas de la cabecera son siempre la suma de sus defectos, también a medias;
-    // la impresora y la tela quedan vacías hasta que impresión confirme todo.
+    // la impresora y la tela quedan vacías hasta que el consumo esté completo.
     const consumoCabecera = sigueAsignado
       ? cabeceraDeConsumo(completos)
-      : {
-          ...cabeceraDeConsumo(completos),
-          idInsumoTela: null,
-          idImpresora: null,
-          consumoAsignadoEn: null,
-          consumoAsignadoPor: null,
-        };
+      : asignadoPorQuienCorrige
+        ? {
+            ...cabeceraDeConsumo(completos),
+            consumoAsignadoEn: instante,
+            consumoAsignadoPor: idUsuarioActor,
+          }
+        : {
+            ...cabeceraDeConsumo(completos),
+            idInsumoTela: null,
+            idImpresora: null,
+            consumoAsignadoEn: null,
+            consumoAsignadoPor: null,
+          };
 
     await this.prisma.$transaction(async (tx) => {
       // Bloqueo de la fila: un validador que actúa al mismo tiempo no puede

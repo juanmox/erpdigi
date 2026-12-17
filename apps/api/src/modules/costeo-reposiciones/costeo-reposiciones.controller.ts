@@ -281,9 +281,12 @@ export class CosteoReposicionesController {
     return this.flujo.autorizarDirectoLote(dto.ids, usuario, idEmpresa);
   }
 
-  // La hace el equipo de impresión, no quien crea ni quien valida: son quienes montan y
-  // saben con qué impresora, qué tela y cuántas yardas se repuso cada defecto.
-  @RequirePermissions('costeo.reposicion.asignar_impresora')
+  // Asignarlo lo hace el equipo de impresión (`asignar_impresora`): son quienes montan y
+  // saben con qué impresora, qué tela y cuántas yardas se repuso cada defecto. Corregir lo
+  // ya asignado, con motivo y sin devolver la reposición, también lo hacen Auditoría y
+  // Administración (`corregir_consumo`). Es una regla O entre permisos, así que la
+  // resuelve el servicio; el decorador deja la puerta en `ver`.
+  @RequirePermissions('costeo.reposicion.ver')
   @Post('asignar-consumo')
   asignarConsumo(
     @Body() dto: AsignarConsumoDto,

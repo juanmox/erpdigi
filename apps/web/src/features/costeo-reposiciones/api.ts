@@ -145,10 +145,12 @@ export const costeoReposicionesApi = {
     }),
   // Equipo de impresión: impresora, tela y yardas de cada defecto. Si la reposición ya
   // estaba autorizada, descuenta el papel del rollo en el acto.
-  asignarConsumo: (items: { idReposicion: number; defectos: ConsumoDefectoBody[] }[]) =>
+  // Con `motivo` es una CORRECCIÓN (Auditoría y Administración): sobre lo que ya tiene consumo y
+  // sigue en validación, sin devolverlo. El motivo queda en la línea de tiempo.
+  asignarConsumo: (items: { idReposicion: number; defectos: ConsumoDefectoBody[] }[], motivo?: string) =>
     apiFetch<ResultadoLote>('/costeo/reposiciones/asignar-consumo', {
       method: 'POST',
-      body: JSON.stringify({ items }),
+      body: JSON.stringify({ items, ...(motivo ? { motivo } : {}) }),
     }),
   // Se registró con validaciones pero debía ir sin ellas: descuenta y copia a Sheets en el acto.
   pasarSinValidacion: (idReposicion: number, body: { motivo: string; defectos?: ConsumoDefectoBody[] }) =>

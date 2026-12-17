@@ -53,8 +53,10 @@ function loQueFalta(forms: ConsumoForm[]): string[] {
  * - `sinValidacion`: una reposición registrada CON validaciones que debía ir sin ellas. Los
  *   mismos consumos, más el motivo; al guardar se autoriza, descuenta el papel y copia a
  *   Sheets en el acto.
+ * - `corregirConsumo`: Auditoría o Administración corrigen el consumo ya cargado de una reposición
+ *   que sigue en validación, SIN devolverla: las validaciones hechas siguen valiendo. Con motivo.
  */
-export type ModoDialogoConsumo = 'asignar' | 'sinValidacion'
+export type ModoDialogoConsumo = 'asignar' | 'sinValidacion' | 'corregirConsumo'
 
 export function DialogoConsumo({
   filas,
@@ -110,6 +112,9 @@ function Formulario({
 }) {
   const qc = useQueryClient()
   const sinValidar = modo === 'sinValidacion'
+  const corregir = modo === 'corregirConsumo'
+  // En estos dos modos el motivo es obligatorio y queda en la línea de tiempo.
+  const pideMotivo = sinValidar || corregir
   // Una reposición de materiales no lleva papel ni tela: solo se pasa de ruta.
   const conConsumo = fila.tipo === 'REIMPRESION'
   const [forms, setForms] = useState(() => formularioDe(fila))
@@ -134,7 +139,7 @@ function Formulario({
   async function guardar() {
     const faltan = [
       ...(conConsumo ? loQueFalta(forms) : []),
-      ...(sinValidar && motivo.trim().length < 3 ? ['Escribí el motivo (mínimo 3 letras).'] : []),
+      ...(pideMotivo && motivo.trim().length < 3 ? ['Escribí el motivo (mínimo 3 letras).'] : []),
     ]
     if (faltan.length > 0) {
       setErrores(faltan)
@@ -154,12 +159,15 @@ function Formulario({
         })
         avisarExito(`${fila.codigo}: pasada a sin validaciones.`)
       } else {
-        const res = await costeoReposicionesApi.asignarConsumo([{ idReposicion: fila.idReposicion, defectos }])
+        const res = await costeoReposicionesApi.asignarConsumo(
+          [{ idReposicion: fila.idReposicion, defectos }],
+          corregir ? motivo.trim() : undefined,
+        )
         if (res.fallidas.length > 0) {
           setErrores(res.fallidas.map((f) => f.motivo))
           return
         }
-        avisarExito(`${fila.codigo}: consumos asignados.`)
+        avisarExito(corregir ? `${fila.codigo}: consumo corregido.` : `${fila.codigo}: consumos asignados.`)
       }
       qc.invalidateQueries({ queryKey: ['costeo-reposiciones'] })
       qc.invalidateQueries({ queryKey: ['costeo-rollos'] })
@@ -177,6 +185,7 @@ function Formulario({
         <DialogTitle className="flex flex-wrap items-baseline gap-2">
           <span className="font-mono">{fila.codigo}</span>
           {sinValidar && <span className="text-sm font-normal text-ink-muted">· pasar a sin validaciones</span>}
+          {corregir && <span className="text-sm font-normal text-ink-muted">· corregir consumo</span>}
           {posicion && <span className="text-xs font-normal text-ink-faint">{posicion}</span>}
         </DialogTitle>
         <DialogDescription>
@@ -192,6 +201,15 @@ function Formulario({
             Se registró <b>con validaciones</b>. Al guardar se autoriza de una vez
             {conConsumo ? ', el papel sale del rollo montado ahora y se copia a Google Sheets' : ''}. Eso <b>no se
             puede deshacer</b> desde acá: si algo sale mal se corrige anulando la reposición.
+          </AlertDescription>
+        </Alert>
+      )}
+
+      {corregir && (
+        <Alert className="border-sky-500/40 bg-sky-500/10">
+          <AlertDescription>
+            La reposición <b>no se devuelve</b>: sigue en el paso donde está y las validaciones ya hechas siguen
+            valiendo. El cambio queda en su línea de tiempo con tu nombre y el motivo.
           </AlertDescription>
         </Alert>
       )}
@@ -231,7 +249,7 @@ function Formulario({
         </div>
       )}
 
-      {sinValidar && (
+      {pideMotivo && (
         <div>
           <Label htmlFor="motivo-sin-validacion" className="mb-1 block text-xs">
             Motivo
@@ -241,7 +259,7 @@ function Formulario({
             value={motivo}
             rows={2}
             maxLength={1000}
-            placeholder="Por qué se pasa a sin validaciones"
+            placeholder={corregir ? 'Qué estaba mal en el consumo y por qué cambia' : 'Por qué se pasa a sin validaciones'}
             onChange={(e) => {
               setMotivo(e.target.value)
               setErrores([])
@@ -271,7 +289,15 @@ function Formulario({
           </Button>
         )}
         <Button onClick={guardar} disabled={guardando}>
-          {guardando ? 'Guardando…' : sinValidar ? 'Pasar a sin validaciones' : hayMas ? 'Guardar y siguiente' : 'Guardar'}
+          {guardando
+            ? 'Guardando…'
+            : sinValidar
+              ? 'Pasar a sin validaciones'
+              : corregir
+                ? 'Guardar corrección'
+                : hayMas
+                  ? 'Guardar y siguiente'
+                  : 'Guardar'}
         </Button>
       </DialogFooter>
     </>

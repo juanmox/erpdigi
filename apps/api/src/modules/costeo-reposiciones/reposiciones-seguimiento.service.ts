@@ -17,6 +17,7 @@ import {
   NOMBRE_PASO,
   PASOS_VALIDACION,
   PERMISO_ASIGNAR_IMPRESORA,
+  PERMISO_CORREGIR_CONSUMO,
   esperaImpresora,
   HORAS_AVISO_SIN_IMPRESORA,
   PERMISO_CONFIGURAR,
@@ -576,6 +577,15 @@ export class ReposicionesSeguimientoService {
           r.idMontajeRollo == null &&
           (!(ESTADOS_AUTORIZADOS as string[]).includes(r.estado) ||
             r.descuentoPendiente),
+        // Auditoría y Administración corrigen el consumo ya cargado sin devolver la
+        // reposición (con motivo): solo mientras espera validación y el papel no salió.
+        corregirConsumo:
+          vivo &&
+          u.permisos.includes(PERMISO_CORREGIR_CONSUMO) &&
+          r.tipo === 'REIMPRESION' &&
+          r.estado === 'EN_VALIDACION' &&
+          r.idMontajeRollo == null &&
+          consumoAsignado(r),
         anular:
           vivo &&
           u.permisos.includes('costeo.reposicion.anular') &&

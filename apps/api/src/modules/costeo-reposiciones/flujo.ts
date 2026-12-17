@@ -95,6 +95,13 @@ export const PASO_ENTREGA = 9;
 /** Asignación de impresora (equipo de impresión): paralelo a la secuencia, no la frena. */
 export const PASO_ASIGNACION = 10;
 export const PERMISO_ASIGNAR_IMPRESORA = 'costeo.reposicion.asignar_impresora';
+/**
+ * Corregir el consumo (impresora, tela, yardas) de una reposición que está en validación y
+ * todavía no sacó el papel del rollo, SIN devolverla: lo tienen Auditoría y Administración.
+ * Distinto de `asignar_impresora` (equipo de impresión): éste no recibe avisos ni cola propia
+ * y solo corrige lo que ya tiene consumo, con motivo y rastro en la línea de tiempo.
+ */
+export const PERMISO_CORREGIR_CONSUMO = 'costeo.reposicion.corregir_consumo';
 export const PERMISO_IMPRIMIR = 'costeo.reposicion.imprimir_requisicion';
 /** Quién puede sacar copias de una requisición ya numerada. */
 export const PERMISOS_COPIA_REQUISICION = [

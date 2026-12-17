@@ -39,7 +39,27 @@ import { etiquetaEstado, claseEstado } from './flujo'
 import { AvisoModoSinValidacion } from './components/modo-sin-validacion'
 import { imprimirReposicion, imprimirRequisiciones } from './imprimir'
 import { useModoSinValidacion } from './use-modo-sin-validacion'
-import type { Reposicion } from './types'
+import type { Reposicion, ReposicionDefecto } from './types'
+
+/**
+ * El consumo que ya tiene un defecto, para corregirlo al devolverlo. Vacío si el equipo de
+ * impresión todavía no lo asignó (entonces quien corrige no tiene que inventarlo).
+ */
+function consumoDeDefecto(d: ReposicionDefecto): ConsumoForm {
+  if (!d.insumoTela) return consumoVacio()
+  return {
+    idImpresora: d.impresora ? String(d.impresora.idImpresora) : '',
+    impresoraTocada: !!d.impresora,
+    idInsumoTela: String(d.insumoTela.idInsumo),
+    yardasPapel: String(Number(d.yardasPapel)),
+    yardasTela: String(Number(d.yardasTela)),
+    telaTocada: true,
+  }
+}
+
+/** ¿Escribió o eligió algo del consumo? Un defecto sin nada se deja a impresión. */
+const consumoConAlgo = (c: ConsumoForm) =>
+  !!c.idImpresora || !!c.idInsumoTela || c.yardasPapel.trim() !== '' || c.yardasTela.trim() !== ''
 
 const HORA_LOCAL = () => {
   const ahora = new Date()
@@ -233,7 +253,7 @@ export function ReposicionesPage() {
                 clave: ++secuenciaDefecto,
                 idDefecto: String(d.defecto.idDefecto),
                 idDepartamento: String(d.departamento.idDepartamento),
-                consumo: consumoVacio(),
+                consumo: consumoDeDefecto(d),
                 prendas: r.prendas
                   .filter((p) => p.idReposicionDefecto === d.idReposicionDefecto && p.lineaProduccion)
                   .map((p) => ({
@@ -278,16 +298,22 @@ export function ReposicionesPage() {
   const rutaSin = !enCorreccion && (modoTransitorio || (puedeElegirRuta && ruta === 'sin'))
   // Sin validaciones y con papel: los consumos se capturan acá y el papel sale del rollo al registrar.
   const conConsumo = rutaSin && !esMateriales
-  const { data: panelRollos } = useQuery({
+  // Al CORREGIR una devuelta también se ve el consumo (impresora, tela, yardas): si la devolvieron
+  // por un consumo mal puesto, quien la corrige tiene que poder cambiarlo. A diferencia de "sin
+  // validaciones" es opcional: un defecto sin consumo lo sigue asignando impresión, y el papel sale
+  // del rollo al autorizar (paso 6), no al reenviar.
+  const corrigeConsumo = !!enCorreccion && !esMateriales
+  const mostrarConsumo = conConsumo || corrigeConsumo
+  const { data: panelRollos, isError: sinPanelRollos } = useQuery({
     queryKey: ['costeo-rollos', 'panel'],
     queryFn: () => costeoRollosApi.panel(),
-    enabled: conConsumo,
+    enabled: mostrarConsumo,
     refetchInterval: 60_000,
   })
   const { data: telas } = useQuery({
     queryKey: ['costeo-reposiciones', 'telas'],
     queryFn: () => costeoReposicionesApi.telas(),
-    enabled: conConsumo,
+    enabled: mostrarConsumo,
   })
 
   async function buscarOp() {
@@ -397,8 +423,24 @@ export function ReposicionesPage() {
         if (faltaDe.includes('las yardas de papel')) faltan.push({ campo: marcaDe('papel'), seccion, etiqueta: 'Yardas de papel' })
         if (faltaDe.includes('las yardas de tela')) faltan.push({ campo: marcaDe('yardasTela'), seccion, etiqueta: 'Yardas de tela' })
         if (faltaDe.includes('la impresora')) faltan.push({ campo: marcaDe('impresora'), seccion, etiqueta: 'Impresora' })
+      } else if (corrigeConsumo && consumoConAlgo(d.consumo)) {
+        // Al corregir es opcional, pero lo que se empieza a llenar se completa: el servidor
+        // exige el consumo de un defecto entero o nada.
+        const marcaDe = (campo: (typeof CAMPOS_CONSUMO)[number]) => marca(d.clave, `consumo-${campo}`)
+        const faltaDe = camposFaltantesConsumo(d.consumo)
+        if (faltaDe.includes('la tela')) faltan.push({ campo: marcaDe('tela'), seccion, etiqueta: 'Tela' })
+        if (faltaDe.includes('las yardas de papel')) faltan.push({ campo: marcaDe('papel'), seccion, etiqueta: 'Yardas de papel' })
+        if (faltaDe.includes('las yardas de tela')) faltan.push({ campo: marcaDe('yardasTela'), seccion, etiqueta: 'Yardas de tela' })
+        if (faltaDe.includes('la impresora')) faltan.push({ campo: marcaDe('impresora'), seccion, etiqueta: 'Impresora' })
       }
     })
+    if (
+      corrigeConsumo &&
+      faltan.every((f) => !f.campo.includes(':consumo-')) &&
+      defectosForm.every((d) => consumoConAlgo(d.consumo)) &&
+      !algunDefectoConPapel(defectosForm.map((d) => d.consumo))
+    )
+      faltan.push({ campo: marca(defectosForm[0].clave, 'consumo-papel'), seccion: 'Consumos', etiqueta: 'Al menos un defecto tiene que haber gastado papel' })
     if (conConsumo && faltan.every((f) => !f.campo.includes(':consumo-')) && !algunDefectoConPapel(defectosForm.map((d) => d.consumo)))
       faltan.push({ campo: marca(defectosForm[0].clave, 'consumo-papel'), seccion: 'Consumos', etiqueta: 'Al menos un defecto tiene que haber gastado papel' })
     if (esMateriales && materiales.length === 0)
@@ -434,7 +476,7 @@ export function ReposicionesPage() {
         defectos: defectosForm.map((d) => ({
           idDefecto: Number(d.idDefecto),
           idDepartamento: Number(d.idDepartamento),
-          ...(conConsumo ? consumoParaEnviar(d.consumo) : {}),
+          ...(conConsumo || (corrigeConsumo && consumoConAlgo(d.consumo)) ? consumoParaEnviar(d.consumo) : {}),
           ...(d.prendas.length > 0
             ? {
                 prendas: d.prendas.map((p) => ({
@@ -758,11 +800,18 @@ export function ReposicionesPage() {
               </span>
             </label>
 
-            {!esMateriales && !conConsumo && (
+            {!esMateriales && !mostrarConsumo && (
               <p className="text-ink-faint rounded-md bg-black/[0.03] px-3 py-2 text-xs dark:bg-white/[0.04]">
                 La impresora, la tela y las yardas no se cargan acá: las asigna el equipo de
                 impresión (Diseño) para cada defecto en cuanto recibe el aviso. El papel sale del
                 rollo cuando la reposición está autorizada y tiene sus consumos.
+              </p>
+            )}
+            {corrigeConsumo && (
+              <p className="rounded-md border border-sky-500/40 bg-sky-500/10 px-3 py-2 text-xs text-ink">
+                Si la devolvieron por el <b>consumo</b>, cambialo en cada defecto (impresora, tela y yardas). Si un
+                defecto no tiene consumo todavía, podés dejarlo vacío: lo asigna el equipo de impresión. El papel no
+                sale del rollo ahora, sino cuando la reposición se autorice.
               </p>
             )}
 
@@ -910,10 +959,12 @@ export function ReposicionesPage() {
                     />
                   </div>
 
-                  {conConsumo && (
+                  {mostrarConsumo && (
                     <div className="space-y-2 rounded-md border border-dashed border-border p-3">
                       <p className="text-xs font-medium text-ink-muted">
-                        Consumo de este defecto — el papel sale del rollo montado al registrar
+                        {conConsumo
+                          ? 'Consumo de este defecto — el papel sale del rollo montado al registrar'
+                          : 'Consumo de este defecto (opcional) — el papel sale del rollo cuando se autorice'}
                       </p>
                       <CamposConsumo
                         idBase={marca(d.clave, 'consumo')}
@@ -927,6 +978,12 @@ export function ReposicionesPage() {
                           new Set(CAMPOS_CONSUMO.filter((c) => invalido(marca(d.clave, `consumo-${c}`))))
                         }
                       />
+                      {sinPanelRollos && (
+                        <p className="text-xs text-destructive">
+                          No se pudo cargar la lista de impresoras. Sin ella no se puede elegir otra: pedí que te den
+                          el permiso de ver rollos, o dejá el consumo como estaba.
+                        </p>
+                      )}
                     </div>
                   )}
                 </div>

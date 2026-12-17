@@ -1655,6 +1655,40 @@ alternar, la gente tenía dos usuarios (`marjoriesv`, `edsonsv`) y Marjorie regi
 - **Menú y títulos**: "Inventario" pasa a "Ingreso de Insumos" (menú, mosaico y título) y "Explosión de materiales" a "Ingresos x
   Planificador" (menú y título). Solo textos: rutas, permisos y nombres internos no cambian; los Excel de la explosión conservan su título.
 
+### Corregir el consumo de una reposición: quien la crea y Auditoría/Administración (2026-12-16, SOLO LOCAL, sin commitear)
+Reporte de Auditoría: devuelven una reposición por un consumo mal puesto y quien la creó **no tiene dónde cambiarlo**. Causa (dos
+huecos, no uno): (1) `corregir()` rechazaba con 400 cualquier consumo ("los asigna el equipo de impresión") y el formulario en modo
+corrección ni dibujaba los campos (`consumo: consumoVacio()`); (2) Auditoría y Administración no podían tocar el consumo: la única ruta
+(`asignar-consumo`) era del permiso `asignar_impresora` y su cola solo lista lo que **no** tiene consumo, así que un consumo ya cargado
+solo se arreglaba devolviendo. Medido en producción (últimos 30 días): 45 devoluciones, 27 en los pasos 4 y 5, 11 con el consumo en el motivo.
+- **Quien crea**: al corregir (`PATCH /costeo/reposiciones/:id`) cada defecto puede traer su consumo (impresora, tela, yardas de papel y
+  tela). El formulario parte de lo ya cargado y es **opcional**: un defecto sin nada lo sigue asignando impresión. Lo que se empieza a
+  llenar se completa (un defecto entero o nada). Las reglas son las mismas de impresión (`resolverConsumos()`, extraído de
+  `escribirConsumos`: impresora activa, tela de la categoría Telas, impresora obligatoria si gastó papel, al menos un defecto con papel
+  cuando todos están completos). Si el consumo queda completo, se firma a nombre de quien corrigió **salvo que sea idéntico al que había**
+  (entonces no se toca quién lo asignó). Sin consumo en el cuerpo (pestaña vieja) rige lo de antes: se conserva solo en los defectos que
+  no cambiaron. Una reposición de MATERIALES sigue sin consumo (400). El papel no sale del rollo al reenviar: sale al autorizar (paso 6).
+- **Auditoría y Administración**: permiso nuevo **`costeo.reposicion.corregir_consumo`** (roles `REPOSICION_AUDITORIA` y
+  `REPOSICION_ADMINISTRACION`, más ADMIN y ADMIN_IT_COSTEO por `PERMISOS_COSTEO`; ambos roles reciben además `costeo.rollo.ver`, que es la
+  lista de impresoras del diálogo, igual que `REPOSICION_AUTORIZACION`). Botón **"Corregir consumo"** en Seguimiento (pestaña
+  Reposiciones y cola "Por validar") con motivo obligatorio. **No devuelve la reposición**: sigue en su paso y las validaciones hechas
+  siguen valiendo. Queda un evento `EDITAR` con el motivo y el antes/después (sin migración: el CHECK ya lo admitía).
+  - Va por la misma ruta `POST /costeo/reposiciones/asignar-consumo`, ahora con `@RequirePermissions('ver')` y la regla O resuelta en el
+    servicio (`asignar_impresora` **o** `corregir_consumo`). El campo `motivo` del cuerpo la vuelve una **corrección**: solo sobre una
+    reposición `EN_VALIDACION` que **ya tiene consumo** y cuyo papel no salió del rollo; una devuelta la corrige quien la creó, una sin
+    consumo la asigna impresión, y si no cambia ningún valor se rechaza (sin ruido en el historial). Sin permiso de asignar el motivo es
+    obligatorio. `acciones.corregirConsumo` lo calcula el servidor con esas mismas condiciones.
+  - No genera avisos ni cola propia (a diferencia de `asignar_impresora`).
+- ⚠️ **En producción `OPERADOR_TRANSFERENCIA` está personalizado** (el seed no le toca permisos): para ver la lista de impresoras al
+  corregir necesita `costeo.rollo.ver`; si no la tiene, el formulario lo dice y el consumo se deja como estaba.
+- **Verificado en local** (usuarios desechables borrados por id): 47 comprobaciones por API (permisos 403/400, corrección con motivo,
+  mismo valor rechazado, validaciones hechas que se conservan, devuelta no corregible por Auditoría, creador con consumo cambiado / igual
+  / incompleto / tela inexistente / sin impresora / sin papel / defecto nuevo sin consumo, materiales) y el navegador a 1500 y 390 px (sin
+  desborde, consola limpia). 16 pruebas unitarias de reposiciones siguen pasando.
+- ⚠️ **Al desplegar**: sin migración; correr el seed (permiso y roles) y quienes lo reciben vuelven a entrar (el permiso viaja en el token).
+  Gabriela y Marjorie ya tenían `asignar_impresora`; Jaqueline y Vilma (Administración) son las que ganan acceso nuevo. Se les abre también
+  el menú Gestión de Rollos en solo lectura por `rollo.ver`.
+
 ## Insumos pasan a Inventario, con el costo aparte (2026-11-26, SOLO LOCAL, sin commitear)
 Un bodeguero quería dar de alta 4 insumos y para eso había que darle acceso a Recetas, donde hay costos y
 recetas confidenciales. El catálogo de insumos salió de "Gestión de datos" y vive en el módulo **Inventario**

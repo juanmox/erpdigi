@@ -327,6 +327,8 @@ export interface FilaSeguimiento {
     autorizarDirecto: boolean
     /** El equipo de impresión puede asignar (o reasignar) la impresora. */
     asignarImpresora: boolean
+    /** Auditoría y Administración: corregir el consumo ya cargado sin devolverla (con motivo). */
+    corregirConsumo: boolean
     /** Con validaciones por error: pasarla a sin validaciones (descuenta y copia a Sheets). */
     pasarSinValidacion: boolean
     anular: boolean
