@@ -1719,10 +1719,31 @@ Reporte de Marjorie (Auditoría): al mandar requisiciones a imprimir desde "7. P
 La fila del papel de la Requisición de Bodega salía con la columna Código vacía (la tela sí traía el suyo): `tipo_papel` es un catálogo
 de costeo y no estaba ligado a ningún insumo. Migración `20261217120000_tipo_papel_insumo` (+ rollback): `costeo.tipo_papel.id_insumo`
 (NULL, FK a `recetas.insumos`, varios tipos pueden compartir insumo). Se ligaron los claros por nombre, resolviendo por código y nunca por id:
-HIGH_SPEED→173002, DIGITAL_PROTECT_100→173015, TEXTPRINT_XP_105_K2_1000→173014. **Sin ligar** (falta que el usuario diga a qué insumo corresponde): CHINO_ALEMAN_120 (activo,
-42 consumos en 30 días en producción) y los dos inactivos; un papel sin ligar sigue saliendo sin código. No hay pantalla para ligarlo: se
+HIGH_SPEED→173002, DIGITAL_PROTECT_100→173015, TEXTPRINT_XP_105_K2_1000→173014. CHINO_ALEMAN_120→173009 se ligó después, por UPDATE directo en local y producción (2026-12-17, confirmado por el usuario: "así lo conocían"; no está en la migración). **Sin ligar**: los dos inactivos (CHINO_ALEMAN_1000 y ALEMAN_CON_TACK); un papel sin ligar sigue saliendo sin código. No hay pantalla para ligarlo: se
 hace con un UPDATE. `INCLUDE_REPOSICION` trae `tipoPapel.insumo.codigo` (cabecera y defectos) y `imprimir.ts` lo usa. Verificado por API
 (`173014`) y typecheck; 16 pruebas unitarias pasan.
+
+### Pedidos (PE) junto a las Órdenes de Facturación (2026-12-17, SOLO LOCAL, sin commitear)
+Facturación aclaró que el archivo de OP → OF trae dos clases de documento igualmente válidas: facturas/OF (`26OF000159`) y **pedidos**
+(`26PE000086`); el import rechazaba los pedidos con "OF inválida".
+- Se guardan en la misma tabla `costeo.orden_facturacion` con la columna nueva **`tipo`** (`OF` | `PE`, CHECK, default `OF`). El tipo forma
+  parte del **código** (la columna generada pasó a `anio || tipo || correlativo`, con `ALTER COLUMN … SET EXPRESSION` de PostgreSQL 17+, que
+  conserva las vistas de `analitica`) y de la llave única `(id_empresa, tipo, anio, correlativo)`: `26OF000086` y `26PE000086` son documentos distintos.
+  Todo lo demás (cliente único, OP en una sola vigente, factura, anular, reportes) trata igual a un pedido y a una OF.
+- ⚠️ **Defecto previo que esto destapó**: seguía vivo el índice único global `(anio, correlativo)` de F1. La migración de OF por empresa (2026-10-21)
+  lo intentó quitar con `DROP CONSTRAINT IF EXISTS`, pero era un índice y no una restricción, así que nunca se borró (también en producción). Esta
+  migración lo elimina; sin eso dos empresas no podían repetir un número.
+- Migración `20261217140000_orden_facturacion_tipo_pedido` (+ rollback, que aborta si ya hay pedidos). `parsearCodigoOf()` devuelve `tipo`; el servicio
+  de facturación lleva el tipo en todas las llaves (preview, aplicar, obtener por código). Spec de `of-codigo`.
+- **Verificado en local** con usuario desechable (borrado por id): preview acepta `26OF000900`, `26PE000900` y `26PE000901` (con el mismo número 900 en
+  OF y PE) y rechaza `26XX…`; aplicar crea 3 y asigna 3 OP; consulta por código; re-aplicar da "ya cargadas"; migración, rollback y reaplicación probados.
+- **Al desplegar**: respaldo de `costeo`, `migrate deploy`, sin seed ni volver a entrar.
+
+### Selector de archivo de las plantillas (2026-12-17, SOLO LOCAL, sin commitear)
+El `<input type="file">` pelado de los modales de importación ("Elegir archivo — No se ha seleccionado ningún archivo") confundía. Componente nuevo
+`components/shared/selector-archivo.tsx`: zona grande punteada, clic o arrastrar el Excel, muestra el nombre elegido con "Cambiar archivo" y rechaza
+extensiones distintas de `.xlsx`. Lo usan `ImportPreviewDialog` (todos los imports de plantilla: Órdenes, OP → OF, Consumo Estándar, Inventario,
+Rollos, Materiales, Productos, Usuarios…) y `modal-import-desarrollos`. Verificado en navegador a 1500 y 390 px, sin desborde.
 
 ## Insumos pasan a Inventario, con el costo aparte (2026-11-26, SOLO LOCAL, sin commitear)
 Un bodeguero quería dar de alta 4 insumos y para eso había que darle acceso a Recetas, donde hay costos y

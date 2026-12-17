@@ -10,6 +10,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
+import { SelectorArchivo } from '@/components/shared/selector-archivo'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { cn } from '@/lib/utils'
 import { ApiError } from '@/lib/api'
@@ -56,9 +57,11 @@ export function ImportPreviewDialog<F>({
   const [cargando, setCargando] = useState(false)
   const [aplicando, setAplicando] = useState(false)
   const [mensaje, setMensaje] = useState<{ tipo: 'ok' | 'error'; texto: string } | null>(null)
+  const [nombreArchivo, setNombreArchivo] = useState<string | null>(null)
   const inputRef = useRef<HTMLInputElement>(null)
 
   function reiniciar() {
+    setNombreArchivo(null)
     setFilas(null)
     setSeleccion(new Set())
     setMensaje(null)
@@ -70,9 +73,9 @@ export function ImportPreviewDialog<F>({
     onOpenChange(v)
   }
 
-  async function onFileChange(e: React.ChangeEvent<HTMLInputElement>) {
-    const archivo = e.target.files?.[0]
-    if (!archivo) return
+  async function elegirArchivo(archivo: File) {
+    setNombreArchivo(archivo.name)
+    setFilas(null)
     setCargando(true)
     setMensaje(null)
     try {
@@ -106,6 +109,7 @@ export function ImportPreviewDialog<F>({
       setMensaje({ tipo: 'ok', texto })
       setFilas(null)
       setSeleccion(new Set())
+      setNombreArchivo(null)
       if (inputRef.current) inputRef.current.value = ''
     } catch (err) {
       setMensaje({ tipo: 'error', texto: err instanceof ApiError ? err.message : 'Error al aplicar los cambios' })
@@ -129,13 +133,17 @@ export function ImportPreviewDialog<F>({
           </DialogHeader>
 
           <div className="flex min-w-0 flex-wrap items-center gap-3 py-2">
-            <input ref={inputRef} type="file" accept=".xlsx" onChange={onFileChange} className="max-w-full text-sm" />
+            <SelectorArchivo
+              inputRef={inputRef}
+              onArchivo={elegirArchivo}
+              nombreArchivo={nombreArchivo}
+              cargando={cargando}
+            />
             {onDescargarPlantilla && (
               <Button variant="link" size="sm" className="h-auto p-0 text-xs" onClick={() => onDescargarPlantilla()}>
                 Descargar plantilla
               </Button>
             )}
-            {cargando && <span className="text-muted-foreground text-xs">Leyendo…</span>}
           </div>
 
           {mensaje && (

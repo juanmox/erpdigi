@@ -14,6 +14,7 @@ export async function mensajeOfNoEncontrada(
   prisma: PrismaService,
   params: {
     codigo: string;
+    tipo?: 'OF' | 'PE';
     anio: number;
     correlativo: number;
     idUsuario: number;
@@ -38,6 +39,7 @@ export async function mensajeOfNoEncontrada(
 
   const candidatas = await prisma.ordenFacturacion.findMany({
     where: {
+      ...(params.tipo ? { tipo: params.tipo } : {}),
       anio: params.anio,
       correlativo: params.correlativo,
       idEmpresa: { in: asignaciones.map((a) => a.idEmpresa) },

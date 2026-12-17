@@ -42,9 +42,9 @@ function normalizarEncabezado(texto: string): string {
     .trim();
 }
 
-/** `(26, 159)` -> `"26OF000159"`, mismo formato que la columna GENERATED. */
+/** `('OF', 26, 159)` -> `"26OF000159"`, mismo formato que la columna GENERATED. */
 function codigoDe(
-  prefijo: 'OP' | 'OF',
+  prefijo: 'OP' | 'OF' | 'PE',
   anio: number,
   correlativo: number,
 ): string {
@@ -129,7 +129,7 @@ interface Resuelta {
   numeroFacturaTexto: string;
   fechaFacturaTexto: string;
   opParsed: { anio: number; correlativo: number } | null;
-  ofParsed: { anio: number; correlativo: number } | null;
+  ofParsed: { tipo: 'OF' | 'PE'; anio: number; correlativo: number } | null;
   op: OpResuelta | null;
   ofExistente: OfResuelta | null;
   fechaOf: Date | null;
@@ -194,7 +194,7 @@ export class CosteoFacturacionService {
     };
     ws.mergeCells(2, 1, 2, 5);
     ws.getCell('A2').value =
-      'Una fila por cada OP que pertenece a una OF. Si la OF ya existe, la OP se agrega a lo que ya tiene; ' +
+      'Una fila por cada OP que pertenece a una OF o a un pedido (códigos 26OF000159 o 26PE000086; ambos son válidos). Si la OF ya existe, la OP se agrega a lo que ya tiene; ' +
       'si una OP ya está vigente en OTRA OF, la fila queda pendiente — hay que quitarla de ahí primero desde la pantalla. ' +
       'No. factura y Fecha factura son opcionales y van juntos (sirven para cargar OF que ya se facturaron) — si una OF ya tiene factura asignada, no se puede cambiar por acá.';
     ws.getCell('A2').font = { size: 9, color: { argb: 'FF888888' } };
@@ -314,12 +314,14 @@ export class CosteoFacturacionService {
             where: {
               idEmpresa,
               OR: ofsClaves.map((p) => ({
+                tipo: p.tipo,
                 anio: p.anio,
                 correlativo: p.correlativo,
               })),
             },
             select: {
               idOrdenFacturacion: true,
+              tipo: true,
               anio: true,
               correlativo: true,
               codigo: true,
@@ -332,7 +334,7 @@ export class CosteoFacturacionService {
             },
           });
     const ofPorClave = new Map(
-      ofsExistentes.map((o) => [`${o.anio}|${o.correlativo}`, o]),
+      ofsExistentes.map((o) => [`${o.tipo}|${o.anio}|${o.correlativo}`, o]),
     );
 
     // Qué OP ya está vigente en qué OF — de TODA la base (no solo las del
@@ -347,7 +349,7 @@ export class CosteoFacturacionService {
             select: {
               idOrdenProduccion: true,
               ordenFacturacion: {
-                select: { codigo: true, anio: true, correlativo: true },
+                select: { codigo: true, tipo: true, anio: true, correlativo: true },
               },
             },
           });
@@ -360,7 +362,7 @@ export class CosteoFacturacionService {
         ? (opPorClave.get(`${opParsed.anio}|${opParsed.correlativo}`) ?? null)
         : null;
       const ofExistente = ofParsed
-        ? (ofPorClave.get(`${ofParsed.anio}|${ofParsed.correlativo}`) ?? null)
+        ? (ofPorClave.get(`${ofParsed.tipo}|${ofParsed.anio}|${ofParsed.correlativo}`) ?? null)
         : null;
 
       let error: string | null = null;
@@ -371,7 +373,7 @@ export class CosteoFacturacionService {
         error = `La OP ${op.codigo} no tiene cliente asignado: no se puede facturar`;
 
       if (!error && !ofParsed)
-        error = `OF inválida: "${c.ofTexto}" (formato esperado 26OF000159)`;
+        error = `OF inválida: "${c.ofTexto}" (formato esperado 26OF000159 o 26PE000086)`;
 
       if (!error && !c.fechaOfTexto) error = 'Falta la fecha de OF';
       else if (!error && !c.fechaOf)
@@ -395,6 +397,7 @@ export class CosteoFacturacionService {
         const vig = vigentePorOp.get(op.idOrdenProduccion);
         if (vig && ofParsed) {
           const mismaOf =
+            vig.ordenFacturacion.tipo === ofParsed.tipo &&
             vig.ordenFacturacion.anio === ofParsed.anio &&
             vig.ordenFacturacion.correlativo === ofParsed.correlativo;
           if (!mismaOf)
@@ -433,7 +436,7 @@ export class CosteoFacturacionService {
         (porOp.get(k) ?? porOp.set(k, []).get(k)!).push(r);
       }
       if (r.ofParsed) {
-        const k = `${r.ofParsed.anio}|${r.ofParsed.correlativo}`;
+        const k = `${r.ofParsed.tipo}|${r.ofParsed.anio}|${r.ofParsed.correlativo}`;
         (porOf.get(k) ?? porOf.set(k, []).get(k)!).push(r);
       }
     }
@@ -451,7 +454,11 @@ export class CosteoFacturacionService {
       if (!primero.ofParsed) continue;
       const codigoOf =
         primero.ofExistente?.codigo ??
-        codigoDe('OF', primero.ofParsed.anio, primero.ofParsed.correlativo);
+        codigoDe(
+          primero.ofParsed.tipo,
+          primero.ofParsed.anio,
+          primero.ofParsed.correlativo,
+        );
 
       // Fecha OF: todas las filas (+ la que ya tenía la OF en la base, si
       // existe) tienen que coincidir en un único día calendario.
@@ -521,6 +528,7 @@ export class CosteoFacturacionService {
       const vig = vigentePorOp.get(r.op.idOrdenProduccion);
       const yaEnEstaOf =
         !!vig &&
+        vig.ordenFacturacion.tipo === r.ofParsed.tipo &&
         vig.ordenFacturacion.anio === r.ofParsed.anio &&
         vig.ordenFacturacion.correlativo === r.ofParsed.correlativo;
       r.estado = yaEnEstaOf ? 'ya_cargada' : 'nueva';
@@ -575,7 +583,7 @@ export class CosteoFacturacionService {
         const porOf = new Map<string, Resuelta[]>();
         for (const r of resueltas) {
           if (!r.ofParsed) continue;
-          const k = `${r.ofParsed.anio}|${r.ofParsed.correlativo}`;
+          const k = `${r.ofParsed.tipo}|${r.ofParsed.anio}|${r.ofParsed.correlativo}`;
           (porOf.get(k) ?? porOf.set(k, []).get(k)!).push(r);
         }
 
@@ -605,7 +613,7 @@ export class CosteoFacturacionService {
           const idCliente = filasOf.find((r) => r.op?.idCliente)?.op?.idCliente;
           if (!idCliente)
             throw new BadRequestException(
-              `No se pudo determinar el cliente de la OF ${codigoDe('OF', primero.ofParsed!.anio, primero.ofParsed!.correlativo)}`,
+              `No se pudo determinar el cliente de la OF ${codigoDe(primero.ofParsed!.tipo, primero.ofParsed!.anio, primero.ofParsed!.correlativo)}`,
             );
           const numeroFactura =
             filasOf.map((r) => r.numeroFactura).find((n) => n) ?? null;
@@ -614,6 +622,7 @@ export class CosteoFacturacionService {
           const creada = await tx.ordenFacturacion.create({
             data: {
               idEmpresa,
+              tipo: primero.ofParsed!.tipo,
               anio: primero.ofParsed!.anio,
               correlativo: primero.ofParsed!.correlativo,
               fecha: primero.fechaOf!,
@@ -635,7 +644,7 @@ export class CosteoFacturacionService {
             continue;
           }
           const idOrdenFacturacion = idOfPorClave.get(
-            `${r.ofParsed.anio}|${r.ofParsed.correlativo}`,
+            `${r.ofParsed.tipo}|${r.ofParsed.anio}|${r.ofParsed.correlativo}`,
           );
           if (!idOrdenFacturacion) continue;
           await tx.ofOp.create({
@@ -730,11 +739,16 @@ export class CosteoFacturacionService {
     const parsed = parsearCodigoOf(codigo);
     if (!parsed)
       throw new BadRequestException(
-        'Código de OF inválido (formato esperado: 26OF000159)',
+        'Código de OF inválido (formato esperado: 26OF000159 o 26PE000086)',
       );
 
     const of = await this.prisma.ordenFacturacion.findFirst({
-      where: { idEmpresa, anio: parsed.anio, correlativo: parsed.correlativo },
+      where: {
+        idEmpresa,
+        tipo: parsed.tipo,
+        anio: parsed.anio,
+        correlativo: parsed.correlativo,
+      },
       include: {
         cliente: { select: { nombre: true } },
         tipoServicio: { select: { nombre: true } },
@@ -750,6 +764,7 @@ export class CosteoFacturacionService {
       throw new NotFoundException(
         await mensajeOfNoEncontrada(this.prisma, {
           codigo,
+          tipo: parsed.tipo,
           anio: parsed.anio,
           correlativo: parsed.correlativo,
           idUsuario,
@@ -1061,7 +1076,7 @@ function aFilaPreview(r: Resuelta): FilaPreviewOfOp {
     codigoOf:
       r.ofExistente?.codigo ??
       (r.ofParsed
-        ? codigoDe('OF', r.ofParsed.anio, r.ofParsed.correlativo)
+        ? codigoDe(r.ofParsed.tipo, r.ofParsed.anio, r.ofParsed.correlativo)
         : null),
     fechaOf: r.fechaOf ? ISO(r.fechaOf) : null,
     numeroFactura: r.numeroFactura,

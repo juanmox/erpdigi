@@ -103,7 +103,7 @@ export function OrdenesFacturacionPage() {
             <div className="sm:col-span-2 lg:col-span-2">
               <Label className="mb-1 block text-xs">OF (una o varias, separadas por coma)</Label>
               <Input
-                placeholder="159, 26OF000200…"
+                placeholder="159, 26OF000200, 26PE000086…"
                 value={codigosTexto}
                 onChange={(e) => setCodigosTexto(e.target.value)}
                 onKeyDown={(e) => e.key === 'Enter' && buscar()}

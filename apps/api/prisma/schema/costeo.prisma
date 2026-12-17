@@ -237,6 +237,9 @@ model OrdenFacturacion {
   // + SQL: FK hacia core.empresas. Sin @relation, mismo criterio que
   // OrdenProduccion.idEmpresa: no ensuciar core.Empresa con arrays inversos.
   idEmpresa          Int       @map("id_empresa")
+  /// `OF` (orden de facturación) o `PE` (pedido): documentos distintos y
+  /// ambos válidos, que pueden compartir número. Forma parte del código.
+  tipo               String    @default("OF") @db.VarChar(2)
   anio               Int       @db.SmallInt
   correlativo        Int
   // GENERATED ALWAYS AS ... STORED — mismo criterio que OrdenProduccion.codigo:
@@ -278,7 +281,7 @@ model OrdenFacturacion {
   ofOp         OfOp[]
   ofInsumo     OfInsumo[]
 
-  @@unique([idEmpresa, anio, correlativo])
+  @@unique([idEmpresa, tipo, anio, correlativo])
   @@index([idEmpresa])
   @@index([numeroFactura])
   @@map("orden_facturacion")

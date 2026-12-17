@@ -227,7 +227,7 @@ export function ReportesPage() {
         <div>
           <Label className="mb-1 block text-xs">OF (una o varias, separadas por coma)</Label>
           <Input
-            placeholder="159, 26OF000200…"
+            placeholder="159, 26OF000200, 26PE000086…"
             value={ofsTexto}
             onChange={(e) => setOfsTexto(e.target.value)}
             className="w-56 font-mono"

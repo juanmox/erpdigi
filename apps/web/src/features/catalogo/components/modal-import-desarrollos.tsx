@@ -3,6 +3,7 @@ import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { SelectorArchivo } from '@/components/shared/selector-archivo'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { ApiError } from '@/lib/api'
 import { catalogoApi } from '../api'
@@ -26,6 +27,7 @@ export function ModalImportDesarrollos({ open, onOpenChange, onAplicado }: Props
   const [selDesarrollos, setSelDesarrollos] = useState<Set<number>>(new Set())
   const [selLineas, setSelLineas] = useState<Set<number>>(new Set())
   const [cargando, setCargando] = useState(false)
+  const [nombreArchivo, setNombreArchivo] = useState<string | null>(null)
   const [aplicando, setAplicando] = useState(false)
   const [mensaje, setMensaje] = useState<{ tipo: 'ok' | 'error'; texto: string } | null>(null)
 
@@ -34,6 +36,7 @@ export function ModalImportDesarrollos({ open, onOpenChange, onAplicado }: Props
   // setMensaje(null), y como React agrupa los dos setState en el mismo lote, la
   // confirmación nunca se veía y era fácil volver a subir el archivo.
   function reiniciar(limpiarMensaje = true) {
+    setNombreArchivo(null)
     setDesarrollos(null)
     setLineas(null)
     setSelDesarrollos(new Set())
@@ -46,9 +49,10 @@ export function ModalImportDesarrollos({ open, onOpenChange, onAplicado }: Props
     onOpenChange(v)
   }
 
-  async function onFileChange(e: React.ChangeEvent<HTMLInputElement>) {
-    const archivo = e.target.files?.[0]
-    if (!archivo) return
+  async function elegirArchivo(archivo: File) {
+    setNombreArchivo(archivo.name)
+    setDesarrollos(null)
+    setLineas(null)
     setCargando(true)
     setMensaje(null)
     try {
@@ -109,7 +113,7 @@ export function ModalImportDesarrollos({ open, onOpenChange, onAplicado }: Props
           </DialogHeader>
 
           <div className="flex items-center gap-3 py-2">
-            <input type="file" accept=".xlsx" onChange={onFileChange} className="text-sm" />
+            <SelectorArchivo onArchivo={elegirArchivo} nombreArchivo={nombreArchivo} cargando={cargando} />
             <Button
               variant="link"
               size="sm"
@@ -118,7 +122,6 @@ export function ModalImportDesarrollos({ open, onOpenChange, onAplicado }: Props
             >
               Descargar plantilla
             </Button>
-            {cargando && <span className="text-muted-foreground text-xs">Leyendo…</span>}
           </div>
 
           <p className="text-muted-foreground pb-2 text-xs">
