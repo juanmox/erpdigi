@@ -66,6 +66,10 @@ model TipoPapel {
   nombre         String   @db.VarChar(80)
   gramaje        Decimal? @db.Decimal(6, 2)
   anchoPulgadas  Decimal? @map("ancho_pulgadas") @db.Decimal(6, 2)
+  /// El insumo del catálogo que es este papel: da el CÓDIGO que lleva la requisición de bodega.
+  /// Opcional (un papel sin ligar sale sin código); varios tipos pueden compartir insumo.
+  idInsumo       Int?     @map("id_insumo")
+  insumo         Insumo?  @relation(fields: [idInsumo], references: [idInsumo], onDelete: NoAction, onUpdate: NoAction)
   activo         Boolean  @default(true)
 
   impresorasDefault Impresora[]

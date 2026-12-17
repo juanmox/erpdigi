@@ -237,6 +237,8 @@ model Insumo {
 
   reposicionDefectosTela ReposicionDefecto[]
 
+  tiposPapelCosteo TipoPapel[]
+
   @@map("insumos")
   @@schema("recetas")
 }

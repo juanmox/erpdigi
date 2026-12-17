@@ -7,7 +7,8 @@ export const INCLUDE_REPOSICION = {
   empleado: true,
   impresora: true,
   calandra: true,
-  tipoPapel: true,
+  // Con el código de su insumo: es el que se imprime en la requisición de bodega.
+  tipoPapel: { include: { insumo: { select: { codigo: true } } } },
   insumoTela: true,
   // Las lineas de material, con su insumo y unidad resueltos: la pantalla y
   // el impreso los necesitan, y la unidad NO se guarda en la linea — se lee
@@ -38,7 +39,9 @@ export const INCLUDE_REPOSICION = {
         select: { idInsumo: true, codigo: true, descripcion: true },
       },
       impresora: { select: { idImpresora: true, codigo: true } },
-      tipoPapel: { select: { nombre: true } },
+      tipoPapel: {
+        select: { nombre: true, insumo: { select: { codigo: true } } },
+      },
       // ⚠️ `select` y no `include`: el rollo y su factura llevan el COSTO del papel, y esto
       // viaja al navegador de cualquiera que pueda ver reposiciones.
       montajeRollo: {

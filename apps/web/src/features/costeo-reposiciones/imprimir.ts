@@ -53,7 +53,10 @@ function filasMateriales(r: Reposicion) {
   }
   const defectos = r.defectos ?? []
   if (defectos.length > 0) {
-    for (const d of defectos) sumar('', d.tipoPapel?.nombre ?? r.tipoPapel?.nombre ?? 'Papel', Number(d.yardasPapel))
+    for (const d of defectos) {
+      const papel = d.tipoPapel ?? r.tipoPapel
+      sumar(papel?.insumo?.codigo ?? '', papel?.nombre ?? 'Papel', Number(d.yardasPapel))
+    }
     for (const d of defectos)
       sumar(
         (d.insumoTela ?? r.insumoTela)?.codigo ?? '',
@@ -61,7 +64,7 @@ function filasMateriales(r: Reposicion) {
         Number(d.yardasTela),
       )
   } else {
-    sumar('', r.tipoPapel?.nombre ?? 'Papel', Number(r.yardasPapel))
+    sumar(r.tipoPapel?.insumo?.codigo ?? '', r.tipoPapel?.nombre ?? 'Papel', Number(r.yardasPapel))
     sumar(r.insumoTela?.codigo ?? '', r.insumoTela?.descripcion ?? 'Tela', Number(r.yardasTela))
   }
   for (const m of r.reposicionInsumos)

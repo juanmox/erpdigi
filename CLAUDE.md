@@ -1715,6 +1715,15 @@ Reporte de Marjorie (Auditoría): al mandar requisiciones a imprimir desde "7. P
   solo después de confirmar, numeración sin saltos, lote) y 34 en navegador a 1500 y 390 px (Esc y clic afuera no cierran, sin desborde,
   consola limpia). 16 pruebas unitarias de reposiciones siguen pasando.
 
+### La requisición impresa lleva el código del papel (2026-12-17, SOLO LOCAL, sin commitear)
+La fila del papel de la Requisición de Bodega salía con la columna Código vacía (la tela sí traía el suyo): `tipo_papel` es un catálogo
+de costeo y no estaba ligado a ningún insumo. Migración `20261217120000_tipo_papel_insumo` (+ rollback): `costeo.tipo_papel.id_insumo`
+(NULL, FK a `recetas.insumos`, varios tipos pueden compartir insumo). Se ligaron los claros por nombre, resolviendo por código y nunca por id:
+HIGH_SPEED→173002, DIGITAL_PROTECT_100→173015, TEXTPRINT_XP_105_K2_1000→173014. **Sin ligar** (falta que el usuario diga a qué insumo corresponde): CHINO_ALEMAN_120 (activo,
+42 consumos en 30 días en producción) y los dos inactivos; un papel sin ligar sigue saliendo sin código. No hay pantalla para ligarlo: se
+hace con un UPDATE. `INCLUDE_REPOSICION` trae `tipoPapel.insumo.codigo` (cabecera y defectos) y `imprimir.ts` lo usa. Verificado por API
+(`173014`) y typecheck; 16 pruebas unitarias pasan.
+
 ## Insumos pasan a Inventario, con el costo aparte (2026-11-26, SOLO LOCAL, sin commitear)
 Un bodeguero quería dar de alta 4 insumos y para eso había que darle acceso a Recetas, donde hay costos y
 recetas confidenciales. El catálogo de insumos salió de "Gestión de datos" y vive en el módulo **Inventario**

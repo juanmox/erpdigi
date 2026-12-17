@@ -50,6 +50,12 @@ export interface InsumoTela {
   unidad?: string
 }
 
+/** El papel de una reposición; `insumo.codigo` es el código del catálogo (null = papel sin ligar). */
+export interface TipoPapelImpreso {
+  nombre: string
+  insumo?: { codigo: string } | null
+}
+
 export type TipoReposicion = 'REIMPRESION' | 'MATERIALES'
 
 /** Una linea de material de una reposicion tipo MATERIALES. */
@@ -127,7 +133,7 @@ export interface ReposicionDefecto {
   /** Lo que asigna el equipo de impresión; vacío mientras no lo haga. */
   insumoTela: { idInsumo: number; codigo: string; descripcion: string } | null
   impresora: Impresora | null
-  tipoPapel: { nombre: string } | null
+  tipoPapel: TipoPapelImpreso | null
 }
 
 export interface Reposicion {
@@ -162,7 +168,7 @@ export interface Reposicion {
   /** Autorizada pero el papel todavía no salió del rollo (falta impresora o rollo). */
   descuentoPendiente: boolean
   calandra: Calandra | null
-  tipoPapel: { nombre: string } | null
+  tipoPapel: TipoPapelImpreso | null
   insumoTela: InsumoTela | null
   reposicionInsumos: ReposicionInsumo[]
   /** Qué prendas cubre. Vacío en las reposiciones migradas del legacy. */
