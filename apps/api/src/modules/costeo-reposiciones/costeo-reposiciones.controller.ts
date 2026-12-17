@@ -29,6 +29,7 @@ import {
   DevolverReposicionesDto,
   EntregarRequisicionesDto,
   EditarTalonarioDto,
+  ConfirmarImpresionDto,
   ImprimirRequisicionesDto,
   PasarSinValidacionDto,
   PrepararRequisicionesDto,
@@ -336,6 +337,18 @@ export class CosteoReposicionesController {
       !usuario.permisos.includes(PERMISO_IMPRIMIR),
       dto.talonarios ?? [],
     );
+  }
+
+  // Confirmar que salieron impresas: cierra el paso 7. Solo quien imprime
+  // (las copias no mueven el estado, así que no hay nada que confirmar ahí).
+  @RequirePermissions(PERMISO_IMPRIMIR)
+  @Post('requisiciones/confirmar-impresion')
+  confirmarImpresion(
+    @Body() dto: ConfirmarImpresionDto,
+    @CurrentUser() usuario: JwtPayload,
+    @EmpresaActual() idEmpresa: number,
+  ) {
+    return this.flujo.confirmarImpresion(dto.ids, usuario.sub, idEmpresa);
   }
 
   // Anotar o corregir el talonario de una requisición ya numerada: quien imprime

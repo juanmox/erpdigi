@@ -104,6 +104,16 @@ export class ImprimirRequisicionesDto {
   talonarios?: TalonarioItemDto[];
 }
 
+/** Confirmar que las requisiciones numeradas salieron impresas (cierra el paso 7). */
+export class ConfirmarImpresionDto {
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(TOPE_LOTE)
+  @Type(() => Number)
+  @IsInt({ each: true })
+  ids!: number[];
+}
+
 /** Anotar o corregir el talonario de una requisición ya numerada. */
 export class EditarTalonarioDto {
   @IsString()

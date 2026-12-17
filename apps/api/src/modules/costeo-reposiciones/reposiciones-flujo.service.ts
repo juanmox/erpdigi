@@ -1135,7 +1135,9 @@ export class ReposicionesFlujoService {
 
   /**
    * La primera impresión le asigna a la requisición un número correlativo POR
-   * EMPRESA y la deja "por despachar"; las siguientes son copias (se cuentan y el
+   * EMPRESA pero la deja en "por imprimir" hasta que se confirme que salió
+   * (`confirmarImpresion`); volver a mandarla antes de confirmar conserva su número
+   * y no es copia. Después de confirmada, las siguientes son copias (se cuentan y el
    * impreso sale marcado COPIA). Devuelve lo necesario para imprimir.
    */
   async imprimirRequisiciones(
@@ -1200,6 +1202,90 @@ export class ReposicionesFlujoService {
     return { reposiciones, fallidas };
   }
 
+  /**
+   * Cierra el paso 7: quien imprimió confirma que las requisiciones SALIERON. Recién
+   * entonces pasan a "por despachar" y el reloj de bodega empieza. Las que no se
+   * confirman siguen en "Por imprimir" con su número, listas para volver a mandarse.
+   * Confirmar una que ya estaba confirmada no hace nada (doble clic, dos pestañas).
+   */
+  async confirmarImpresion(
+    ids: number[],
+    idUsuario: number,
+    idEmpresa: number,
+  ) {
+    const usuarioNombre = await nombreParaHistorial(this.prisma, idUsuario);
+    const unicos = [...new Set(ids)];
+    const codigos = await this.codigos(unicos);
+    const hechas: number[] = [];
+    const fallidas: FallaLote[] = [];
+
+    for (const id of unicos) {
+      try {
+        await this.prisma.$transaction(async (tx) => {
+          const r = await this.bloquear(tx, id, idEmpresa);
+          if (r.anuladoEn)
+            throw new ConflictException('La reposición está anulada.');
+          const req = await tx.requisicionReposicion.findUnique({
+            where: { idReposicion: id },
+          });
+          if (!req)
+            throw new ConflictException(
+              'Todavía no se numeró su requisición: mandala a imprimir primero.',
+            );
+          if (r.estado !== 'POR_IMPRIMIR') return; // ya confirmada
+          const ahora = new Date();
+          await tx.requisicionReposicion.update({
+            where: { idReposicion: id },
+            data: { impresaEn: ahora, impresaPor: idUsuario },
+          });
+          await tx.reposicion.update({
+            where: { idReposicion: id },
+            data: { estado: 'POR_DESPACHAR', estadoDesde: ahora },
+          });
+          await crearEventosReposicion(tx, [
+            {
+              idEmpresa,
+              idReposicion: id,
+              accion: 'IMPRIMIR',
+              paso: PASO_IMPRESION,
+              desde: r.estadoDesde ?? r.creadoEn,
+              ahora,
+              cambios: req.numeroTalonario
+                ? [
+                    {
+                      campo: 'Nº talonario',
+                      antes: null,
+                      despues: req.numeroTalonario,
+                    },
+                  ]
+                : undefined,
+              idUsuario,
+              usuarioNombre,
+            },
+          ]);
+        });
+        hechas.push(id);
+      } catch (e) {
+        fallidas.push({
+          idReposicion: id,
+          codigo: codigos.get(id) ?? null,
+          motivo: mensajeDe(e),
+        });
+      }
+    }
+
+    if (hechas.length > 0)
+      await this.auditoria.registrar({
+        idUsuario,
+        entidad: 'costeo.reposicion',
+        idEntidad: hechas.join(','),
+        accion: 'UPDATE',
+        datosNuevos: { impresionConfirmada: hechas.length },
+      });
+
+    return { hechas: hechas.length, idsHechas: hechas, fallidas };
+  }
+
   private async imprimirUna(
     tx: TxCliente,
     id: number,
@@ -1235,6 +1321,10 @@ export class ReposicionesFlujoService {
         where: { idEmpresa },
         _max: { numero: true },
       });
+      // Se numera pero NO avanza: el navegador no avisa si la persona imprimió o
+      // cerró el diálogo de impresión, así que el paso 7 se cierra recién cuando
+      // quien imprime lo confirma (`confirmarImpresion`). Mientras tanto la
+      // requisición sigue en "Por imprimir", ya con su número.
       await tx.requisicionReposicion.create({
         data: {
           idEmpresa,
@@ -1246,25 +1336,26 @@ export class ReposicionesFlujoService {
           numeroTalonario: talonario,
         },
       });
-      await tx.reposicion.update({
+      return;
+    }
+
+    // Ya numerada pero sin confirmar que salió impresa: volver a mandarla NO es una
+    // copia (conserva su número y no suma impresiones); solo se actualiza el talonario
+    // si lo corrigieron.
+    if (r.estado === 'POR_IMPRIMIR') {
+      if (soloCopias)
+        throw new ConflictException(
+          'Está numerada pero falta que quien imprime confirme que salió impresa.',
+        );
+      await tx.requisicionReposicion.update({
         where: { idReposicion: id },
-        data: { estado: 'POR_DESPACHAR', estadoDesde: ahora },
-      });
-      await crearEventosReposicion(tx, [
-        {
-          idEmpresa,
-          idReposicion: id,
-          accion: 'IMPRIMIR',
-          paso: PASO_IMPRESION,
-          desde: r.estadoDesde ?? r.creadoEn,
-          ahora,
-          cambios: talonario
-            ? [{ campo: 'Nº talonario', antes: null, despues: talonario }]
-            : undefined,
-          idUsuario,
-          usuarioNombre,
+        data: {
+          ultimaImpresionEn: ahora,
+          ...(talonario && talonario !== req.numeroTalonario
+            ? { numeroTalonario: talonario }
+            : {}),
         },
-      ]);
+      });
       return;
     }
 

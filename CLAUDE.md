@@ -1688,6 +1688,32 @@ solo se arreglaba devolviendo. Medido en producción (últimos 30 días): 45 dev
 - ⚠️ **Al desplegar**: sin migración; correr el seed (permiso y roles) y quienes lo reciben vuelven a entrar (el permiso viaja en el token).
   Gabriela y Marjorie ya tenían `asignar_impresora`; Jaqueline y Vilma (Administración) son las que ganan acceso nuevo. Se les abre también
   el menú Gestión de Rollos en solo lectura por `rollo.ver`.
+- ✅ **Desplegado el 2026-12-16 22:26 (`e66bd20`)**, sin migración; la API no respondió 1.3 s y la web 0. Respaldo de `core` en
+  `~/backups/core-antes-corregir-consumo-20261216-222531.sql`.
+
+### Imprimir la requisición: se confirma que SALIÓ, no se da por impresa al abrir el diálogo (2026-12-16, SOLO LOCAL, sin commitear)
+Reporte de Marjorie (Auditoría): al mandar requisiciones a imprimir desde "7. Por imprimir", si cerraba el diálogo de impresión del navegador
+(Esc o clic afuera) el sistema las daba por impresas, desaparecían de la cola y había que sacarlas una por una como COPIA.
+- **Causa**: `imprimirUna()` numeraba la requisición y la pasaba a `POR_DESPACHAR` en el mismo acto, ANTES de que el navegador mostrara su
+  diálogo, y el navegador no avisa si se imprimió o se canceló.
+- **Ahora son dos fases.** `POST requisiciones/imprimir` solo **numera** (RQ correlativo + talonario) y la deja en `POR_IMPRIMIR`, sin evento.
+  Mandarla otra vez antes de confirmar **conserva su número, no suma `impresiones` y no sale como COPIA** (puede actualizar el talonario).
+  `POST requisiciones/confirmar-impresion` (`imprimir_requisicion`, lote `{ids}`; `flujo.confirmarImpresion`) es lo que la pasa a
+  `POR_DESPACHAR`, escribe el evento `IMPRIMIR` (paso 7, con el talonario) y arranca el reloj de bodega. Es idempotente (confirmar una ya
+  confirmada no hace nada) y rechaza una sin numerar. Quien solo saca copias (autoriza/audita sin `imprimir_requisicion`) no puede reimprimir
+  una sin confirmar (409) ni confirmar (403).
+- **Pantalla** (`seguimiento/tab-por-validar.tsx` + `dialogo-confirmar-impresion.tsx`): tras abrir la impresión sale el modal "¿Salieron las N
+  requisiciones?" que **no se cierra con Esc ni clic afuera** y no tiene X: «Sí, salieron bien» confirma; «No salieron, imprimir de nuevo»
+  vuelve a abrir la impresión (sin llamar al servidor); «Decidir después» lo cierra y deja las requisiciones en la cola. Las numeradas sin
+  confirmar siguen en "Por imprimir" con la marca "Falta confirmar que salió impresa", se pueden seleccionar varias, **no vuelven a pedir
+  talonario** y tienen el botón "Ya salieron: confirmar (N)".
+- Una **pestaña con la versión anterior** solo llama a `imprimir`: las requisiciones quedan numeradas en la cola hasta que se confirmen desde
+  la versión nueva (falla en el lado seguro: nada desaparece). Sin migración ni seed. El tiempo del paso 7 ahora incluye el rato hasta la
+  confirmación.
+- **Verificado en local** (usuarios desechables borrados por id): 32 comprobaciones por API (numerar no avanza, mismo número y sin COPIA al
+  reenviar, talonario conservado o actualizado, 401/403/400, confirmar mueve a bodega con un solo evento, idempotencia, sin numerar, COPIA
+  solo después de confirmar, numeración sin saltos, lote) y 34 en navegador a 1500 y 390 px (Esc y clic afuera no cierran, sin desborde,
+  consola limpia). 16 pruebas unitarias de reposiciones siguen pasando.
 
 ## Insumos pasan a Inventario, con el costo aparte (2026-11-26, SOLO LOCAL, sin commitear)
 Un bodeguero quería dar de alta 4 insumos y para eso había que darle acceso a Recetas, donde hay costos y

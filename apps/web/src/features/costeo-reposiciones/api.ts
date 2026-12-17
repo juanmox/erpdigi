@@ -180,6 +180,12 @@ export const costeoReposicionesApi = {
       '/costeo/reposiciones/requisiciones/imprimir',
       { method: 'POST', body: JSON.stringify({ ids, ...(talonarios?.length ? { talonarios } : {}) }) },
     ),
+  // Confirmar que las requisiciones numeradas salieron impresas: recién ahí pasan a bodega.
+  confirmarImpresion: (ids: number[]) =>
+    apiFetch<ResultadoLote>('/costeo/reposiciones/requisiciones/confirmar-impresion', {
+      method: 'POST',
+      body: JSON.stringify({ ids }),
+    }),
   // Anotar o corregir el talonario de una requisición ya numerada (quien imprime, o un administrador).
   editarTalonario: (idReposicion: number, numeroTalonario: string) =>
     apiFetch<{ numeroTalonario: string; modificado: boolean }>(`/costeo/reposiciones/${idReposicion}/talonario`, {

@@ -15,7 +15,8 @@ import { cn } from '@/lib/utils'
 import { costeoReposicionesApi, type FiltrosSeguimiento } from '../api'
 import { NOMBRE_PASO, PASOS_VALIDACION, PERMISO_ASIGNAR_IMPRESORA, PERMISO_PASO } from '../flujo'
 import { imprimirRequisiciones } from '../imprimir'
-import type { FallaLote, FilaSeguimiento, ResultadoLote } from '../types'
+import type { FallaLote, FilaSeguimiento, ReposicionParaImprimir, ResultadoLote } from '../types'
+import { DialogoConfirmarImpresion } from './dialogo-confirmar-impresion'
 import { DialogoConsumo } from './dialogo-consumo'
 import { DialogoTalonario, type ItemTalonario } from './dialogo-talonario'
 import { TablaSeguimiento } from './tabla-seguimiento'
@@ -90,6 +91,8 @@ export function TabPorValidar({
   const [entregando, setEntregando] = useState(false)
   // Las requisiciones por numerar que se están por imprimir: piden su talonario (null = cerrado).
   const [pidiendoTalonario, setPidiendoTalonario] = useState<ItemTalonario[] | null>(null)
+  // Lo que se acaba de mandar a imprimir y falta confirmar que salió (null = nada).
+  const [porConfirmar, setPorConfirmar] = useState<ReposicionParaImprimir[] | null>(null)
   const [recibidos, setRecibidos] = useState<Record<number, string>>({})
   const [comentarios, setComentarios] = useState<Record<number, string>>({})
 
@@ -185,14 +188,19 @@ export function TabPorValidar({
     }
   }
 
-  // La cola "Por imprimir" solo trae requisiciones sin numerar: la primera impresión
-  // pide el talonario de cada una y recién con eso sigue.
+  // Las que todavía no tienen número piden el talonario de cada una; las que ya lo
+  // tienen (se mandaron antes y no se confirmó que salieran) lo conservan y no lo
+  // vuelven a pedir.
+  const seleccionadas = filas.filter((f) => seleccion.has(f.idReposicion))
+  const sinNumerar = seleccionadas.filter((f) => !f.requisicion)
+  const numeradas = seleccionadas.filter((f) => f.requisicion)
+
   function pedirTalonario() {
-    setPidiendoTalonario(
-      filas
-        .filter((f) => seleccion.has(f.idReposicion))
-        .map((f) => ({ idReposicion: f.idReposicion, etiqueta: f.codigo })),
-    )
+    if (sinNumerar.length === 0) {
+      void imprimir([])
+      return
+    }
+    setPidiendoTalonario(sinNumerar.map((f) => ({ idReposicion: f.idReposicion, etiqueta: f.codigo })))
   }
 
   async function imprimir(talonarios: { idReposicion: number; numeroTalonario: string }[]) {
@@ -202,13 +210,31 @@ export function TabPorValidar({
       setPidiendoTalonario(null)
       setFallidas(res.fallidas)
       if (res.reposiciones.length > 0) {
+        // Lo ya numerado y sin confirmar sigue en la cola: no se da por impresa hasta que
+        // quien imprime lo confirme (el navegador no dice si el diálogo se canceló).
+        setPorConfirmar(res.reposiciones)
         imprimirRequisiciones(res.reposiciones, usuario?.nombreCompleto ?? '', marca)
-        avisarExito(`${res.reposiciones.length} requisición(es) enviadas a imprimir.`)
       }
       setSeleccion(new Set())
       qc.invalidateQueries({ queryKey: ['costeo-reposiciones'] })
     } catch (e) {
       avisarError(e instanceof ApiError ? e.message : 'No se pudo imprimir')
+    } finally {
+      setPendiente(false)
+    }
+  }
+
+  async function confirmarImpresion(ids: number[]) {
+    setPendiente(true)
+    try {
+      const res = await costeoReposicionesApi.confirmarImpresion(ids)
+      setPorConfirmar(null)
+      setFallidas(res.fallidas)
+      if (res.hechas > 0) avisarExito(`${res.hechas} requisición(es) confirmadas: pasan a bodega.`)
+      setSeleccion(new Set())
+      qc.invalidateQueries({ queryKey: ['costeo-reposiciones'] })
+    } catch (e) {
+      avisarError(e instanceof ApiError ? e.message : 'No se pudo confirmar la impresión')
     } finally {
       setPendiente(false)
     }
@@ -266,7 +292,7 @@ export function TabPorValidar({
           : cola?.paso === 6
           ? 'Al autorizar se descuenta el papel del rollo montado ahora en la impresora asignada. Si todavía no tiene sus consumos, queda autorizada y el papel sale cuando el equipo de impresión los asigne.'
           : cola?.estado === 'por_imprimir'
-            ? 'Al imprimir se pide el número del talonario físico de cada una; con él se le asigna su número de requisición (RQ) y queda en bodega. Volver a imprimirla sale como COPIA.'
+            ? 'Al imprimir se pide el número del talonario físico de cada una y se les asigna su número de requisición (RQ). Después de mandarlas a imprimir tenés que confirmar que salieron: recién ahí pasan a bodega. Las que no confirmes siguen acá, con su número, para volver a imprimirlas (no cuentan como copia).'
             : cola?.estado === 'por_despachar'
               ? 'Cuando la requisición esté lista, marcala y se le avisa a quien la pidió y a su encargado de área: desde ahí el tiempo corre a cargo de ellos. Si la persona ya está en bodega, entregala directo.'
               : cola?.estado === 'por_recoger'
@@ -326,9 +352,21 @@ export function TabPorValidar({
           </Button>
         )}
         {cola?.estado === 'por_imprimir' && (
-          <Button size="sm" disabled={sel === 0 || pendiente} onClick={pedirTalonario}>
-            Imprimir requisiciones ({sel})
-          </Button>
+          <>
+            <Button size="sm" disabled={sel === 0 || pendiente} onClick={pedirTalonario}>
+              Imprimir requisiciones ({sel})
+            </Button>
+            {numeradas.length > 0 && (
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={pendiente}
+                onClick={() => confirmarImpresion(numeradas.map((f) => f.idReposicion))}
+              >
+                Ya salieron: confirmar ({numeradas.length})
+              </Button>
+            )}
+          </>
         )}
         {cola?.estado === 'por_despachar' && (
           <>
@@ -388,6 +426,17 @@ export function TabPorValidar({
         pendiente={pendiente}
         onCerrar={() => setDevolviendo(false)}
         onConfirmar={devolver}
+      />
+
+      <DialogoConfirmarImpresion
+        cantidad={porConfirmar?.length ?? 0}
+        etiquetas={(porConfirmar ?? []).map((r) =>
+          r.requisicion ? `RQ-${String(r.requisicion.numero).padStart(6, '0')}` : r.codigoRepo,
+        )}
+        pendiente={pendiente}
+        onSalieron={() => porConfirmar && confirmarImpresion(porConfirmar.map((r) => r.idReposicion))}
+        onReimprimir={() => porConfirmar && imprimirRequisiciones(porConfirmar, usuario?.nombreCompleto ?? '', marca)}
+        onDespues={() => setPorConfirmar(null)}
       />
 
       <DialogoTalonario

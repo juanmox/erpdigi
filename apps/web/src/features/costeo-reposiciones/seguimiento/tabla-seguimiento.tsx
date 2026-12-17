@@ -180,6 +180,9 @@ export function TablaSeguimiento({
                     </Badge>
                   )}
                   {f.requisicion && <div className="text-[11px] text-ink-muted">RQ-{String(f.requisicion.numero).padStart(6, '0')}</div>}
+                  {f.requisicion && f.estado === 'POR_IMPRIMIR' && (
+                    <div className="text-[11px] font-medium text-amber-600">Falta confirmar que salió impresa</div>
+                  )}
                   {f.requisicion && !f.requisicion.numeroTalonario && f.acciones.editarTalonario && (
                     <div className="text-[11px] font-medium text-amber-600">Falta talonario</div>
                   )}
