@@ -110,7 +110,7 @@ export function resumirMateriales(
 }
 
 /** Reposiciones con algún defecto salido de esa impresora (o la de la cabecera). */
-const condicionImpresora = (idImpresora: number) => ({
+export const condicionImpresora = (idImpresora: number) => ({
   OR: [{ idImpresora }, { defectos: { some: { idImpresora } } }],
 });
 
@@ -454,7 +454,13 @@ export class CosteoReportesService {
             include: {
               lineaProduccion: { select: { codigoLine: true } },
               producto: {
-                select: { codigo: true, estilo: { select: { nombre: true } } },
+                select: {
+                  codigo: true,
+                  estilo: { select: { nombre: true } },
+                  // El subcliente sale del PRODUCTO de cada prenda repuesta: es la
+                  // única atribución inequívoca (la reposición es de la orden entera).
+                  subcliente: { select: { nombre: true } },
+                },
               },
               talla: { select: { nombre: true } },
               pieza: { select: { nombre: true } },
@@ -812,11 +818,19 @@ export class CosteoReportesService {
         ...new Set(rp.defectos.map((d) => d.departamento.nombre)),
       ].join(' | '),
       defecto: rp.defectos.map((d) => d.defecto.nombre).join(' | '),
+      // Los subclientes de las prendas repuestas (varios si la reposición mezcla). Vacío
+      // si es de un cliente directo o si no trae prendas (las migradas del legacy).
+      subcliente: unicos(rp.prendas.map((p) => p.producto.subcliente?.nombre)),
       defectos: rp.defectos.map((d) => ({
         orden: d.orden,
         defecto: d.defecto.nombre,
         departamento: d.departamento.nombre,
         responsable: d.empleado?.nombres ?? null,
+        subcliente: unicos(
+          rp.prendas
+            .filter((p) => p.idReposicionDefecto === d.idReposicionDefecto)
+            .map((p) => p.producto.subcliente?.nombre),
+        ),
         yardasPapel: Number(d.yardasPapel),
         yardasTela: Number(d.yardasTela),
         impresora: d.impresora?.codigo ?? null,
@@ -879,6 +893,7 @@ export class CosteoReportesService {
           ),
           item: p.lineaProduccion?.codigoLine ?? null,
           estilo: p.producto.estilo?.nombre ?? null,
+          subcliente: p.producto.subcliente?.nombre ?? null,
           talla: p.talla.nombre,
           pieza: p.pieza.nombre,
           cantidad: p.cantidad,
@@ -1185,17 +1200,19 @@ export class CosteoReportesService {
         // fila (si se repitiera por prenda se duplicarían las yardas); el detalle
         // por talla está en la hoja "Prendas repuestas".
         resumirPrendas(x.prendas),
-        '', // Subcliente
+        // Los subclientes de las prendas repuestas (vacío si no trae prendas o es cliente directo).
+        x.subcliente ?? '',
         '', // Talla
         '', // Cantidad
         x.codigoRepo ?? '',
         x.departamento,
         x.defecto,
       ];
-      if (x.tipo === 'MATERIALES') {
-        // Una fila por material: es lo que permite agrupar por insumo. Las
-        // columnas de papel y tela quedan vacías, no en 0 — un 0 se lee como
-        // "se entregaron cero yardas" y acá no se entregó papel en absoluto.
+      // Una fila por material: es lo que permite agrupar por insumo. Las columnas de papel
+      // y tela quedan vacías, no en 0 — un 0 se lee como "se entregaron cero yardas" y acá
+      // no se entregó papel en absoluto. Una reimpresión puede llevar además materiales:
+      // salen en filas propias, después de su fila de papel y tela.
+      const filasDeMateriales = () => {
         for (const m of x.materiales)
           filas.push({
             fecha: x.fecha,
@@ -1216,6 +1233,9 @@ export class CosteoReportesService {
               '', // Rollo: un material requisado no sale del rollo
             ],
           });
+      };
+      if (x.tipo === 'MATERIALES') {
+        filasDeMateriales();
         continue;
       }
       filas.push({
@@ -1239,6 +1259,7 @@ export class CosteoReportesService {
           x.rollo ?? '',
         ],
       });
+      filasDeMateriales();
     }
 
     // Ordenadas por fecha para que la hoja se lea como una línea de tiempo:
@@ -1310,6 +1331,7 @@ export class CosteoReportesService {
       // Al final, para no correr ninguna columna de un archivo ya armado.
       'Prendas',
       'Rollo',
+      'Subcliente',
     ]);
     encRep.eachCell((c) => Object.assign(c, negrita));
     for (const x of d.detalleReposiciones)
@@ -1331,10 +1353,12 @@ export class CosteoReportesService {
         resumirMateriales(x.materiales),
         resumirPrendas(x.prendas),
         x.rollo ?? '',
+        x.subcliente ?? '',
       ]);
     rep.columns.forEach(
       (c, i) =>
-        (c.width = i === 5 || i === 9 || i === 11 || i === 12 ? 26 : 14),
+        (c.width =
+          i === 5 || i === 9 || i === 11 || i === 12 || i === 14 ? 26 : 14),
     );
 
     // Una fila por DEFECTO de cada reposición, con su propio consumo: las yardas de
@@ -1355,6 +1379,7 @@ export class CosteoReportesService {
       'Impresora',
       'Tela',
       'Rollo',
+      'Subcliente',
     ]);
     encDef.eachCell((c) => Object.assign(c, negrita));
     for (const x of d.detalleReposiciones)
@@ -1373,9 +1398,10 @@ export class CosteoReportesService {
           df.impresora ?? '',
           df.tela ?? '',
           df.rollo ?? '',
+          df.subcliente ?? '',
         ]);
     defs.views = [{ state: 'frozen', ySplit: 1 }];
-    defs.autoFilter = { from: 'A1', to: 'M1' };
+    defs.autoFilter = { from: 'A1', to: 'N1' };
     defs.columns.forEach(
       (c, i) =>
         (c.width =
@@ -1400,6 +1426,7 @@ export class CosteoReportesService {
       'Defecto',
       // Al final, para no correr ninguna columna de un archivo ya armado.
       'Item',
+      'Subcliente',
     ]);
     encPre.eachCell((c) => Object.assign(c, negrita));
     for (const x of d.detalleReposiciones)
@@ -1417,9 +1444,10 @@ export class CosteoReportesService {
           p.departamento,
           p.defecto,
           p.item ?? '',
+          p.subcliente ?? '',
         ]);
     pre.views = [{ state: 'frozen', ySplit: 1 }];
-    pre.autoFilter = { from: 'A1', to: 'L1' };
+    pre.autoFilter = { from: 'A1', to: 'M1' };
     pre.columns.forEach(
       (c, i) => (c.width = i === 2 || i === 4 || i === 6 || i === 10 ? 24 : 14),
     );

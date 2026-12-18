@@ -1,3 +1,4 @@
+import { resumirMaterialesParaSheets } from '../../common/prendas-texto';
 import {
   type CeldaHoja,
   serieDeDia,
@@ -33,6 +34,15 @@ export interface ReposicionParaSolicitud {
   prioridadDespacho: string | null;
   solicitante: string | null;
   comentario: string | null;
+  /** Materiales que lleva además de la tela: se anotan en COMENTARIOS (columna Y). */
+  reposicionInsumos?: {
+    cantidad: unknown;
+    insumo: {
+      codigo: string;
+      descripcion: string;
+      unidad: { nombre: string };
+    };
+  }[];
   ordenProduccion: { correlativo: number };
   defectos: {
     idReposicionDefecto: number;
@@ -92,7 +102,17 @@ export function filasSolicitud(
   const dia = (d: Date) =>
     serieDeDia(d.getUTCFullYear(), d.getUTCMonth() + 1, d.getUTCDate());
 
-  return r.defectos.map((d) => {
+  // Los materiales de una reposición mixta van una sola vez, en la fila del primer defecto.
+  const materiales = resumirMaterialesParaSheets(
+    (r.reposicionInsumos ?? []).map((m) => ({
+      codigo: m.insumo.codigo,
+      descripcion: m.insumo.descripcion,
+      cantidad: Number(m.cantidad),
+      unidad: m.insumo.unidad.nombre,
+    })),
+  );
+
+  return r.defectos.map((d, i) => {
     const prendas = r.prendas.filter(
       (p) => p.idReposicionDefecto === d.idReposicionDefecto,
     );
@@ -139,7 +159,12 @@ export function filasSolicitud(
       d.insumoTela?.descripcion ?? null, // V: la tela, con su nombre registrado
       d.impresora?.codigo.replace(/\s+/g, '') ?? null, // W: impresora
       null, // X
-      r.comentario, // Y
+      [
+        r.comentario?.trim(),
+        i === 0 && materiales ? `Materiales: ${materiales}` : '',
+      ]
+        .filter((t) => t)
+        .join(' | ') || null, // Y
     ];
   });
 }

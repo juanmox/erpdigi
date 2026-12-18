@@ -44,3 +44,22 @@ describe('comentarioParaSheets', () => {
     expect(comentarioParaSheets(undefined, [])).toBe('');
   });
 });
+
+describe('comentarioParaSheets con materiales', () => {
+  it('los materiales van al final, después de las piezas', () => {
+    expect(
+      comentarioParaSheets(
+        'Se rompió',
+        prendas.slice(0, 1),
+        '173002 PAPEL × 2 YARDAS',
+      ),
+    ).toBe(
+      'Se rompió | Piezas: BSN-FB01N M×1 MANGA IZQ | Materiales: 173002 PAPEL × 2 YARDAS',
+    );
+  });
+
+  it('sin materiales no cambia nada', () => {
+    expect(comentarioParaSheets('Solo tela', [], '')).toBe('Solo tela');
+    expect(comentarioParaSheets(null, [], null)).toBe('');
+  });
+});

@@ -134,6 +134,7 @@ export function imprimirReporteConsumo(d: ReporteConsumo, marca: MarcaEmpresa) {
       (x) => `<tr>
       <td>${fecha(x.fecha)}</td>
       <td class="mono">${esc(x.orden)}</td>
+      <td>${esc(x.subcliente)}</td>
       <td class="mono">${esc(x.codigoRepo)}</td>
       <td>${x.tipo === 'MATERIALES' ? 'Materiales' : 'Reimpresión'}</td>
       <td>${esc(x.departamento)}</td>
@@ -218,10 +219,10 @@ export function imprimirReporteConsumo(d: ReporteConsumo, marca: MarcaEmpresa) {
   <h2>Detalle de reposiciones</h2>
   <table>
     <thead><tr>
-      <th>Fecha</th><th>OP</th><th>No. repo</th><th>Tipo</th><th>Departamento</th><th>Defecto</th>
+      <th>Fecha</th><th>OP</th><th>Subcliente</th><th>No. repo</th><th>Tipo</th><th>Departamento</th><th>Defecto</th>
       <th>Impresora</th><th>Rollo</th><th class="n">Yd papel</th><th>Tela</th><th class="n">Yd tela</th><th>Materiales</th><th>Prendas</th>
     </tr></thead>
-    <tbody>${filasRepo || '<tr><td colspan="13">Sin reposiciones en el rango.</td></tr>'}${avisoTope(d.detalleReposiciones.length, 13)}</tbody>
+    <tbody>${filasRepo || '<tr><td colspan="14">Sin reposiciones en el rango.</td></tr>'}${avisoTope(d.detalleReposiciones.length, 14)}</tbody>
   </table>
 
   <h2>Materiales de las órdenes</h2>

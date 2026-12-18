@@ -143,10 +143,12 @@ export function ReposicionesPage() {
   const [campos, setCampos] = useState(campoVacio())
   // Los defectos (mínimo uno). Cada uno con su departamento y sus prendas.
   const [defectosForm, setDefectosForm] = useState<DefectoForm[]>(() => [defectoVacio()])
-  // REIMPRESION (papel + tela) o MATERIALES (N insumos). Son excluyentes: el
-  // CHECK `ck_reposicion_tipo_regla` las separa en la base, así que una mezcla
-  // ni siquiera es representable.
-  const [esMateriales, setEsMateriales] = useState(false)
+  // Lo que lleva la reposición: papel y tela (reimpresión), materiales, o las dos cosas. Son
+  // independientes: activar una NO borra lo cargado en la otra, en el orden que se llene.
+  const [llevaReimpresion, setLlevaReimpresion] = useState(true)
+  const [llevaMateriales, setLlevaMateriales] = useState(false)
+  // Solo materiales (sin papel ni tela): es el tipo MATERIALES del servidor.
+  const esMateriales = !llevaReimpresion
   const [materiales, setMateriales] = useState<LineaMaterial[]>([])
   const [guardando, setGuardando] = useState(false)
   // La ruta de ESTA reposición, para quien puede elegir. Sin valor por defecto a propósito: uno
@@ -234,7 +236,8 @@ export function ReposicionesPage() {
           prioridadDespacho: r.prioridadDespacho ?? '',
           solicitante: r.solicitante ?? '',
         })
-        setEsMateriales(r.tipo === 'MATERIALES')
+        setLlevaReimpresion(r.tipo !== 'MATERIALES')
+        setLlevaMateriales(r.reposicionInsumos.length > 0)
         setMateriales(
           r.reposicionInsumos.map((m) => ({
             idInsumo: m.insumo.idInsumo,
@@ -443,7 +446,9 @@ export function ReposicionesPage() {
       faltan.push({ campo: marca(defectosForm[0].clave, 'consumo-papel'), seccion: 'Consumos', etiqueta: 'Al menos un defecto tiene que haber gastado papel' })
     if (conConsumo && faltan.every((f) => !f.campo.includes(':consumo-')) && !algunDefectoConPapel(defectosForm.map((d) => d.consumo)))
       faltan.push({ campo: marca(defectosForm[0].clave, 'consumo-papel'), seccion: 'Consumos', etiqueta: 'Al menos un defecto tiene que haber gastado papel' })
-    if (esMateriales && materiales.length === 0)
+    if (!llevaReimpresion && !llevaMateriales)
+      faltan.push({ campo: 'tipoLleva', seccion: 'Qué lleva la reposición', etiqueta: 'Marcar papel y tela, materiales, o ambos' })
+    if (llevaMateriales && materiales.length === 0)
       faltan.push({ campo: 'materiales', seccion: 'Materiales', etiqueta: 'Agregar al menos un material' })
     return faltan
   }
@@ -488,16 +493,18 @@ export function ReposicionesPage() {
               }
             : {}),
         })),
-        ...(esMateriales
+        // Los materiales y la calandra se mandan según lo que lleve: las dos cosas conviven.
+        ...(llevaMateriales
           ? {
               materiales: materiales.map((m) => ({
                 idInsumo: m.idInsumo,
                 cantidad: Number(m.cantidad),
               })),
             }
-          : {
-              idCalandra: campos.idCalandra ? Number(campos.idCalandra) : undefined,
-            }),
+          : {}),
+        ...(llevaReimpresion
+          ? { idCalandra: campos.idCalandra ? Number(campos.idCalandra) : undefined }
+          : {}),
         ...(pideSolicitud
           ? {
               fechaExportacion: campos.fechaExportacion || undefined,
@@ -770,35 +777,51 @@ export function ReposicionesPage() {
               </div>
             </div>
 
-            <label className="flex items-start gap-2 rounded-md border border-border p-3">
-              <Checkbox
-                className="mt-0.5"
-                checked={esMateriales}
-                onCheckedChange={(v) => {
-                  const marcado = v === true
-                  setEsMateriales(marcado)
-                  // Cambiar de tipo vuelve obsoleta cualquier marca de
-                  // "falta completar" anterior: los campos que se evaluan
-                  // son otros.
-                  setCamposInvalidos(new Set())
-                  // Al cambiar de tipo se limpia lo del otro. Dejarlo cargado
-                  // haria que el servidor rechace la reposicion por mezclar
-                  // los dos tipos, que son excluyentes.
-                  if (marcado) {
-                    setCampos((prev) => ({ ...prev, idCalandra: '' }))
-                  } else {
-                    setMateriales([])
-                  }
-                }}
-              />
-              <span className="text-sm">
-                <span className="font-medium text-ink">Materiales</span>
-                <span className="mt-0.5 block text-xs text-ink-faint">
-                  Requisicion de insumos de bodega en lugar de una reimpresion. No lleva
-                  papel ni tela, y no se descuenta de ningun rollo.
+            {/* Lo que lleva la reposición. Las dos casillas son independientes: marcar una no
+                borra lo cargado en la otra, en el orden que se llene. */}
+            <div
+              data-campo="tipoLleva"
+              tabIndex={-1}
+              className={
+                invalido('tipoLleva')
+                  ? 'space-y-2 rounded-md ring-2 ring-destructive/60 ring-offset-2 ring-offset-background'
+                  : 'space-y-2'
+              }
+            >
+              <label className="flex items-start gap-2 rounded-md border border-border p-3">
+                <Checkbox
+                  className="mt-0.5"
+                  checked={llevaReimpresion}
+                  onCheckedChange={(v) => {
+                    setLlevaReimpresion(v === true)
+                    setCamposInvalidos(new Set())
+                  }}
+                />
+                <span className="text-sm">
+                  <span className="font-medium text-ink">Papel y tela (reimpresión)</span>
+                  <span className="mt-0.5 block text-xs text-ink-faint">
+                    La reposición gasta papel y/o tela. El papel se descuenta del rollo montado.
+                  </span>
                 </span>
-              </span>
-            </label>
+              </label>
+              <label className="flex items-start gap-2 rounded-md border border-border p-3">
+                <Checkbox
+                  className="mt-0.5"
+                  checked={llevaMateriales}
+                  onCheckedChange={(v) => {
+                    setLlevaMateriales(v === true)
+                    setCamposInvalidos(new Set())
+                  }}
+                />
+                <span className="text-sm">
+                  <span className="font-medium text-ink">Materiales</span>
+                  <span className="mt-0.5 block text-xs text-ink-faint">
+                    Requisición de insumos de bodega (hilo, etiquetas…). Puede ir sola o junto con
+                    papel y tela; no se descuenta de ningún rollo.
+                  </span>
+                </span>
+              </label>
+            </div>
 
             {!esMateriales && !mostrarConsumo && (
               <p className="text-ink-faint rounded-md bg-black/[0.03] px-3 py-2 text-xs dark:bg-white/[0.04]">
@@ -994,7 +1017,7 @@ export function ReposicionesPage() {
               </Button>
             </div>
 
-            {esMateriales ? (
+            {llevaMateriales && (
               <div
                 data-campo="materiales"
                 tabIndex={-1}
@@ -1012,7 +1035,9 @@ export function ReposicionesPage() {
                   disabled={guardando}
                 />
               </div>
-            ) : (
+            )}
+
+            {llevaReimpresion && (
               <div className="rounded-md border border-border p-3">
                 <div className="grid gap-3 sm:grid-cols-2">
                   <div>
@@ -1142,17 +1167,22 @@ export function ReposicionesPage() {
                       )}
                     </TableCell>
                     <TableCell className="whitespace-normal text-xs">
-                      {r.tipo === 'MATERIALES'
-                        ? resumirMateriales(
-                            r.reposicionInsumos.map((m) => ({
-                              codigo: m.insumo.codigo,
-                              cantidad: m.cantidad,
-                              unidad: m.insumo.unidad.nombre,
-                            })),
-                          )
-                        : r.consumoAsignadoEn || r.impresora
-                          ? `${r.yardasPapel} yd papel · ${r.yardasTela} yd tela`
-                          : 'Consumos pendientes'}
+                      {[
+                        r.tipo === 'MATERIALES'
+                          ? ''
+                          : r.consumoAsignadoEn || r.impresora
+                            ? `${r.yardasPapel} yd papel · ${r.yardasTela} yd tela`
+                            : 'Consumos pendientes',
+                        resumirMateriales(
+                          r.reposicionInsumos.map((m) => ({
+                            codigo: m.insumo.codigo,
+                            cantidad: m.cantidad,
+                            unidad: m.insumo.unidad.nombre,
+                          })),
+                        ),
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')}
                     </TableCell>
                     <TableCell>
                       <Badge variant="outline" className={`whitespace-nowrap ${claseEstado(r)}`}>

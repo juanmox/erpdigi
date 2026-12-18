@@ -505,11 +505,12 @@ export function ReportesPage() {
               <ConteoFilas total={data.detalleReposiciones.length} />
             </TituloSeccion>
             <div className="overflow-x-auto rounded-md border border-border">
-              <Table className="min-w-[1100px]">
+              <Table className="min-w-[1200px]">
                 <TableHeader>
                   <TableRow>
                     <TableHead>Fecha</TableHead>
                     <TableHead>OP</TableHead>
+                    <TableHead>Subcliente</TableHead>
                     <TableHead>No. repo</TableHead>
                     <TableHead>Tipo</TableHead>
                     <TableHead>Departamento</TableHead>
@@ -530,6 +531,7 @@ export function ReportesPage() {
                     <TableRow key={i}>
                       <TableCell>{fecha(x.fecha)}</TableCell>
                       <TableCell className="font-mono text-xs">{x.orden}</TableCell>
+                      <TableCell className="break-words whitespace-normal">{x.subcliente ?? '—'}</TableCell>
                       <TableCell className="font-mono text-xs">{x.codigoRepo ?? '—'}</TableCell>
                       <TableCell>{x.tipo === 'MATERIALES' ? 'Materiales' : 'Reimpresión'}</TableCell>
                       <TableCell className="break-words whitespace-normal">{x.departamento}</TableCell>

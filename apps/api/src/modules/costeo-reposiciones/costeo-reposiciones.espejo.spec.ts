@@ -36,6 +36,8 @@ function armar(opciones: {
   area?: string | null;
   /** Con lo que DT1 captura solo para la hoja de solicitudes. */
   conDatosDeSolicitud?: boolean;
+  /** Materiales que la reposición lleva además de la tela (requisición mixta). */
+  conMateriales?: boolean;
 }) {
   const filas: Record<string, unknown[][]> = {};
   const sheets = {
@@ -104,6 +106,26 @@ function armar(opciones: {
           solicitante: 'CALIDAD FINAL',
         }
       : {}),
+    reposicionInsumos: opciones.conMateriales
+      ? [
+          {
+            cantidad: '2',
+            insumo: {
+              codigo: '173002',
+              descripcion: 'PAPEL ADHESIVO',
+              unidad: { nombre: 'YARDAS' },
+            },
+          },
+          {
+            cantidad: '12',
+            insumo: {
+              codigo: '61601403',
+              descripcion: 'ETIQUETA',
+              unidad: { nombre: 'UNIDAD' },
+            },
+          },
+        ]
+      : [],
     defectos,
     prendas: opciones.conPrendas
       ? [
@@ -146,6 +168,25 @@ function armar(opciones: {
 }
 
 describe('espejo de reposiciones a Google Sheets', () => {
+  it('con tela y materiales: la tela va normal y los materiales en el comentario, una sola vez', async () => {
+    const t = armar({
+      comentario: 'Mancha',
+      conPrendas: false,
+      dosDefectos: true,
+      conMateriales: true,
+    });
+    await t.correr();
+    const [fila1, fila2] = t.filas['Registro'];
+    // La tela se registra como siempre.
+    expect(fila1[9]).toBe('JERSEY 220');
+    expect(fila1[10]).toBe(0.5);
+    // Los materiales van en el comentario de la primera fila, y solo ahí.
+    expect(fila1[15]).toBe(
+      'Mancha | Materiales: 173002 PAPEL ADHESIVO × 2 YARDAS · 61601403 ETIQUETA × 12 UNIDAD',
+    );
+    expect(fila2[15]).toBe('');
+  });
+
   it('comentario del ERP + piezas por ítem, en "Registro" (col. P)', async () => {
     const t = armar({
       comentario: 'Se rompió en el calandrado',

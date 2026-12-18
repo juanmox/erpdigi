@@ -134,6 +134,10 @@ const PERMISOS_COSTEO = [
   // Lo traen los roles REPOSICION_AUDITORIA y REPOSICION_ADMINISTRACION; ADMIN y ADMIN_IT_COSTEO
   // lo reciben por estar acá. Pide motivo y deja rastro; no genera avisos ni cola propia.
   'costeo.reposicion.corregir_consumo',
+  // Descargar a Excel el reporte de reposiciones para auditoría (el «Detalle de reposiciones»
+  // con subcliente y filtros propios). Lo traen ADMIN, ADMIN_IT_COSTEO y REPOSICION_AUDITORIA;
+  // a otra persona se le da con el rol aditivo REPOSICIONES_REPORTE.
+  'costeo.reposicion.exportar',
   // Mantenimiento del catálogo de piezas de una prenda (cuello, manga…) que se
   // elige en Reposiciones. Lo reciben ADMIN, ADMIN_IT_COSTEO y los roles que
   // listan el permiso abajo; asignable a otro rol desde /roles.
@@ -300,6 +304,13 @@ const ROLES_GRANULARES_COSTEO: Array<[codigo: string, nombre: string, permisos: 
     'Inventario de rollos — Reporte de consumos',
     ['costeo.rollo.ver', 'costeo.rollo.exportar_consumos'],
   ],
+  // El reporte de reposiciones para auditoría, para quien los administradores elijan desde
+  // /usuarios. Aditivo. `ver` porque el botón vive en Seguimiento de reposiciones.
+  [
+    'REPOSICIONES_REPORTE',
+    'Reposiciones — Reporte de auditoría (Excel)',
+    ['costeo.reposicion.ver', 'costeo.reposicion.exportar'],
+  ],
   // Solo la asignación de impresora y consumos de las reposiciones, para dársela desde
   // /usuarios a quien no sea Operador de impresión ni Diseño. Aditivo.
   [
@@ -337,6 +348,8 @@ const ROLES_GRANULARES_COSTEO: Array<[codigo: string, nombre: string, permisos: 
       // Si el consumo viene mal lo corrige ella misma en vez de devolver la reposición
       // y empezar de cero (2026-12-16). `rollo.ver` es la lista de impresoras del diálogo.
       'costeo.reposicion.corregir_consumo',
+      // El reporte de reposiciones en Excel para auditar (2026-12-18).
+      'costeo.reposicion.exportar',
       'costeo.rollo.ver',
     ],
   ],
@@ -934,6 +947,8 @@ const DESCRIPCIONES_PERMISOS: Record<string, string> = {
   'costeo.reposicion.sin_validacion':
     'EXCEPCIÓN: registrar reposiciones que se autorizan en el acto, sin pasar por las validaciones. Esas reposiciones no tienen corte ni semáforo. Se asigna con el rol REPOSICION_SIN_VALIDACION',
   'costeo.reposicion.metricas': 'Ver las métricas de tiempo del flujo de reposiciones (por paso y por validador)',
+  'costeo.reposicion.exportar':
+    'Descargar a Excel el reporte de reposiciones para auditoría: el detalle de cada reposición con su subcliente, planta, estado y quién la registró, con filtros por período, cliente, departamento, defecto e impresora',
   'costeo.reposicion.editar':
     'Corregir datos de una reposición ya registrada (planta, calandra, bodega SAC, comentario, defecto y departamento)',
   'costeo.reposicion.configurar':

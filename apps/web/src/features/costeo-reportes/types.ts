@@ -77,6 +77,8 @@ export interface DetalleReposicion {
   tipo: 'REIMPRESION' | 'MATERIALES'
   departamento: string
   defecto: string
+  /** Subcliente(s) de las prendas repuestas. null si es cliente directo o no trae prendas. */
+  subcliente: string | null
   impresora: string | null
   tipoPapel: string | null
   rollo: string | null

@@ -142,7 +142,8 @@ export class CrearReposicionDto {
   codigoOp!: string;
 
   /**
-   * REIMPRESION (papel + tela) o MATERIALES (N insumos). Son EXCLUYENTES.
+   * REIMPRESION (papel + tela, que puede llevar además `materiales`) o MATERIALES (solo
+   * N insumos, sin papel ni tela). Desde 2026-12-18 los materiales conviven con la tela.
    *
    * ⚠️ El tipo decide qué se exige, pero las reglas se verifican contra lo que
    * de verdad llegó, no contra este campo: si el servicio confiara en él, un

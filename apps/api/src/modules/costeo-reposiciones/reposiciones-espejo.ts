@@ -3,7 +3,11 @@ import {
   formatearFechaSheets,
   GoogleSheetsService,
 } from '../../common/google-sheets/google-sheets.service';
-import { comentarioParaSheets, etiquetaItem } from '../../common/prendas-texto';
+import {
+  comentarioParaSheets,
+  etiquetaItem,
+  resumirMaterialesParaSheets,
+} from '../../common/prendas-texto';
 import type { PrismaService } from '../../prisma/prisma.service';
 
 /** Lo mínimo de una reposición que el espejo necesita. */
@@ -17,6 +21,18 @@ export interface ReposicionParaEspejo {
   /** Planta de origen (DT1 / DT2); null en las anteriores al campo y en empresas sin áreas. */
   area: { codigo: string } | null;
   comentario: string | null;
+  /**
+   * Los materiales que la reposición lleva además de la tela (una requisición mixta). La
+   * hoja no tiene columnas de material: van dentro del comentario de la primera fila.
+   */
+  reposicionInsumos?: {
+    cantidad: unknown;
+    insumo: {
+      codigo: string;
+      descripcion: string;
+      unidad: { nombre: string };
+    };
+  }[];
   /** Los defectos (1..N): cada uno con su departamento, responsable y consumo propio. */
   defectos: {
     idReposicionDefecto: number;
@@ -88,6 +104,14 @@ export async function espejarReposicionEnSheets(
   // ("Piezas: BSNS-VB-0003W (7013425919-4) S×6 MANGA IZQ"), y la Q "AREA" (DT1 / DT2).
   // ⚠️ La hoja necesita el encabezado "AREA" en la columna Q; sin él el dato igual se escribe,
   // pero Data Studio no sabe cómo llamarlo.
+  const materiales = resumirMaterialesParaSheets(
+    (detalle.reposicionInsumos ?? []).map((m) => ({
+      codigo: m.insumo.codigo,
+      descripcion: m.insumo.descripcion,
+      cantidad: Number(m.cantidad),
+      unidad: m.insumo.unidad.nombre,
+    })),
+  );
   const filasRegistro = detalle.defectos.map((d, i) => [
     fechaTexto,
     detalle.ordenProduccion.codigo,
@@ -117,6 +141,8 @@ export async function espejarReposicionEnSheets(
           pieza: p.pieza.nombre,
           cantidad: p.cantidad,
         })),
+      // Los materiales de la reposición, una sola vez (en la primera fila).
+      i === 0 ? materiales : null,
     ),
     // Columna Q "AREA" (planta de origen: DT1 / DT2), AL FINAL como la P "Comentario": no
     // corre ninguna de las columnas que ya leen los Dashboards. Vacía si no hay área. Solo en

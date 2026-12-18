@@ -437,10 +437,8 @@ export class CosteoReposicionesService {
       throw new BadRequestException(
         'No se puede registrar: una reposición de materiales necesita al menos un material.',
       );
-    if (tipo !== 'MATERIALES' && materiales.length > 0)
-      throw new BadRequestException(
-        'No se puede registrar: una reimpresión no lleva materiales: son excluyentes.',
-      );
+    // Una reimpresión (papel y tela) PUEDE llevar además materiales: conviven
+    // (decisión del usuario, 2026-12-18). Solo el tipo MATERIALES excluye papel y tela.
 
     // Defectos y departamentos: uno retirado del catálogo no se ofrece, pero lo que
     // llega pasa por el navegador y puede venir viejo.

@@ -22,6 +22,30 @@ import type {
   TipoReposicion,
 } from './types'
 
+/** Filtros del reporte de reposiciones para auditoría (todos opcionales). */
+export interface FiltrosReporteAuditoria {
+  desde?: string
+  hasta?: string
+  idCliente?: string
+  idSubcliente?: string
+  idArea?: string
+  idDepartamento?: string
+  idDefecto?: string
+  idImpresora?: string
+  tipo?: 'REIMPRESION' | 'MATERIALES'
+  estado?: 'todas'
+  incluirAnuladas?: boolean
+}
+
+export interface OpcionesReporteAuditoria {
+  clientes: { idCliente: number; nombre: string; activo: boolean }[]
+  subclientes: { idSubcliente: number; nombre: string; cliente: string; activo: boolean }[]
+  areas: { idArea: number; codigo: string; nombre: string; activo: boolean }[]
+  departamentos: { idDepartamento: number; nombre: string; activo: boolean }[]
+  defectos: { idDefecto: number; nombre: string; activo: boolean }[]
+  impresoras: { idImpresora: number; codigo: string; activo: boolean }[]
+}
+
 export interface MaterialBody {
   idInsumo: number
   cantidad: number
@@ -135,6 +159,15 @@ export const costeoReposicionesApi = {
   seguimiento: (f: FiltrosSeguimiento) => apiFetch<PaginaSeguimiento>(`/costeo/reposiciones/seguimiento?${qs(f)}`),
   exportarSeguimiento: (f: FiltrosSeguimiento) =>
     descargarArchivo(`/costeo/reposiciones/seguimiento/exportar?${qs({ ...f, pagina: undefined })}`, `reposiciones-${hoyGT()}.xlsx`),
+  opcionesReporteAuditoria: () => apiFetch<OpcionesReporteAuditoria>('/costeo/reportes/reposiciones/opciones'),
+  /** Descarga el Excel de reposiciones para auditoría con los filtros dados. */
+  exportarReporteAuditoria: (f: FiltrosReporteAuditoria) =>
+    descargarArchivo(
+      `/costeo/reportes/reposiciones/excel?${qs(f)}`,
+      f.desde || f.hasta
+        ? `reposiciones_${f.desde ?? 'inicio'}_a_${f.hasta ?? hoyGT()}.xlsx`
+        : `reposiciones_${hoyGT()}.xlsx`,
+    ),
   eventos: (idReposicion: number) => apiFetch<EventoReposicion[]>(`/costeo/reposiciones/${idReposicion}/eventos`),
   paraImprimir: (idReposicion: number) =>
     apiFetch<ReposicionParaImprimir>(`/costeo/reposiciones/${idReposicion}/para-imprimir`),

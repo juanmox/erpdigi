@@ -203,7 +203,7 @@ solo con letras y números, y espejo a Sheets durante la transición.
 - ⚠️ El id 1 de `produccion.tipo_orden` es NORMAL y es el DEFAULT de la línea: no renumerarlo.
 - `linea_produccion.prioridad` queda como registro del texto original; manda `id_tipo_orden`.
 
-## Dashboard Prod. — métricas del MES (2026-12-17, SOLO LOCAL, sin commitear)
+## Dashboard Prod. — métricas del MES (2026-12-17, desplegado el 2026-12-18)
 Página `/produccion/dashboard` (menú "Dashboard Prod.", código `DP`), de tres pestañas pensadas como una historia: **Planta** (¿qué pasó en las
 estaciones?), **Entregas** (¿qué se vence?) y **Tipos y exportación** (¿qué clase de trabajo es y qué sale?). Cada una abre con una frase armada por el
 servidor. Filtros fijos arriba: cliente, deporte, estilo y período (semana ISO actual por defecto, anterior, próxima o rango de fechas); `Las dos empresas`
@@ -227,7 +227,10 @@ con `produccion.consolidado.ver`. Los filtros viven en la URL, así que el enlac
 - **Verificado en local** (copia de producción, 162 lecturas): cada número cuadrado con SQL independiente (KPIs, flujo por día y estación, foto al cierre, tramos
   1,258/71/26, 145 antes del rango, exportadas, % a tiempo, tiempo promedio, filtros por cliente y deporte); 164 pruebas unitarias; permisos (403 sin el permiso y en
   consolidado sin su permiso); navegador a 1500 y 390 px sin desborde ni errores de consola; 37-164 ms por endpoint. Usuarios de prueba borrados por id.
-- **Al desplegar**: respaldo de `costeo` y `core`, migración (solo índices), seed aparte; sin volver a entrar salvo quien reciba el permiso.
+- ✅ **Desplegado el 2026-12-18 07:59 (`83e7e48`)**, junto con el área «Bordados» de recetas, el rol `MES_CONFIGURACION` + permiso `produccion.hoja_color.configurar` y el retiro de los roles del encabezado y del
+  Panel de inicio. Respaldo `~/backups/dashboard-antes-20261218-075853.sql` (core, costeo, recetas); sin actividad en los 30 min previos; migraciones de índices y de Bordados aplicadas; seed aparte
+  (`MES_DASHBOARD` y `MES_CONFIGURACION` creados); **API ≈1.2 s sin responder, web 0**; 233 rutas verificadas. **Pendiente de personas**: asignar `MES_DASHBOARD` / `MES_CONFIGURACION` desde /usuarios
+  (quien los reciba vuelve a entrar; los administradores también, para el permiso del color de la hoja de ruta).
 
 ### Fechas de Excel leídas como año 46393: Estaciones daba 500 (2026-12-17, corregido y desplegado `f3f9aaf`)
 Una celda de fecha sin formato llega como número de serie (`46393` = 2027-01-06) y `fechaCelda()` hacía `new Date("46393")`, que JavaScript lee como el
@@ -240,11 +243,11 @@ reventaba con `RangeError: Invalid time value` y toda la pantalla de Estaciones 
   `1899-12-30 + año`). Respaldo `~/backups/costeo-antes-fechas-serial-20261217-145826.sql`. API 1.4 s sin responder, sin tocar la web.
 - *Lección*: un dato con año absurdo es la huella de un serial de Excel; los índices y pantallas no deben asumir fechas válidas.
 
-- **Área "Bordados" en las recetas (2026-12-17, SOLO LOCAL, sin commitear).** El selector "Área" del modal de receta sale de `recetas.areas_uso` (Corte, Confeccion, Diseño,
+- **Área "Bordados" en las recetas (2026-12-17, desplegada; ya estaba insertada a mano en producción desde el 17/12).** El selector "Área" del modal de receta sale de `recetas.areas_uso` (Corte, Confeccion, Diseño,
   Empaque, Transferencia), catálogo **distinto** de `costeo.departamento` y sin seed ni pantalla de alta: migración `20261217170000_area_uso_bordados` (+ rollback, que no
   borra si una receta ya la usa). ⚠️ Ambos catálogos de "área/departamento" están pendientes de unificar a propósito, "más concienzudamente" (decisión del usuario).
 
-- **Rol `MES_CONFIGURACION` (2026-12-18, SOLO LOCAL, sin commitear):** aditivo (`produccion.mes.ver` + `produccion.configurar`) para quien administra Configuración de planta, racks,
+- **Rol `MES_CONFIGURACION` (2026-12-18, desplegado):** aditivo (`produccion.mes.ver` + `produccion.configurar`) para quien administra Configuración de planta, racks,
   totes, horas de atraso y la hoja de ruta. Hoy ese permiso es solo de ADMIN; `MES_OPERARIO` no se toca (así no queda `personalizado`). Al desplegar: correr el seed y asignarlo desde /usuarios.
   ⚠️ **El color de fondo de la semana (Configuración → Hoja de ruta) sigue siendo solo de administradores**: permiso aparte `produccion.hoja_color.configurar` (solo ADMIN, en `PERMISOS_PRODUCCION`);
   los dos endpoints `GET/PATCH produccion/mes/configuracion/hoja-ruta` lo exigen a nivel de método (sustituye al `produccion.configurar` de la clase) y la pestaña se oculta sin él. Verificado: con `MES_CONFIGURACION` líneas/racks/totes/unipacks 200 y hoja-ruta 403.
@@ -1770,6 +1773,30 @@ de costeo y no estaba ligado a ningún insumo. Migración `20261217120000_tipo_p
 HIGH_SPEED→173002, DIGITAL_PROTECT_100→173015, TEXTPRINT_XP_105_K2_1000→173014. CHINO_ALEMAN_120→173009 se ligó después, por UPDATE directo en local y producción (2026-12-17, confirmado por el usuario: "así lo conocían"; no está en la migración). **Sin ligar**: los dos inactivos (CHINO_ALEMAN_1000 y ALEMAN_CON_TACK); un papel sin ligar sigue saliendo sin código. No hay pantalla para ligarlo: se
 hace con un UPDATE. `INCLUDE_REPOSICION` trae `tipoPapel.insumo.codigo` (cabecera y defectos) y `imprimir.ts` lo usa. Verificado por API
 (`173014`) y typecheck; 16 pruebas unitarias pasan.
+
+### Reposiciones: tela y materiales juntos, subcliente y reporte de auditoría (2026-12-18)
+- **Papel/tela y materiales ya no son excluyentes.** El formulario tiene dos casillas independientes ("Papel y tela (reimpresión)", por
+  defecto marcada, y "Materiales"); marcar o desmarcar una **no borra** lo cargado en la otra, en el orden que se llene. Sin ninguna marcada
+  no se registra. El tipo sigue siendo `REIMPRESION` (con `materiales` opcionales) o `MATERIALES` (solo insumos). **Sin migración**: el
+  CHECK de la base solo exige que `MATERIALES` no lleve papel ni tela; la exclusividad estaba solo en `validarDatos()` y en el formulario.
+- **Google Sheets**: una reimpresión con materiales ya se espeja (siempre fue así por el tipo); los materiales van **en el comentario**
+  ("Materiales: 173002 PAPEL × 2 YARDAS · …", solo en la fila del primer defecto) de "Registro" (col. P) y de FR-RE-0002 (col. Y).
+  `comentarioParaSheets(…, materiales)` y `resumirMaterialesParaSheets()` en `common/prendas-texto.ts`. ⚠️ Una reposición **solo de
+  materiales** sigue sin espejarse (decisión del 2026-10-19: la hoja no tiene columnas de material).
+- **Subcliente en el reporte de costeo**: sale de las **prendas repuestas** (el producto lo trae); varias se unen con " | " y vacío si no hay
+  prendas (migradas) o es cliente directo. Columna nueva **al final** en "Detalle reposiciones", "Defectos de reposiciones" y "Prendas
+  repuestas", y llena en "Consolidado" (antes vacía en las filas de reposición); también en pantalla y PDF. El Consolidado ahora saca las
+  filas de material también de una reimpresión que los lleva.
+- **Reporte de reposiciones para auditoría**: botón "Reporte para auditoría (Excel)" en Seguimiento de reposiciones, permiso nuevo
+  **`costeo.reposicion.exportar`** (ADMIN, ADMIN_IT_COSTEO y `REPOSICION_AUDITORIA`; rol aditivo `REPOSICIONES_REPORTE` para quien se
+  elija desde /usuarios; correr el seed y volver a entrar). `GET /costeo/reportes/reposiciones/{opciones|excel}`
+  (`reposiciones-auditoria.service.ts`): una sola hoja "Detalle reposiciones" (una fila por reposición, 23 columnas con cliente, subcliente,
+  planta, estado, responsable, materiales, registrada por y motivo de anulación). Filtros: período, cliente, subcliente, planta,
+  departamento, defecto, impresora, qué lleva, incluir en validación/devueltas e incluir anuladas; por defecto solo autorizadas (lo que cuenta
+  costeo). Las opciones las trae el propio endpoint (quien audita puede no tener otros permisos). Tope 50,000 reposiciones.
+- **Verificado en local**: 173 pruebas unitarias; por API (instancia aislada con ids de Sheets falsos) 201 de mixta y de solo materiales, 400
+  sin líneas, Excel con 1,003 filas = SQL y 44 con subcliente = SQL, 403 sin permiso, 400 por rango invertido; en navegador el modal y las
+  casillas (el material cargado sobrevive a apagar y prender papel y tela). Datos y usuarios de prueba borrados por id.
 
 ### Pedidos (PE) junto a las Órdenes de Facturación (2026-12-17, desplegado el mismo día)
 Facturación aclaró que el archivo de OP → OF trae dos clases de documento igualmente válidas: facturas/OF (`26OF000159`) y **pedidos**

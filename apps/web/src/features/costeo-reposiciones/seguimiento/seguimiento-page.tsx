@@ -12,6 +12,7 @@ import { costeoReposicionesApi } from '../api'
 import { ModalAnular } from '../components/modal-anular'
 import { ModalEditarDatos } from '../components/modal-editar-datos'
 import { ConfigurarCortes } from '../components/configurar-cortes'
+import { ModalReporteAuditoria } from '../components/modal-reporte-auditoria'
 import { AvisoModoSinValidacion, InterruptorModoSinValidacion } from '../components/modo-sin-validacion'
 import { PERMISO_ASIGNAR_IMPRESORA, PERMISO_PASO } from '../flujo'
 import { imprimirReposicion, imprimirRequisiciones } from '../imprimir'
@@ -35,6 +36,9 @@ export function SeguimientoReposicionesPage() {
   const { tienePermiso, usuario } = useAuth()
   const [params, setParams] = useSearchParams()
   const [detalle, setDetalle] = useState<FilaSeguimiento | null>(null)
+  // El reporte de reposiciones para auditoría (Excel), para quien tenga el permiso.
+  const [reporteAbierto, setReporteAbierto] = useState(false)
+  const puedeExportar = tienePermiso('costeo.reposicion.exportar')
   const [anular, setAnular] = useState<FilaSeguimiento | null>(null)
   const [editar, setEditar] = useState<FilaSeguimiento | null>(null)
   // La reposición que se está pasando de "con validaciones" a "sin validaciones".
@@ -177,6 +181,14 @@ export function SeguimientoReposicionesPage() {
       <AvisoModoSinValidacion className="mb-3" />
       <InterruptorModoSinValidacion />
       <ConfigurarCortes />
+      {puedeExportar && (
+        <div className="mb-3">
+          <Button size="sm" variant="outline" onClick={() => setReporteAbierto(true)}>
+            Reporte para auditoría (Excel)
+          </Button>
+          <ModalReporteAuditoria open={reporteAbierto} onOpenChange={setReporteAbierto} />
+        </div>
+      )}
 
       <Tabs value={tab} onValueChange={(v) => setParams({ tab: v }, { replace: true })}>
         <TabsList>

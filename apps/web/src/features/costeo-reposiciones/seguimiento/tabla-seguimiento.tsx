@@ -33,9 +33,9 @@ const titleDefectos = (f: FilaSeguimiento) =>
 const distintos = (valores: (string | null | undefined)[]) => [...new Set(valores.filter(Boolean))].join(', ')
 
 function resumenMaterial(f: FilaSeguimiento) {
-  if (f.tipo === 'MATERIALES')
-    return f.materiales.map((m) => `${m.codigo} × ${m.cantidad} ${m.unidad.toLowerCase()}`).join(' · ')
-  if (f.faltaConsumo) return 'Consumos pendientes'
+  const materiales = f.materiales.map((m) => `${m.codigo} × ${m.cantidad} ${m.unidad.toLowerCase()}`).join(' · ')
+  if (f.tipo === 'MATERIALES') return materiales
+  if (f.faltaConsumo) return ['Consumos pendientes', materiales].filter(Boolean).join(' · ')
   const impresoras = distintos(f.defectos.map((d) => d.impresora)) || f.impresora
   const telas = distintos(f.defectos.map((d) => d.tela?.codigo)) || f.tela?.codigo
   return [
@@ -43,6 +43,8 @@ function resumenMaterial(f: FilaSeguimiento) {
     telas ? `${f.yardasTela} yd ${telas}` : null,
     // El consumo está cargado, pero con validaciones el papel sale recién al autorizar (paso 6).
     f.consumoListoEnValidacion ? 'Consumo listo · se descuenta al autorizar' : null,
+    // Una reimpresión puede llevar además materiales de bodega.
+    materiales || null,
   ]
     .filter(Boolean)
     .join(' · ')

@@ -609,9 +609,9 @@ model Reposicion {
   // que pasó, instrucciones de Diseño, etc.). Sin límite de longitud, mismo
   // patrón que consumo_papel.observacion / of_insumo.nota.
   comentario        String?
-  /// REIMPRESION (papel + tela) o MATERIALES (N insumos en reposicionInsumos).
-  /// Son EXCLUYENTES por decision del usuario (2026-10-19), y la exclusividad
-  /// la impone la base.
+  /// REIMPRESION (papel + tela; puede llevar ademas materiales en reposicionInsumos)
+  /// o MATERIALES (solo insumos, sin papel ni tela). Desde 2026-12-18 los materiales
+  /// conviven con la tela; lo que la base impone es que MATERIALES no lleve papel ni tela.
   // + SQL: CHECK (tipo IN (...)) y ck_reposicion_tipo_regla, que es NOT VALID
   //   porque ~190 filas vigentes ya la violaban al crearse.
   tipo              String    @default("REIMPRESION") @db.VarChar(20)

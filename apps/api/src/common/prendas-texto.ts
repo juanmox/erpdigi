@@ -52,8 +52,36 @@ export function resumirPrendas(prendas: PrendaResumible[]): string {
 export function comentarioParaSheets(
   comentario: string | null | undefined,
   prendas: PrendaResumible[],
+  /** Texto ya armado de los materiales de la reposición (vacío = no lleva). */
+  materiales?: string | null,
 ): string {
   const partes = [comentario?.trim() ?? ''];
   if (prendas.length > 0) partes.push(`Piezas: ${resumirPrendas(prendas)}`);
+  if (materiales?.trim()) partes.push(`Materiales: ${materiales.trim()}`);
   return partes.filter((p) => p).join(' | ');
+}
+
+/** Un material requisado ya resuelto a texto (lo que va al comentario de la hoja). */
+export interface MaterialResumible {
+  codigo: string;
+  descripcion?: string | null;
+  cantidad: number;
+  unidad?: string | null;
+}
+
+/**
+ * `173002 PAPEL ADHESIVO × 2 YARDAS · 6120100 HILO × 500 YARDAS`: los materiales de una
+ * reposición que también lleva tela, para el COMENTARIO de las hojas (que no tienen
+ * columnas de material). La unidad sale del catálogo y no se convierte.
+ */
+export function resumirMaterialesParaSheets(
+  materiales: MaterialResumible[],
+): string {
+  return materiales
+    .map((m) =>
+      [m.codigo, m.descripcion?.trim(), `× ${m.cantidad}`, m.unidad?.trim()]
+        .filter((t) => t)
+        .join(' '),
+    )
+    .join(' · ');
 }
