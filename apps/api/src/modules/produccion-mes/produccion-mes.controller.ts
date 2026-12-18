@@ -27,6 +27,7 @@ import {
 } from './dto/mes.dto';
 import { MesConfiguracionService } from './mes-configuracion.service';
 import { MesConsultasService } from './mes-consultas.service';
+import { MesDashboardService } from './mes-dashboard.service';
 import { MesEstacionesService } from './mes-estaciones.service';
 import { excelResumenPrendas } from './mes-resumen-excel';
 import { MesMovimientosService } from './mes-movimientos.service';
@@ -36,6 +37,7 @@ const CAPTURAR = 'produccion.movimiento.capturar';
 const CORREGIR = 'produccion.movimiento.corregir';
 const CONSOLIDADO = 'produccion.consolidado.ver';
 const CONFIGURAR = 'produccion.configurar';
+const DASHBOARD = 'produccion.dashboard.ver';
 
 const entero = (v?: string) => {
   const n = Number(v);
@@ -55,6 +57,15 @@ function filtrosDe(q: Record<string, string | undefined>) {
   };
 }
 
+function filtrosDashboard(q: Record<string, string | undefined>) {
+  return {
+    idCliente: entero(q.idCliente),
+    deporte: q.deporte?.trim() || undefined,
+    idEstilo: entero(q.idEstilo),
+    consolidado: q.consolidado === 'true',
+  };
+}
+
 const actorPlanta = (idEmpresa: number, usuario: JwtPayload) => ({
   idEmpresa,
   puedeConsolidado: usuario.permisos.includes(CONSOLIDADO),
@@ -66,6 +77,7 @@ export class ProduccionMesController {
     private readonly consultas: MesConsultasService,
     private readonly movimientos: MesMovimientosService,
     private readonly estaciones: MesEstacionesService,
+    private readonly dashboard: MesDashboardService,
     private readonly configuracion: MesConfiguracionService,
   ) {}
 
@@ -73,6 +85,82 @@ export class ProduccionMesController {
   @Get('catalogos')
   catalogos(@EmpresaActual() idEmpresa: number) {
     return this.consultas.catalogos(idEmpresa);
+  }
+
+  // ── Dashboard Prod.: solo lectura, un permiso propio (`produccion.dashboard.ver`) ──
+  @RequirePermissions(DASHBOARD)
+  @Get('dashboard/opciones')
+  dashboardOpciones(
+    @EmpresaActual() idEmpresa: number,
+    @CurrentUser() usuario: JwtPayload,
+  ) {
+    return this.dashboard.opciones(actorPlanta(idEmpresa, usuario));
+  }
+
+  @RequirePermissions(DASHBOARD)
+  @Get('dashboard/planta')
+  dashboardPlanta(
+    @EmpresaActual() idEmpresa: number,
+    @CurrentUser() usuario: JwtPayload,
+    @Query() q: Record<string, string>,
+  ) {
+    const { desde, hasta } = this.dashboard.rango(q.desde, q.hasta);
+    return this.dashboard.planta(
+      filtrosDashboard(q),
+      actorPlanta(idEmpresa, usuario),
+      desde,
+      hasta,
+    );
+  }
+
+  @RequirePermissions(DASHBOARD)
+  @Get('dashboard/celda')
+  dashboardCelda(
+    @EmpresaActual() idEmpresa: number,
+    @CurrentUser() usuario: JwtPayload,
+    @Query() q: Record<string, string>,
+  ) {
+    return this.dashboard.celda(
+      filtrosDashboard(q),
+      actorPlanta(idEmpresa, usuario),
+      {
+        vista: q.vista === 'cierre' ? 'cierre' : 'flujo',
+        dia: q.dia ?? '',
+        idEstacion: entero(q.idEstacion) ?? 0,
+      },
+    );
+  }
+
+  @RequirePermissions(DASHBOARD)
+  @Get('dashboard/entregas')
+  dashboardEntregas(
+    @EmpresaActual() idEmpresa: number,
+    @CurrentUser() usuario: JwtPayload,
+    @Query() q: Record<string, string>,
+  ) {
+    const { desde, hasta } = this.dashboard.rango(q.desde, q.hasta);
+    return this.dashboard.entregas(
+      filtrosDashboard(q),
+      actorPlanta(idEmpresa, usuario),
+      desde,
+      hasta,
+    );
+  }
+
+  @RequirePermissions(DASHBOARD)
+  @Get('dashboard/tipos')
+  dashboardTipos(
+    @EmpresaActual() idEmpresa: number,
+    @CurrentUser() usuario: JwtPayload,
+    @Query() q: Record<string, string>,
+  ) {
+    const { desde, hasta } = this.dashboard.rango(q.desde, q.hasta);
+    return this.dashboard.tipos(
+      filtrosDashboard(q),
+      actorPlanta(idEmpresa, usuario),
+      desde,
+      hasta,
+    );
   }
 
   // Qué hay en cada estación ahora (solo lectura). `consolidado` suma las dos empresas.

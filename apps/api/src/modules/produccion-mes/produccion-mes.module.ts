@@ -3,6 +3,7 @@ import { AuditoriaModule } from '../auditoria/auditoria.module';
 import { MesConfiguracionController } from './mes-configuracion.controller';
 import { MesConfiguracionService } from './mes-configuracion.service';
 import { MesConsultasService } from './mes-consultas.service';
+import { MesDashboardService } from './mes-dashboard.service';
 import { MesEstacionesService } from './mes-estaciones.service';
 import { MesMovimientosService } from './mes-movimientos.service';
 import { ProduccionMesController } from './produccion-mes.controller';
@@ -14,6 +15,7 @@ import { ProduccionMesController } from './produccion-mes.controller';
     MesConsultasService,
     MesMovimientosService,
     MesEstacionesService,
+    MesDashboardService,
     MesConfiguracionService,
   ],
 })

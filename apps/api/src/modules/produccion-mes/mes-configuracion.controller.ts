@@ -34,11 +34,15 @@ const actor = (idEmpresa: number, usuario: JwtPayload) => ({
 export class MesConfiguracionController {
   constructor(private readonly servicio: MesConfiguracionService) {}
 
+  // El color de la semana es decisión de un administrador: el permiso del método
+  // sustituye al de la clase (`getAllAndOverride`), así MES_CONFIGURACION no lo recibe.
+  @RequirePermissions('produccion.hoja_color.configurar')
   @Get('hoja-ruta')
   hojaRuta() {
     return this.servicio.hojaRuta();
   }
 
+  @RequirePermissions('produccion.hoja_color.configurar')
   @Patch('hoja-ruta')
   editarHojaRuta(
     @Body() dto: EditarHojaRutaDto,

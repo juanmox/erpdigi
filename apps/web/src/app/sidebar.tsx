@@ -119,6 +119,8 @@ function useItemsNav(): NavItemInfo[] {
     // MES. `ES`, `ET` y `SO` no chocan con ningún otro código del sidebar.
     ...(tienePermiso('produccion.movimiento.capturar') ? [{ to: '/produccion/escanear', codigo: 'ES', etiqueta: 'Escanear' }] : []),
     ...(tienePermiso('produccion.mes.ver') ? [{ to: '/produccion/estaciones', codigo: 'ET', etiqueta: 'Estaciones' }] : []),
+    // `DP` no choca con ningún otro código del sidebar.
+    ...(tienePermiso('produccion.dashboard.ver') ? [{ to: '/produccion/dashboard', codigo: 'DP', etiqueta: 'Dashboard Prod.' }] : []),
     ...(tienePermiso('produccion.mes.ver') ? [{ to: '/produccion/seguimiento', codigo: 'SO', etiqueta: 'Seguimiento de OP' }] : []),
     ...(tienePermiso('produccion.configurar') ? [{ to: '/produccion/configuracion', codigo: 'PL', etiqueta: 'Configuración de planta' }] : []),
     // Solo si el servidor dice que hay al menos un tablero para este usuario en

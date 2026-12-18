@@ -203,6 +203,54 @@ solo con letras y números, y espejo a Sheets durante la transición.
 - ⚠️ El id 1 de `produccion.tipo_orden` es NORMAL y es el DEFAULT de la línea: no renumerarlo.
 - `linea_produccion.prioridad` queda como registro del texto original; manda `id_tipo_orden`.
 
+## Dashboard Prod. — métricas del MES (2026-12-17, SOLO LOCAL, sin commitear)
+Página `/produccion/dashboard` (menú "Dashboard Prod.", código `DP`), de tres pestañas pensadas como una historia: **Planta** (¿qué pasó en las
+estaciones?), **Entregas** (¿qué se vence?) y **Tipos y exportación** (¿qué clase de trabajo es y qué sale?). Cada una abre con una frase armada por el
+servidor. Filtros fijos arriba: cliente, deporte, estilo y período (semana ISO actual por defecto, anterior, próxima o rango de fechas); `Las dos empresas`
+con `produccion.consolidado.ver`. Los filtros viven en la URL, así que el enlace se comparte tal cual.
+- **Permiso nuevo `produccion.dashboard.ver`** (ADMIN y SUPERVISOR_PRODUCCION de fábrica) y rol aditivo **`MES_DASHBOARD`** (`mes.ver` + `dashboard.ver`) para
+  quien deba verlo sin ser supervisor; asignable desde /roles o /usuarios. Correr el seed; quien lo reciba vuelve a entrar.
+- **Universo = todo lo cargado** (decisión del usuario): todo ítem con cantidad, sin fecha de arranque del MES. Consecuencia: en producción hay ~5,700 ítems
+  vencidos que nunca se exportarán; el rango se filtra por fecha del cliente y el rezago anterior sale como **un solo número** ("N vencidas antes del rango").
+- **Planta**: matriz estación × día con selector "Pasaron" (órdenes distintas con INGRESO ese día; `lectura.creado_en` en hora de Guatemala) y "Al cierre"
+  (foto del final de cada día, reconstruida de los movimientos: cada movimiento deja al bulto en un estado hasta el siguiente; lo anulado no existió; en
+  tránsito y exportado no cuentan). Montaje se suma a Diseño; clic en un número lista las órdenes. Tope de 62 días.
+- **Entregas**: tramos de lo no exportado (vencidas · hoy · 1-3 · 4-7 · más de 7), columnas por día de entrega, dónde están las vencidas (estación del bulto más
+  viejo del ítem; "Sin iniciar" si nunca se escaneó) y tabla de las más urgentes (se dibujan 20 y "Mostrar más"; el servidor trae 300).
+- **Tipos y exportación**: por tipo de orden, por exportar y exportadas, **% a tiempo** y **tiempo promedio en planta** (creación de la OP → exportación; métricas
+  sugeridas), y los Rush pendientes. Fuera a propósito: productividad por persona, minutos y pronóstico.
+- Código: `produccion-mes/mes-dashboard.service.ts` (SQL agregado, una consulta por bloque), reglas puras en `common/mes-dashboard.ts` (con spec), front en
+  `features/produccion/dashboard/` (barras y matriz en HTML/CSS, sin librería de gráficos; colores de estado y rampa azul validados con el validador de paletas).
+  Migración `20261217160000_indices_dashboard_produccion` (solo dos índices en `linea_produccion`; rollback).
+- ⚠️ Hoy producción tiene **0 lecturas** del MES: Planta mostrará "Sin lecturas del MES en este rango" hasta que la planta escanee; Entregas y Tipos sí funcionan
+  (todo "Sin iniciar").
+- **Verificado en local** (copia de producción, 162 lecturas): cada número cuadrado con SQL independiente (KPIs, flujo por día y estación, foto al cierre, tramos
+  1,258/71/26, 145 antes del rango, exportadas, % a tiempo, tiempo promedio, filtros por cliente y deporte); 164 pruebas unitarias; permisos (403 sin el permiso y en
+  consolidado sin su permiso); navegador a 1500 y 390 px sin desborde ni errores de consola; 37-164 ms por endpoint. Usuarios de prueba borrados por id.
+- **Al desplegar**: respaldo de `costeo` y `core`, migración (solo índices), seed aparte; sin volver a entrar salvo quien reciba el permiso.
+
+### Fechas de Excel leídas como año 46393: Estaciones daba 500 (2026-12-17, corregido y desplegado `f3f9aaf`)
+Una celda de fecha sin formato llega como número de serie (`46393` = 2027-01-06) y `fechaCelda()` hacía `new Date("46393")`, que JavaScript lee como el
+AÑO 46393. Esas fechas se guardaron en las cargas de Órdenes del 18/11 al 17/12 y, al escanear una orden afectada, `MesEstacionesService.resumen`
+reventaba con `RangeError: Invalid time value` y toda la pantalla de Estaciones daba 500.
+- `common/excel-celda.ts`: números y textos de 5 dígitos se leen como serial de Excel (`fechaDeSerialExcel`), y una fecha fuera de 1990-2100 es `null`.
+  Lo usan los imports de Órdenes, OP → OF, Consumo Estándar y Rollos. El import de Órdenes marca la fila con error si una fecha trae algo ilegible.
+  Estaciones ya no depende de que las fechas sean válidas (`diaDeFecha`).
+- **Datos corregidos en producción** (4,418 líneas y 1,195 órdenes; todas eran "año-01-01", así que el serial se recuperó exacto con
+  `1899-12-30 + año`). Respaldo `~/backups/costeo-antes-fechas-serial-20261217-145826.sql`. API 1.4 s sin responder, sin tocar la web.
+- *Lección*: un dato con año absurdo es la huella de un serial de Excel; los índices y pantallas no deben asumir fechas válidas.
+
+- **Área "Bordados" en las recetas (2026-12-17, SOLO LOCAL, sin commitear).** El selector "Área" del modal de receta sale de `recetas.areas_uso` (Corte, Confeccion, Diseño,
+  Empaque, Transferencia), catálogo **distinto** de `costeo.departamento` y sin seed ni pantalla de alta: migración `20261217170000_area_uso_bordados` (+ rollback, que no
+  borra si una receta ya la usa). ⚠️ Ambos catálogos de "área/departamento" están pendientes de unificar a propósito, "más concienzudamente" (decisión del usuario).
+
+- **Rol `MES_CONFIGURACION` (2026-12-18, SOLO LOCAL, sin commitear):** aditivo (`produccion.mes.ver` + `produccion.configurar`) para quien administra Configuración de planta, racks,
+  totes, horas de atraso y la hoja de ruta. Hoy ese permiso es solo de ADMIN; `MES_OPERARIO` no se toca (así no queda `personalizado`). Al desplegar: correr el seed y asignarlo desde /usuarios.
+  ⚠️ **El color de fondo de la semana (Configuración → Hoja de ruta) sigue siendo solo de administradores**: permiso aparte `produccion.hoja_color.configurar` (solo ADMIN, en `PERMISOS_PRODUCCION`);
+  los dos endpoints `GET/PATCH produccion/mes/configuracion/hoja-ruta` lo exigen a nivel de método (sustituye al `produccion.configurar` de la clase) y la pestaña se oculta sin él. Verificado: con `MES_CONFIGURACION` líneas/racks/totes/unipacks 200 y hoja-ruta 403.
+- ✅ **Pendientes "de personas" de Reposiciones: todos HECHOS** (confirmado por el usuario el 2026-12-18): encabezado AREA de "Registro", rol `REPOSICION_ASIGNA_IMPRESORA`,
+  encabezados U1/V1/W1 de FR-RE-0002, equivalencias, desactivar `marjoriesv`/`edsonsv`, `REPOSICION_SIN_VALIDACION`, Superset y cambio de contraseñas provisorias.
+
 ## Costeo Real — módulo nuevo en construcción (Fase 3 adelantada)
 Especificación completa en `PROMPT_CLAUDE_CODE.md` (830+ líneas, no se repite aquí), con hallazgos
 forenses del sistema legacy en `ANEXO_A_Hallazgos.md` y catálogos semilla en `ANEXO_B_Catalogos.md`
@@ -1723,7 +1771,7 @@ HIGH_SPEED→173002, DIGITAL_PROTECT_100→173015, TEXTPRINT_XP_105_K2_1000→17
 hace con un UPDATE. `INCLUDE_REPOSICION` trae `tipoPapel.insumo.codigo` (cabecera y defectos) y `imprimir.ts` lo usa. Verificado por API
 (`173014`) y typecheck; 16 pruebas unitarias pasan.
 
-### Pedidos (PE) junto a las Órdenes de Facturación (2026-12-17, SOLO LOCAL, sin commitear)
+### Pedidos (PE) junto a las Órdenes de Facturación (2026-12-17, desplegado el mismo día)
 Facturación aclaró que el archivo de OP → OF trae dos clases de documento igualmente válidas: facturas/OF (`26OF000159`) y **pedidos**
 (`26PE000086`); el import rechazaba los pedidos con "OF inválida".
 - Se guardan en la misma tabla `costeo.orden_facturacion` con la columna nueva **`tipo`** (`OF` | `PE`, CHECK, default `OF`). El tipo forma
@@ -1737,9 +1785,10 @@ Facturación aclaró que el archivo de OP → OF trae dos clases de documento ig
   de facturación lleva el tipo en todas las llaves (preview, aplicar, obtener por código). Spec de `of-codigo`.
 - **Verificado en local** con usuario desechable (borrado por id): preview acepta `26OF000900`, `26PE000900` y `26PE000901` (con el mismo número 900 en
   OF y PE) y rechaza `26XX…`; aplicar crea 3 y asigna 3 OP; consulta por código; re-aplicar da "ya cargadas"; migración, rollback y reaplicación probados.
-- **Al desplegar**: respaldo de `costeo`, `migrate deploy`, sin seed ni volver a entrar.
+- ✅ **Desplegado el 2026-12-17 11:33 (`e0e7c1a`)**: respaldo `~/backups/costeo-antes-pedidos-*.sql`, migración sobre las 132 OF (todas quedaron `OF`, códigos intactos), API 1.4 s sin responder y web 0.
+  ⚠️ Pendiente de personas: en el archivo de Manufacturas del Sol los pedidos traen "No. factura" (E-2065, E-2076) sin "Fecha factura"; el número y su fecha van juntos (regla y CHECK), así que hay que llenar la fecha en el archivo.
 
-### Selector de archivo de las plantillas (2026-12-17, SOLO LOCAL, sin commitear)
+### Selector de archivo de las plantillas (2026-12-17, desplegado con `e0e7c1a`)
 El `<input type="file">` pelado de los modales de importación ("Elegir archivo — No se ha seleccionado ningún archivo") confundía. Componente nuevo
 `components/shared/selector-archivo.tsx`: zona grande punteada, clic o arrastrar el Excel, muestra el nombre elegido con "Cambiar archivo" y rechaza
 extensiones distintas de `.xlsx`. Lo usan `ImportPreviewDialog` (todos los imports de plantilla: Órdenes, OP → OF, Consumo Estándar, Inventario,

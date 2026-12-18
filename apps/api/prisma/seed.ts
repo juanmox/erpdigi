@@ -239,6 +239,11 @@ const PERMISOS_PRODUCCION = [
   'produccion.consolidado.ver',
   // Solo supervisión y gerencia (decisión D-5).
   'produccion.productividad.ver',
+  // El "Dashboard Prod.": tres páginas de métricas del MES (solo lectura).
+  'produccion.dashboard.ver',
+  // Color de fondo de la semana en la hoja de ruta (Configuración de planta → Hoja de ruta). Solo ADMIN:
+  // MES_CONFIGURACION trae el resto de la configuración pero NO este.
+  'produccion.hoja_color.configurar',
 ]
 
 const ROLES_GRANULARES_COSTEO: Array<[codigo: string, nombre: string, permisos: string[]]> = [
@@ -478,10 +483,16 @@ const ROLES_GRANULARES_COSTEO: Array<[codigo: string, nombre: string, permisos: 
       'produccion.movimiento.capturar',
       'produccion.movimiento.corregir',
       'produccion.productividad.ver',
+      'produccion.dashboard.ver',
     ],
   ],
   // Aditivo: se agrega por persona desde /usuarios a quien escanea en planta.
   ['MES_OPERARIO', 'MES — Escaneo en planta', ['produccion.mes.ver', 'produccion.movimiento.capturar']],
+  // Aditivo: el Dashboard Prod. para quien debe verlo sin ser supervisor (gerencia, planificación).
+  ['MES_DASHBOARD', 'MES — Dashboard Prod.', ['produccion.mes.ver', 'produccion.dashboard.ver']],
+  // Aditivo: Configuración de planta (líneas, racks, totes, unipacks, hoja de ruta y horas de atraso) solo para
+  // quien la administra. Aparte de MES_OPERARIO a propósito: así ese rol no se toca ni queda `personalizado`.
+  ['MES_CONFIGURACION', 'MES — Configuración de planta', ['produccion.mes.ver', 'produccion.configurar']],
   [
     'GERENCIA_COSTEO',
     'Gerencia',
@@ -841,6 +852,8 @@ const DESCRIPCIONES_PERMISOS: Record<string, string> = {
   'produccion.configurar': 'Administrar estaciones, subestaciones, rutas y totes',
   'produccion.consolidado.ver': 'Ver la producción de planta de las dos empresas a la vez',
   'produccion.productividad.ver': 'Ver la productividad por persona y por turno',
+  'produccion.hoja_color.configurar': 'Activar o quitar el color de fondo de la semana en la hoja de ruta (Configuración de planta)',
+  'produccion.dashboard.ver': 'Ver el Dashboard Prod.: planta por día, entregas por vencer, tipos de orden y exportación',
   // ── Plataforma ──
   'plataforma.usuarios.administrar':
     'Crear usuarios, asignarles roles, activarlos y cambiarles la contraseña',

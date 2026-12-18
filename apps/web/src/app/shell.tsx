@@ -31,7 +31,7 @@ function inicialesDe(nombre: string | undefined): string {
 }
 
 export function Shell() {
-  const { usuario, roles, idEmpresa, empresasDisponibles, seleccionarEmpresa, logout, tienePermiso } =
+  const { usuario, idEmpresa, empresasDisponibles, seleccionarEmpresa, logout, tienePermiso } =
     useAuth()
   const puedeAdministrarUsuarios = tienePermiso('plataforma.usuarios.administrar')
   const puedeAdministrarRoles = tienePermiso('plataforma.roles.administrar')
@@ -118,11 +118,6 @@ export function Shell() {
           )}
           <div className="ml-auto min-w-0 text-right leading-tight">
             <p className="truncate text-[13px] font-semibold text-ink">{usuario?.nombreCompleto}</p>
-            {/* Un usuario con 3 roles da una línea larga; se recorta en vez de
-                empujar el encabezado, y el listado completo queda en el title. */}
-            <p className="truncate text-[11.5px] text-ink-faint" title={roles.join(', ')}>
-              {roles.join(', ')}
-            </p>
           </div>
           <DropdownMenu>
             <DropdownMenuTrigger className="flex size-[34px] shrink-0 items-center justify-center rounded-full border border-border bg-accent-brand-soft text-[12.5px] font-bold text-accent-brand-strong outline-none focus-visible:ring-2 focus-visible:ring-ring">

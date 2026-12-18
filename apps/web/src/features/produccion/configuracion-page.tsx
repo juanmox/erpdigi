@@ -8,6 +8,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { useAuth } from '@/features/auth/auth-context'
 import { ApiError } from '@/lib/api'
 import { avisarError, avisarExito } from '@/lib/avisos'
 import { cn } from '@/lib/utils'
@@ -514,6 +515,9 @@ function TabHojaRuta() {
 
 /** Lo que la planta cambia sin pedir cambios al sistema. */
 export function ConfiguracionPlantaPage() {
+  const { tienePermiso } = useAuth()
+  // El color de la semana es solo de administradores (permiso aparte de `produccion.configurar`).
+  const verHoja = tienePermiso('produccion.hoja_color.configurar')
   return (
     <div className="mx-auto max-w-5xl space-y-3 p-4">
       <h1 className="text-lg font-bold text-ink">Configuración de planta</h1>
@@ -522,7 +526,7 @@ export function ConfiguracionPlantaPage() {
           <TabsTrigger value="lineas">Líneas</TabsTrigger>
           <TabsTrigger value="racks">Racks y totes</TabsTrigger>
           <TabsTrigger value="unipacks">Unipacks</TabsTrigger>
-          <TabsTrigger value="hoja">Hoja de ruta</TabsTrigger>
+          {verHoja && <TabsTrigger value="hoja">Hoja de ruta</TabsTrigger>}
         </TabsList>
         <TabsContent value="lineas">
           <TabLineas />
@@ -533,9 +537,11 @@ export function ConfiguracionPlantaPage() {
         <TabsContent value="unipacks">
           <TabContenedores tipo="UNIPACK" />
         </TabsContent>
-        <TabsContent value="hoja">
-          <TabHojaRuta />
-        </TabsContent>
+        {verHoja && (
+          <TabsContent value="hoja">
+            <TabHojaRuta />
+          </TabsContent>
+        )}
       </Tabs>
     </div>
   )

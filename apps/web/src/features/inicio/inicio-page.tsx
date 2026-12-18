@@ -28,7 +28,7 @@ function StatCard({
 }
 
 export function InicioPage() {
-  const { usuario, roles, tienePermiso } = useAuth()
+  const { tienePermiso } = useAuth()
   const puedeVerCatalogo = tienePermiso('recetas.catalogo.ver')
   const puedeVerCotizaciones = tienePermiso('recetas.cotizaciones.ver')
 
@@ -64,7 +64,6 @@ export function InicioPage() {
           <h1 className="text-[22px] font-bold tracking-tight text-ink">Panel de inicio</h1>
           <div className="mt-1 text-[13px] text-ink-muted">
             {formatFechaLargaGuatemala(ahora)}
-            {usuario && <span className="ml-1 font-mono text-ink-faint">· {roles.join(', ') || 'Sin rol'}</span>}
           </div>
         </div>
       </div>
