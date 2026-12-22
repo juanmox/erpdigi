@@ -334,6 +334,9 @@ model Talla {
   /// cálculo y se puede reasignar sin desplegar.
   frecuente Boolean @default(false)
 
+  desarrollosCorrido DesarrolloTalla[]
+  factor             TallaFactor?
+
   /// Relaciones inversas del módulo Costeo Real (costeo.prisma).
   consumosEstandarCosteo      ConsumoEstandar[]
   lineaProduccionTallasCosteo LineaProduccionTalla[]
@@ -417,6 +420,7 @@ model Desarrollo {
   cliente   Cliente?           @relation(fields: [idCliente], references: [idCliente], onDelete: NoAction, onUpdate: NoAction)
   tallaBase Talla?             @relation(fields: [idTallaBase], references: [idTalla], onDelete: NoAction, onUpdate: NoAction)
   insumos   DesarrolloInsumo[]
+  corrido   DesarrolloTalla[]
   /// 1:1 real: productos.desarrollo es UNIQUE, así que a lo sumo hay uno.
   /// Prisma lo modela como lista porque la FK apunta a un campo @unique que no
   /// es la PK; la unicidad la garantiza la base.
@@ -437,10 +441,14 @@ model DesarrolloInsumo {
   idInsumo           Int     @map("id_insumo")
   consumo            Decimal @default(0) @db.Decimal(14, 6)
   idArea             Int?    @map("id_area")
+  /// La línea tiene un valor por talla; `consumo` sigue siendo el de la talla base.
+  variaPorTalla      Boolean @default(false) @map("varia_por_talla")
+  tallaDecidida      Boolean @default(false) @map("talla_decidida")
 
   desarrollo Desarrollo @relation(fields: [idDesarrollo], references: [idDesarrollo], onDelete: Cascade, onUpdate: NoAction)
   insumo     Insumo     @relation(fields: [idInsumo], references: [idInsumo], onDelete: NoAction, onUpdate: NoAction)
   area       AreaUso?   @relation(fields: [idArea], references: [idArea], onDelete: NoAction, onUpdate: NoAction)
+  tallas     DesarrolloInsumoTalla[]
 
   // + SQL: el índice único real se crea con NULLS NOT DISTINCT — Prisma no lo
   //   expresa. Sin eso (bug real heredado de producto_insumos, ver
@@ -450,5 +458,57 @@ model DesarrolloInsumo {
   @@unique([idDesarrollo, idInsumo, idArea])
   @@index([idDesarrollo], map: "idx_desins_desarrollo")
   @@map("desarrollo_insumos")
+  @@schema("recetas")
+}
+
+/// Corrido de una receta y estado de cada talla (receta por talla, docs/06).
+model DesarrolloTalla {
+  idDesarrollo     Int       @map("id_desarrollo")
+  idTalla          Int       @map("id_talla")
+  liberadaEn       DateTime? @map("liberada_en") @db.Timestamptz(3)
+  liberadaPor      Int?      @map("liberada_por")
+  motivoLiberacion String?   @map("motivo_liberacion")
+  /// Yardas de papel de rollo por pieza, congeladas al liberar.
+  ydPapel          Decimal?  @map("yd_papel") @db.Decimal(14, 6)
+  reabiertaEn      DateTime? @map("reabierta_en") @db.Timestamptz(3)
+  reabiertaPor     Int?      @map("reabierta_por")
+  motivoReapertura String?   @map("motivo_reapertura")
+
+  desarrollo Desarrollo              @relation(fields: [idDesarrollo], references: [idDesarrollo], onDelete: Cascade, onUpdate: NoAction)
+  talla      Talla                   @relation(fields: [idTalla], references: [idTalla], onDelete: NoAction, onUpdate: NoAction)
+  valores    DesarrolloInsumoTalla[]
+
+  @@id([idDesarrollo, idTalla])
+  @@map("desarrollo_talla")
+  @@schema("recetas")
+}
+
+model DesarrolloInsumoTalla {
+  idDesarrolloInsumo Int      @map("id_desarrollo_insumo")
+  idDesarrollo       Int      @map("id_desarrollo")
+  idTalla            Int      @map("id_talla")
+  consumo            Decimal  @db.Decimal(14, 6)
+  estado             String   @default("SUGERIDO") @db.VarChar(10)
+  origen             String   @db.VarChar(10)
+  actualizadoPor     Int?     @map("actualizado_por")
+  actualizadoEn      DateTime @default(now()) @map("actualizado_en") @db.Timestamptz(3)
+
+  linea   DesarrolloInsumo @relation(fields: [idDesarrolloInsumo], references: [idDesarrolloInsumo], onDelete: Cascade, onUpdate: NoAction)
+  corrido DesarrolloTalla  @relation(fields: [idDesarrollo, idTalla], references: [idDesarrollo, idTalla], onDelete: Cascade, onUpdate: NoAction)
+
+  @@id([idDesarrolloInsumo, idTalla])
+  @@index([idDesarrollo], map: "idx_desinstalla_desarrollo")
+  @@map("desarrollo_insumo_talla")
+  @@schema("recetas")
+}
+
+/// Proporción general de cada talla contra la L; solo para sugerir.
+model TallaFactor {
+  idTalla Int     @id @map("id_talla")
+  factor  Decimal @db.Decimal(6, 4)
+
+  talla Talla @relation(fields: [idTalla], references: [idTalla], onDelete: NoAction, onUpdate: NoAction)
+
+  @@map("talla_factor")
   @@schema("recetas")
 }

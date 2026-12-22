@@ -15,6 +15,7 @@ import type { Desarrollo } from '../types'
 import { ModalDesarrollo } from './modal-desarrollo'
 import { ModalImportDesarrollos } from './modal-import-desarrollos'
 import { ModalRecetaDesarrollo } from './modal-receta-desarrollo'
+import { ModalRecetasPorTalla } from './modal-recetas-por-talla'
 
 type FiltroEstado = 'BORRADOR' | 'APROBADO' | 'todos'
 
@@ -179,6 +180,7 @@ export function TabDesarrollos() {
   const [recetaAbierta, setRecetaAbierta] = useState(false)
   const [recetaDe, setRecetaDe] = useState<Desarrollo | null>(null)
   const [importAbierto, setImportAbierto] = useState(false)
+  const [porTalla, setPorTalla] = useState(false)
 
   function invalidar() {
     queryClient.invalidateQueries({ queryKey: ['catalogo', 'desarrollos'] })
@@ -215,6 +217,9 @@ export function TabDesarrollos() {
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
+          <Button variant="outline" size="sm" onClick={() => setPorTalla(true)}>
+            Recetas por talla
+          </Button>
           <Button variant="outline" size="sm" disabled={exportando} onClick={exportar}>
             {exportando ? 'Exportando…' : 'Exportar a Excel'}
           </Button>
@@ -403,6 +408,7 @@ export function TabDesarrollos() {
 
       <ModalDesarrollo desarrollo={editando} open={modalAbierto} onOpenChange={setModalAbierto} />
       <ModalRecetaDesarrollo desarrollo={recetaDe} open={recetaAbierta} onOpenChange={setRecetaAbierta} />
+      <ModalRecetasPorTalla open={porTalla} onOpenChange={setPorTalla} />
       <ModalImportDesarrollos open={importAbierto} onOpenChange={setImportAbierto} onAplicado={invalidar} />
     </div>
   )

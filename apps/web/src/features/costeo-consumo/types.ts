@@ -5,6 +5,8 @@ export interface TallaConsumo {
   idConsumoEstandar: number | null
   /** null = no hay estándar vigente para ese producto+talla. */
   yardasEstandar: number | null
+  /** RECETA solo si la empresa usa las recetas y esta talla está liberada. */
+  fuente: 'ESTANDAR' | 'RECETA'
   consumoYd: number | null
   enguiamientoYd: number
   yaEnviada: boolean

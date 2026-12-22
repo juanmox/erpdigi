@@ -1,6 +1,47 @@
 # Receta por talla como fuente de consumos y costos, con migración gradual por producto y talla
 
-> Versión revisada el 2026-12-16, **sin ejecutar**. Reemplaza el plan del 2026-12-01. No ejecutar sin pedirlo; revisar supuestos contra el código antes de implementar.
+> Versión revisada el 2026-12-16. **Fases 1, 1b y 2 construidas en local el 2026-12-20** (sin commitear ni desplegar);
+> Fases 3 y 4 pendientes. Lo que cambió al construir está en la sección siguiente y **manda sobre el texto de abajo**.
+> Cómo probarlo: `docs/07-GUIA-PRUEBA-RECETA-POR-TALLA.md`.
+
+## Construido el 2026-12-20
+
+**La regla del papel, tal como quedó**: el rollo descuenta lo de la receta solo si se cumplen las tres cosas: el
+interruptor de la empresa está encendido, la talla de ese producto está **liberada** y no es `YARDAS`. En cualquier
+otro caso usa Consumo Estándar. Tener un valor cargado en la receta no alcanza. Reposiciones (yardas que captura
+impresión), papel en blanco y enguiamiento no cambian.
+
+**Dos mejoras agregadas para llenar las recetas**:
+- **Prellenado en lote**: "Recetas por talla" → "Prellenar sugeridos…" muestra primero cuántos valores crearía y solo
+  escribe al confirmar. Todo queda "sugerido" (no cambia costos ni rollos) y no pisa lo ya decidido. Las etiquetas
+  quedan fuera: se reparten receta por receta porque cambian el costo de hoy.
+- **Lista de pendientes por volumen**: primero las recetas con más prendas (fecha de entrega en los últimos 90 días o
+  posterior), con lo
+  que falta llenar, revisar y liberar, y si tienen papel de rollo.
+
+**Copiar de otro desarrollo** (ampliado tras las pruebas): puede agregar además los insumos que falten, con área,
+consumo de la talla base y tallas. No toca líneas existentes, no duplica un insumo que ya está en otra área, no agrega
+papel de rollo con tallas liberadas, y cuando no copia nada explica por qué. La mano de obra no se copia.
+
+**Ventanas protegidas**: un clic afuera o Escape ya no cierran ninguna ventana que tenga campos (aplica a todo el
+ERP; las de solo lectura siguen igual). La matriz además conserva lo escrito sin guardar aunque se cierre.
+
+**Diferencias con el texto de abajo**:
+- `costeo.tipo_papel.id_insumo` **ya existía** (2026-12-17) y no es UNIQUE: varios tipos comparten insumo. No se creó.
+- El corrido **no se rellena en la migración**: se calcula al leer (base ∪ Consumo Estándar ∪ tallas pedidas, sin
+  YARDAS) hasta que se guarde algo.
+- Al liberar se **congelan las yardas de papel** (`desarrollo_talla.yd_papel`).
+- El candado de una talla liberada cubre su columna y las **líneas de papel del rollo**; hilo, bolsas y demás líneas
+  sin papel se pueden seguir editando. ⚠️ Decisión de construcción, pendiente de confirmar.
+- El interruptor y el informe quedaron en Consumo Estándar → "Receta vs Estándar"
+  (`GET/PATCH /costeo/estandar/fuente-papel`).
+- **No construido**: las vistas SQL de costo por talla (el costo lo calcula el servidor), la columna "estado de
+  tallas" en Desarrollos y Productos, el aviso de tipo de rollo distinto al montado, el aviso de ±25 % contra lo
+  sugerido, ligar el tipo de papel desde Gestión de Rollos, y la Fase 4.
+
+**Hallazgo que condiciona la puesta en marcha** (copia local de producción): solo **26 de 324** recetas tienen una
+línea de papel de rollo (`173014`). Sin ella la talla no se puede liberar. El prellenado en lote daría ~3,264 valores
+en 237 recetas; 26 valores sin referencia, 22 recetas sin talla base y 65 sin tallas conocidas.
 
 ## Context
 La receta (`recetas.desarrollo_insumos`) es una sola por desarrollo, medida en su talla base (320 de 348 recetas en

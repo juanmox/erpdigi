@@ -3,6 +3,7 @@ import ExcelJS from 'exceljs';
 import { textoCelda } from '../../common/excel-celda';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AuditoriaService } from '../auditoria/auditoria.service';
+import { exigirPapelLibre } from './receta-talla.bloqueo';
 
 const AZUL_DIGITEXSA = 'FF203080';
 
@@ -528,8 +529,10 @@ export class DesarrollosImportService {
         // filas con id_area NULL, que es justamente el caso más común acá.
         const existente = await tx.desarrolloInsumo.findFirst({
           where: { idDesarrollo, idInsumo, idArea },
-          select: { idDesarrolloInsumo: true },
+          select: { idDesarrolloInsumo: true, consumo: true },
         });
+        if (!existente || Number(existente.consumo) !== consumo)
+          await exigirPapelLibre(tx, idDesarrollo, idInsumo);
         if (existente) {
           await tx.desarrolloInsumo.update({
             where: { idDesarrolloInsumo: existente.idDesarrolloInsumo },

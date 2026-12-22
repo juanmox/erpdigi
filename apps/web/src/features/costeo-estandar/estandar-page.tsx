@@ -9,6 +9,7 @@ import { Label } from '@/components/ui/label'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { useAuth } from '@/features/auth/auth-context'
 import { costeoEstandarApi } from './api'
+import { ModalComparacionReceta } from './components/modal-comparacion-receta'
 import { ModalConsumoEstandar } from './components/modal-consumo-estandar'
 import type { FilaPreviewConsumoEstandar } from './types'
 
@@ -19,6 +20,7 @@ export function EstandarPage() {
   const [incluirHistorial, setIncluirHistorial] = useState(false)
   const [nuevoAbierto, setNuevoAbierto] = useState(false)
   const [importAbierto, setImportAbierto] = useState(false)
+  const [comparacionAbierta, setComparacionAbierta] = useState(false)
 
   const { data: filas, isLoading } = useQuery({
     queryKey: ['costeo', 'estandar', busqueda, incluirHistorial],
@@ -27,17 +29,24 @@ export function EstandarPage() {
 
   return (
     <div className="mx-auto max-w-5xl space-y-4 p-4">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <h1 className="text-xl font-semibold text-ink">Consumo Estándar de Papel</h1>
-        {puedeAdministrar && (
-          <div className="flex gap-2">
-            <Button variant="outline" onClick={() => setImportAbierto(true)}>
-              Importar plantilla
-            </Button>
-            <Button onClick={() => setNuevoAbierto(true)}>+ Nuevo consumo</Button>
-          </div>
-        )}
+        <div className="flex flex-wrap gap-2">
+          <Button variant="outline" onClick={() => setComparacionAbierta(true)}>
+            Receta vs Estándar
+          </Button>
+          {puedeAdministrar && (
+            <>
+              <Button variant="outline" onClick={() => setImportAbierto(true)}>
+                Importar plantilla
+              </Button>
+              <Button onClick={() => setNuevoAbierto(true)}>+ Nuevo consumo</Button>
+            </>
+          )}
+        </div>
       </div>
+
+      <ModalComparacionReceta open={comparacionAbierta} onOpenChange={setComparacionAbierta} />
 
       <Card>
         <CardHeader seccion>

@@ -44,6 +44,10 @@ const PERMISOS_EDITOR_ADICIONALES = [
   // el nombre por fin es literal: "editar recetas". Se reutiliza en vez de
   // crear uno nuevo para no perder las asignaciones ya hechas a usuarios.
   'recetas.recetas.editar',
+  // Receta por talla: liberar una talla es lo que la vuelve válida para los
+  // rollos (cuando la empresa tiene el interruptor prendido). Separado de
+  // editar para poder repartir quién llena y quién firma.
+  'recetas.talla.liberar',
   'recetas.importar',
 ]
 
@@ -183,6 +187,9 @@ const PERMISOS_COSTEO = [
   // usuario desde /roles (personalizado, con sus usuarios y sus permisos de OP y
   // rollos), y sembrar otro con el mismo código lo habría pisado o duplicado.
   // `ver` + `importar` se le asignan a ese rol desde la pantalla de Roles.
+  // Interruptor por empresa "usar la receta en los rollos" (receta por talla).
+  // Vive solo acá: lo reciben ADMIN y ADMIN_IT_COSTEO.
+  'costeo.consumo.configurar_fuente',
   'costeo.material.ver',
   'costeo.material.importar',
   'costeo.material.entregar',
@@ -889,6 +896,10 @@ const DESCRIPCIONES_PERMISOS: Record<string, string> = {
   'recetas.desarrollos.aprobar': 'Aprobar un desarrollo, o reabrirlo a borrador',
   'recetas.recetas.editar': 'Editar las líneas de receta de un desarrollo (para elegir insumos necesita además Inventario: ver insumos)',
   'recetas.importar': 'Usar los imports masivos de Excel de productos y desarrollos',
+  'recetas.talla.liberar':
+    'Liberar o reabrir una talla de una receta. Una talla liberada puede descontar papel del rollo',
+  'costeo.consumo.configurar_fuente':
+    'Prender o apagar, por empresa, que el papel de los rollos salga de las recetas liberadas',
 
   // ── Inventario ──
   'inventario.insumo.ver':

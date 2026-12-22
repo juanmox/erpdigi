@@ -563,6 +563,10 @@ model ConsumoPapel {
   /// agregarle otro array inverso a core.Usuario.
   /// + SQL: FK RESTRICT a core.usuarios, CHECK (<> creado_por), índice parcial.
   impresoraOcupadaPor Int?      @map("impresora_ocupada_por")
+  /// ESTANDAR o RECETA: de dónde salieron las yardas. Con RECETA no hay idConsumoEstandar.
+  /// + SQL: CHECK ck_consumo_papel_fuente.
+  fuenteConsumo       String    @default("ESTANDAR") @map("fuente_consumo") @db.VarChar(10)
+  ydPorPieza          Decimal?  @map("yd_por_pieza") @db.Decimal(14, 6)
 
   ordenProduccion OrdenProduccion  @relation(fields: [idOrdenProduccion], references: [idOrdenProduccion])
   lineaProduccion LineaProduccion? @relation(fields: [idLineaProduccion], references: [idLineaProduccion])

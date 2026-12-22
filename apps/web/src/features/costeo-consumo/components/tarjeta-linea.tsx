@@ -128,7 +128,7 @@ export function TarjetaLinea({
             title={
               t.consumoYd === null
                 ? 'Sin consumo estándar cargado para esta talla'
-                : `${t.yardasEstandar} yd × ${t.cantidad}`
+                : `${t.yardasEstandar} yd × ${t.cantidad}${t.fuente === 'RECETA' ? ' (receta liberada)' : ''}`
             }
           >
             <div className="text-[11px] font-semibold">{t.talla}</div>
@@ -141,6 +141,7 @@ export function TarjetaLinea({
             <div className="text-muted-foreground text-[10px] tabular-nums">
               {t.consumoYd === null ? 'sin est.' : `${t.consumoYd} yd`}
             </div>
+            {t.fuente === 'RECETA' && <div className="text-accent-brand-strong text-[10px] font-semibold">receta</div>}
           </div>
         ))}
       </div>

@@ -45,18 +45,38 @@ function DialogOverlay({
   )
 }
 
+/** Lo que hace que una ventana tenga "algo cargado" que se puede perder. */
+const CAMPOS = 'input, textarea, select, [role="combobox"], [role="checkbox"], [role="radio"], [role="switch"]'
+
 function DialogContent({
   className,
   children,
   showCloseButton = true,
+  onInteractOutside,
+  onEscapeKeyDown,
   ...props
 }: React.ComponentProps<typeof DialogPrimitive.Content> & {
   showCloseButton?: boolean
 }) {
+  // Un clic afuera o un Escape por accidente no cierran una ventana que tiene
+  // campos: se perdería lo cargado. Se cierra con la X o con Cancelar/Cerrar.
+  // Las de solo lectura se siguen cerrando como siempre.
+  const contenido = React.useRef<HTMLDivElement>(null)
+  const protegida = () => contenido.current?.querySelector(CAMPOS) != null
+
   return (
     <DialogPortal>
       <DialogOverlay />
       <DialogPrimitive.Content
+        ref={contenido}
+        onInteractOutside={(e) => {
+          onInteractOutside?.(e)
+          if (protegida()) e.preventDefault()
+        }}
+        onEscapeKeyDown={(e) => {
+          onEscapeKeyDown?.(e)
+          if (protegida()) e.preventDefault()
+        }}
         data-slot="dialog-content"
         className={cn(
           "fixed top-1/2 left-1/2 z-50 grid w-[calc(100%-2rem)] max-w-sm -translate-x-1/2 -translate-y-1/2 gap-4 rounded-xl bg-popover p-4 text-sm text-popover-foreground ring-1 ring-foreground/10 duration-100 outline-none data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95",

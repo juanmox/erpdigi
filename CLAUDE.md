@@ -100,6 +100,11 @@ Cosas que el usuario pidió o aprobó y dejó para después a propósito. Al ret
 - **Receta por talla, escalado sugerido, precio preparado y papel desde la receta**: plan completo en
   `docs/06-PLAN-RECETA-POR-TALLA.md` (4 fases desplegables por separado, con interruptor por empresa para la fuente del consumo
   de papel). Pensado para un fin de semana; no ejecutar sin pedirlo.
+- **Escanear del MES tolerante a lectores mal configurados** (dejada pendiente el 2026-12-18). En las Zebra TC22 el botón de cámara
+  aparecía como "Leer" y había que tocarlo: DataWedge no enviaba Enter. **Se resolvió configurando el equipo** (perfil de DataWedge
+  asociado al navegador, Keystroke output → Basic data formatting → Send ENTER key). La mejora, si otros lectores dan lo mismo:
+  registrar la lectura aunque llegue sin Enter (ráfaga de lector) y devolver el foco al campo tras tocar "Leer"
+  (`escanear-page.tsx`, `enviar()`).
 
 ## MES — seguimiento de producción por OP (2026-12-04; Fases 0 y 1 y WIP desplegados el 2026-12-09)
 Diseño completo, decisiones D-1 a D-12, plan por fases y estado en
@@ -1797,6 +1802,10 @@ hace con un UPDATE. `INCLUDE_REPOSICION` trae `tipoPapel.insumo.codigo` (cabecer
 - **Verificado en local**: 173 pruebas unitarias; por API (instancia aislada con ids de Sheets falsos) 201 de mixta y de solo materiales, 400
   sin líneas, Excel con 1,003 filas = SQL y 44 con subcliente = SQL, 403 sin permiso, 400 por rango invertido; en navegador el modal y las
   casillas (el material cargado sobrevive a apagar y prender papel y tela). Datos y usuarios de prueba borrados por id.
+- ✅ **Desplegado el 2026-12-18 12:40 (`bb73170`)**, sin migraciones: la web se compiló aparte (`dist.nuevo`, conservando los assets anteriores) y la
+  **API no respondió 1.4 s**; la web no falló. Respaldo `~/backups/core-antes-auditoria-repos-20261218-123941.sql`. El seed solo agregó
+  `costeo.reposicion.exportar` (ADMIN, ADMIN_IT_COSTEO, REPOSICION_AUDITORIA) y el rol `REPOSICIONES_REPORTE`. El permiso llega al recargar (F5).
+  Quedan carpetas `apps/web/dist.anterior-*` de despliegues previos en el servidor (38 MB en total), sin borrar.
 
 ### Pedidos (PE) junto a las Órdenes de Facturación (2026-12-17, desplegado el mismo día)
 Facturación aclaró que el archivo de OP → OF trae dos clases de documento igualmente válidas: facturas/OF (`26OF000159`) y **pedidos**
@@ -1878,6 +1887,16 @@ Botón "Importar usuarios" en `/usuarios` (`plataforma.usuarios.administrar`; si
 - De paso: `RUTAS_IMPORT_EXCEL` (`main.ts`) seguía con las rutas viejas `recetas/insumos`, así que los imports de
   precios y altas de insumos de **Inventario** no recibían el archivo desde el 2026-11-26. Corregido aquí.
 - **Al desplegar**: solo la migración de `core` (respaldo previo); nadie tiene que volver a entrar.
+
+## Receta por talla (2026-12-20, SOLO LOCAL, sin commitear)
+Plan y estado en `docs/06-PLAN-RECETA-POR-TALLA.md` (lo "Construido" manda); guía en `docs/07-GUIA-PRUEBA-RECETA-POR-TALLA.md`.
+- **Regla del papel**: el rollo usa la receta solo con el interruptor de la empresa encendido
+  (`core.empresas.consumo_desde_receta`, apagado de fábrica), la talla **liberada** y distinta de `YARDAS`; si no,
+  Consumo Estándar. Resolvedor único: `costeo-consumo-papel/fuente-consumo.ts` (ver orden, cola y captura).
+- Migraciones `20261220120000_receta_por_talla` y `20261220130000_consumo_fuente_receta` (con rollback). Permisos nuevos
+  `recetas.talla.liberar` y `costeo.consumo.configurar_fuente`: al desplegar, seed y volver a entrar.
+- **Las ventanas con campos ya no se cierran con clic afuera ni Escape** (`components/ui/dialog.tsx`, todo el ERP).
+- Datos de ejemplo: `apps/api/scripts/datos-prueba-receta-talla.mjs --clave=...` (solo base local, órdenes en DigitalPRO).
 
 ## Indexación con codebase-memory MCP
 **Este repo debe estar indexado con las herramientas de `codebase-memory-mcp` antes de explorar

@@ -73,6 +73,7 @@ const ETIQUETAS: Record<string, Etiqueta> = {
   desarrollos: { singular: 'un desarrollo' },
   'recetas.desarrollos': { singular: 'un desarrollo' },
   desarrollo_insumos: { singular: 'una línea de receta' },
+  'recetas.desarrollo_talla': { singular: 'una receta por talla' },
   'produccion.lectura': { singular: 'una lectura del MES' },
   'produccion.bulto': { singular: 'un bulto del MES' },
   'produccion.linea_planta': { singular: 'una línea de producción' },
@@ -80,6 +81,21 @@ const ETIQUETAS: Record<string, Etiqueta> = {
   'produccion.contenedor': { singular: 'un tote o unipack' },
   'produccion.configuracion': { singular: 'la configuración de planta' },
   producto_insumos: { singular: 'una línea de receta' },
+};
+
+/** Lo que se hizo en una receta por talla, según la `operacion` guardada. */
+const OPERACION_TALLA: Record<string, string> = {
+  'liberar talla': 'liberó una talla',
+  'reabrir talla': 'reabrió una talla',
+  'cambiar las tallas de la receta': 'cambió las tallas',
+  'línea varía por talla': 'marcó un insumo para que varíe por talla',
+  'línea igual en todas': 'dejó un insumo igual en todas las tallas',
+  'guardar valores por talla': 'guardó consumos por talla',
+  'dar por revisados los sugeridos': 'dio por revisados consumos sugeridos',
+  'copiar tallas de otro desarrollo': 'copió tallas de otra receta',
+  'repartir etiquetas por talla': 'repartió las etiquetas por talla',
+  'prellenar en lote': 'prellenó consumos sugeridos en lote',
+  'importar recetas por talla': 'importó recetas por talla',
 };
 
 const VERBOS: Record<string, string> = {
@@ -248,6 +264,42 @@ export function narrar(
       detalle: `de ${horas(antes.horasAtraso)} a ${horas(nuevos.horasAtraso)}`,
     };
   }
+
+  if (e === 'recetas.desarrollo_talla' && txt(nuevos.operacion)) {
+    const operacion = txt(nuevos.operacion)!;
+    const desarrollo = txt(nuevos.desarrollo);
+    const talla = txt(nuevos.talla);
+    const cuenta = (n: unknown, que: string) =>
+      num(n) != null ? `${num(n)} ${que}` : null;
+    return {
+      texto: `${OPERACION_TALLA[operacion] ?? operacion}${desarrollo ? ` (receta ${desarrollo})` : ''}`,
+      detalle:
+        [
+          talla ? `talla ${talla}` : null,
+          cuenta(nuevos.ydPapel, 'yd de papel'),
+          txt(nuevos.insumo),
+          txt(nuevos.origen) ? `desde ${txt(nuevos.origen)}` : null,
+          cuenta(nuevos.recetas, 'receta(s)'),
+          cuenta(nuevos.valores, 'valor(es)'),
+          cuenta(nuevos.agregados, 'insumo(s) agregado(s)'),
+          cuenta(nuevos.copiados, 'valor(es)'),
+          txt(nuevos.motivo),
+        ]
+          .filter(Boolean)
+          .join(' · ') || null,
+    };
+  }
+
+  if (e === 'core.empresas' && 'consumoDesdeReceta' in nuevos)
+    return {
+      texto: nuevos.consumoDesdeReceta
+        ? 'activó el consumo de papel desde las recetas'
+        : 'volvió a descontar el papel solo por Consumo Estándar',
+      detalle:
+        num(nuevos.tallasLiberadas) != null
+          ? `${num(nuevos.tallasLiberadas)} talla(s) liberada(s)`
+          : null,
+    };
 
   // Líneas, racks, totes y unipacks: el servidor ya escribió la frase.
   const hecho = txt(nuevos.que);

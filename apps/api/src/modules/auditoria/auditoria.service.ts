@@ -51,6 +51,7 @@ function etiquetaEntidad(entidad: string): string {
     desarrollos: 'Desarrollos',
     desarrollo_insumos: 'Líneas de receta',
     producto_insumos: 'Líneas de receta',
+    'recetas.desarrollo_talla': 'Recetas por talla',
   };
   return mapa[entidad] ?? entidad;
 }

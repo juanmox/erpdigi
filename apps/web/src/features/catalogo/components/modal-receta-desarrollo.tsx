@@ -9,6 +9,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useAuth } from '@/features/auth/auth-context'
 import { ApiError } from '@/lib/api'
 import { formatGTQ } from '@digitexsa-erp/shared-utils'
@@ -16,19 +17,23 @@ import { catalogoApi } from '../api'
 import { inventarioApi } from '@/features/inventario/api'
 import type { InsumoCatalogo } from '@/features/inventario/types'
 import type { Desarrollo, LineaReceta } from '../types'
+import { RecetaPorTalla } from './receta-por-talla'
 
 const SIN_AREA = '__sin_area__'
 const TODAS = '__todas__'
 
 interface Props {
-  desarrollo: Desarrollo | null
+  desarrollo: Pick<Desarrollo, 'idDesarrollo' | 'codigo' | 'descripcion'> | null
   open: boolean
   onOpenChange: (open: boolean) => void
   /** Solo lectura — se usa al abrir la receta desde la pestaña Productos. */
   soloLectura?: boolean
+  /** Pestaña con la que abre. */
+  inicial?: 'receta' | 'talla'
 }
 
-export function ModalRecetaDesarrollo({ desarrollo, open, onOpenChange, soloLectura }: Props) {
+export function ModalRecetaDesarrollo({ desarrollo, open, onOpenChange, soloLectura, inicial = 'receta' }: Props) {
+  const [pestana, setPestana] = useState<string>(inicial)
   const { tienePermiso } = useAuth()
   const puedeEditar = !soloLectura && tienePermiso('recetas.recetas.editar')
   const queryClient = useQueryClient()
@@ -101,6 +106,7 @@ export function ModalRecetaDesarrollo({ desarrollo, open, onOpenChange, soloLect
   function invalidar() {
     queryClient.invalidateQueries({ queryKey: ['catalogo', 'desarrollo', desarrollo?.idDesarrollo] })
     queryClient.invalidateQueries({ queryKey: ['catalogo', 'desarrollos'] })
+    queryClient.invalidateQueries({ queryKey: ['catalogo', 'receta-talla'] })
     queryClient.invalidateQueries({ queryKey: ['catalogo', 'productos'] })
     // La página de Cotización usa su propio prefijo de caché.
     queryClient.invalidateQueries({ queryKey: ['recetas'] })
@@ -162,13 +168,24 @@ export function ModalRecetaDesarrollo({ desarrollo, open, onOpenChange, soloLect
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[85vh] max-w-5xl overflow-y-auto">
+      <DialogContent
+        className={`max-h-[90vh] grid-cols-1 overflow-y-auto ${pestana === 'talla' ? 'max-w-[96vw]' : 'max-w-5xl'}`}
+      >
         <DialogHeader>
           <DialogTitle>
             Receta del desarrollo — {desarrollo.codigo} · {desarrollo.descripcion}
           </DialogTitle>
         </DialogHeader>
 
+        <Tabs value={pestana} onValueChange={setPestana} className="min-w-0">
+          <TabsList>
+            <TabsTrigger value="receta">Receta (talla base)</TabsTrigger>
+            <TabsTrigger value="talla">Por talla</TabsTrigger>
+          </TabsList>
+          <TabsContent value="talla" className="min-w-0">
+            <RecetaPorTalla idDesarrollo={desarrollo.idDesarrollo} soloLectura={soloLectura} />
+          </TabsContent>
+          <TabsContent value="receta" className="min-w-0 space-y-4">
         {detalle?.estado === 'APROBADO' && detalle.productoCodigo && puedeEditar && (
           <Alert>
             <AlertDescription>
@@ -391,6 +408,9 @@ export function ModalRecetaDesarrollo({ desarrollo, open, onOpenChange, soloLect
             </Button>
           </div>
         )}
+
+          </TabsContent>
+        </Tabs>
 
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)}>

@@ -18,6 +18,7 @@ import {
   ListarDesarrollosDto,
   OperadorComparacion,
 } from './dto/listar-desarrollos.dto';
+import { cambiarTallaBase, exigirPapelLibre } from './receta-talla.bloqueo';
 
 const AZUL_DIGITEXSA = 'FF203080';
 
@@ -428,7 +429,20 @@ export class DesarrollosService {
     if (dto.activo !== undefined) data.activo = dto.activo;
 
     try {
-      await this.prisma.desarrollo.update({ where: { idDesarrollo }, data });
+      await this.prisma.$transaction(async (tx) => {
+        if (
+          dto.idTallaBase !== undefined &&
+          (dto.idTallaBase || null) !== anterior.idTallaBase
+        )
+          await cambiarTallaBase(
+            tx,
+            idDesarrollo,
+            anterior.idTallaBase,
+            dto.idTallaBase || null,
+            idUsuarioActor,
+          );
+        await tx.desarrollo.update({ where: { idDesarrollo }, data });
+      });
     } catch (e) {
       throw this.traducirError(e, anterior.codigo);
     }
@@ -526,6 +540,7 @@ export class DesarrollosService {
     });
     if (!insumo)
       throw new BadRequestException('El insumo no existe o está inactivo');
+    await exigirPapelLibre(this.prisma, idDesarrollo, dto.idInsumo);
     try {
       const linea = await this.prisma.desarrolloInsumo.create({
         data: {
@@ -569,6 +584,12 @@ export class DesarrollosService {
     dto: EditarLineaRecetaDto,
     idUsuarioActor: number,
   ) {
+    const actual = await this.prisma.desarrolloInsumo.findFirst({
+      where: { idDesarrolloInsumo: idLinea, idDesarrollo },
+      select: { idInsumo: true, consumo: true },
+    });
+    if (actual && Number(actual.consumo) !== Number(dto.consumo))
+      await exigirPapelLibre(this.prisma, idDesarrollo, actual.idInsumo);
     try {
       const r = await this.prisma.desarrolloInsumo.updateMany({
         where: { idDesarrolloInsumo: idLinea, idDesarrollo },
@@ -601,6 +622,12 @@ export class DesarrollosService {
     idLinea: number,
     idUsuarioActor: number,
   ) {
+    const actual = await this.prisma.desarrolloInsumo.findFirst({
+      where: { idDesarrolloInsumo: idLinea, idDesarrollo },
+      select: { idInsumo: true },
+    });
+    if (actual)
+      await exigirPapelLibre(this.prisma, idDesarrollo, actual.idInsumo);
     const r = await this.prisma.desarrolloInsumo.deleteMany({
       where: { idDesarrolloInsumo: idLinea, idDesarrollo },
     });

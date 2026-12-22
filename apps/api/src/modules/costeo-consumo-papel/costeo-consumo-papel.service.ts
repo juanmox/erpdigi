@@ -30,6 +30,7 @@ import { AuditoriaService } from '../auditoria/auditoria.service';
 import { ETIQUETA_EN_BLANCO } from '../costeo-reportes/costeo-reportes.service';
 import { CosteoRollosService } from '../costeo-rollos/costeo-rollos.service';
 import { CapturarConsumoDto } from './dto/capturar-consumo.dto';
+import { cargarFuenteReceta, resolverFuente } from './fuente-consumo';
 
 /**
  * Una fila de la hoja "Datos" del libro ConsumosFinal, que alimenta los
@@ -44,7 +45,10 @@ export interface TallaCalculada {
   cantidad: number;
   /** Versión del estándar aplicada; null si no hay ninguna vigente. */
   idConsumoEstandar: number | null;
+  /** Yardas por pieza que se van a aplicar, salgan del estándar o de la receta. */
   yardasEstandar: number | null;
+  /** De dónde salen: RECETA solo con el interruptor prendido y la talla liberada. */
+  fuente: 'ESTANDAR' | 'RECETA';
   consumoYd: number | null;
   enguiamientoYd: number;
   /** Ya se envió a producción (índice único parcial de `consumo_papel`). */
@@ -300,6 +304,11 @@ export class CosteoConsumoPapelService {
     const estandarPor = new Map(
       estandares.map((e) => [`${e.idProducto}|${e.idTalla}`, e]),
     );
+    const receta = await cargarFuenteReceta(
+      this.prisma,
+      idEmpresa,
+      idsProducto,
+    );
 
     // Lo ya enviado, para no ofrecer dos veces la misma línea+talla.
     const yaEnviados = await this.prisma.consumoPapel.findMany({
@@ -376,8 +385,18 @@ export class CosteoConsumoPapelService {
       const factorEng =
         Number(l.factorEnguiamiento ?? 0) || FACTOR_ENGUIAMIENTO_DEFAULT;
       const tallas: TallaCalculada[] = l.tallas.map((t) => {
-        const est = estandarPor.get(`${l.idProducto}|${t.idTalla}`);
-        const yardas = est ? Number(est.yardas) : null;
+        const k = `${l.idProducto}|${t.idTalla}`;
+        const est = estandarPor.get(k);
+        const fuente = resolverFuente({
+          interruptor: receta.interruptor,
+          talla: t.talla.nombre,
+          estandar: est && {
+            idConsumoEstandar: est.idConsumoEstandar,
+            yardas: Number(est.yardas),
+          },
+          ydLiberada: receta.liberadas.get(k),
+        });
+        const yardas = fuente.ydPorPieza;
         const registros =
           enviadosPor.get(`${l.idLineaProduccion}|${t.idTalla}`) ?? [];
         const esServicio = t.talla.nombre === TALLA_YARDAS;
@@ -394,8 +413,9 @@ export class CosteoConsumoPapelService {
           idTalla: t.idTalla,
           talla: t.talla.nombre,
           cantidad: t.cantidad,
-          idConsumoEstandar: est?.idConsumoEstandar ?? null,
+          idConsumoEstandar: fuente.idConsumoEstandar,
           yardasEstandar: yardas,
+          fuente: fuente.fuente,
           consumoYd: yardas === null ? null : +(yardas * aEnviar).toFixed(4),
           enguiamientoYd:
             aEnviar > 0
@@ -695,6 +715,11 @@ export class CosteoConsumoPapelService {
     const estandarPor = new Map(
       estandares.map((e) => [`${e.idProducto}|${e.idTalla}`, Number(e.yardas)]),
     );
+    const receta = await cargarFuenteReceta(
+      this.prisma,
+      idEmpresa,
+      idsProducto,
+    );
 
     // Una línea sin impresora asignada no puede agruparse bajo ninguna: se
     // junta aparte para que no desaparezca de la vista sin explicación.
@@ -763,7 +788,15 @@ export class CosteoConsumoPapelService {
       let estimadoLinea = 0;
       let lineaBloqueada = false;
       for (const t of l.tallas) {
-        const yd = estandarPor.get(`${l.idProducto}|${t.idTalla}`);
+        const k = `${l.idProducto}|${t.idTalla}`;
+        const std = estandarPor.get(k);
+        const yd = resolverFuente({
+          interruptor: receta.interruptor,
+          talla: t.talla.nombre,
+          estandar:
+            std == null ? undefined : { idConsumoEstandar: 0, yardas: std },
+          ydLiberada: receta.liberadas.get(k),
+        }).ydPorPieza;
         if (yd == null) {
           // Sin estándar no se puede estimar NI enviar: se nombra la talla en
           // vez de sumar cero en silencio.
@@ -1440,11 +1473,36 @@ export class CosteoConsumoPapelService {
       select: { idConsumoEstandar: true, idTalla: true, yardas: true },
     });
     const estandarPor = new Map(estandares.map((e) => [e.idTalla, e]));
+    const receta = await cargarFuenteReceta(this.prisma, idEmpresa, [
+      linea.idProducto,
+    ]);
+    const fuentePor = new Map(
+      linea.tallas.map((t) => {
+        const est = estandarPor.get(t.idTalla);
+        return [
+          t.idTalla,
+          resolverFuente({
+            interruptor: receta.interruptor,
+            talla: t.talla.nombre,
+            estandar: est && {
+              idConsumoEstandar: est.idConsumoEstandar,
+              yardas: Number(est.yardas),
+            },
+            ydLiberada: receta.liberadas.get(
+              `${linea.idProducto}|${t.idTalla}`,
+            ),
+          }),
+        ];
+      }),
+    );
 
-    const faltantes = linea.tallas.filter((t) => !estandarPor.has(t.idTalla));
+    const faltantes = linea.tallas.filter(
+      (t) => fuentePor.get(t.idTalla)!.ydPorPieza === null,
+    );
     if (faltantes.length > 0)
       throw new BadRequestException(
-        `Sin consumo estándar para ${faltantes.map((t) => `"${t.talla.nombre}"`).join(', ')} de "${linea.producto.codigo}": cargalo en Consumo Estándar antes de enviar esta línea`,
+        `Sin consumo estándar para ${faltantes.map((t) => `"${t.talla.nombre}"`).join(', ')} de "${linea.producto.codigo}": cargalo en Consumo Estándar antes de enviar esta línea` +
+          (receta.interruptor ? ' (o liberá la talla en su receta)' : ''),
       );
 
     const factorEng =
@@ -1557,8 +1615,8 @@ export class CosteoConsumoPapelService {
           yaEstaban.push(t.talla.nombre);
           continue;
         }
-        const est = estandarPor.get(t.idTalla)!;
-        const consumoYd = +(Number(est.yardas) * cantidad).toFixed(4);
+        const fuente = fuentePor.get(t.idTalla)!;
+        const consumoYd = +(fuente.ydPorPieza! * cantidad).toFixed(4);
         await tx.consumoPapel.create({
           data: {
             fecha,
@@ -1574,7 +1632,11 @@ export class CosteoConsumoPapelService {
             tanda,
             // Corrección #4 de §6.2: se guarda QUÉ versión del estándar se
             // aplicó, para que el recosteo sea reproducible más adelante.
-            idConsumoEstandar: est.idConsumoEstandar,
+            idConsumoEstandar: fuente.idConsumoEstandar,
+            fuenteConsumo: fuente.fuente,
+            // Con receta se congelan las yardas por pieza: la talla se puede
+            // reabrir después y el histórico tiene que seguir explicándose.
+            ydPorPieza: fuente.fuente === 'RECETA' ? fuente.ydPorPieza : null,
             consumoYd,
             // Por TANDA: cada rollo que se arranca tiene su propio enguiamiento
             // (3 % de las yardas de esa tanda, hacia arriba).
