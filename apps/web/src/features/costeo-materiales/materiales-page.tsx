@@ -16,6 +16,7 @@ import { ApiError } from '@/lib/api'
 import { avisarError, avisarExito } from '@/lib/avisos'
 import { costeoMaterialesApi } from './api'
 import { DialogoAccion, type ValoresAccion } from './components/dialogo-accion'
+import { DialogoOrdenesActualizadas } from './components/dialogo-ordenes-actualizadas'
 import { ModalEditarMaterial } from './components/modal-editar-material'
 import { ModalHistorialItem } from './components/modal-historial-item'
 import { TabHistorial } from './components/tab-historial'
@@ -118,6 +119,7 @@ export function MaterialesPage() {
   const [nombreArchivo, setNombreArchivo] = useState<string | undefined>()
   const [historialId, setHistorialId] = useState<number | null>(null)
   const [exportando, setExportando] = useState(false)
+  const [ordenesActualizadasAbierto, setOrdenesActualizadasAbierto] = useState(false)
 
   const { data, isLoading, error } = useQuery({
     queryKey: ['costeo-materiales', 'listado', aplicados],
@@ -284,6 +286,13 @@ export function MaterialesPage() {
             title="Exporta lo que se ve con los filtros aplicados, con resúmenes por planificador, fecha, estado, insumo, OP, salida y usuario. Incluye los anulados, marcados."
           >
             {exportando ? 'Exportando…' : 'Exportar a Excel'}
+          </Button>
+          <Button
+            variant="outline"
+            onClick={() => setOrdenesActualizadasAbierto(true)}
+            title="Libro por planificación: una hoja por deporte con sus secciones, el detalle de las OP y la hoja ENTREGAS para firmar, con la fecha del planificador y las fechas de despacho."
+          >
+            Órdenes actualizadas (Excel)
           </Button>
           {puedeImportar && <Button onClick={() => setImportOpen(true)}>Importar plantilla</Button>}
         </div>
@@ -537,6 +546,8 @@ export function MaterialesPage() {
         onCerrar={() => setEditando(null)}
         onGuardar={(cambios) => editando && editar.mutate({ id: editando.idMaterialOp, cambios })}
       />
+
+      <DialogoOrdenesActualizadas abierto={ordenesActualizadasAbierto} onCerrar={() => setOrdenesActualizadasAbierto(false)} />
 
       <ImportPreviewDialog<FilaPreviewMaterial>
         open={importOpen}

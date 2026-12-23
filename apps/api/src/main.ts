@@ -15,6 +15,7 @@ const RUTAS_IMPORT_EXCEL = [
   '/erp/api/inventario/insumos/importar-altas/preview',
   '/erp/api/usuarios/importar/preview',
   '/erp/api/recetas/productos/importar-altas/preview',
+  '/erp/api/recetas/productos/secciones/preview',
   '/erp/api/recetas/desarrollos/importar/preview',
   '/erp/api/recetas/receta-talla/importar/preview',
   '/erp/api/costeo/ordenes/importar/preview',

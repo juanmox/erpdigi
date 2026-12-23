@@ -8,6 +8,7 @@ import type {
   HistorialDeItem,
   HistorialGlobal,
   ListadoMateriales,
+  ListadoPlanificaciones,
   ResultadoCarga,
 } from './types'
 
@@ -56,6 +57,19 @@ export const costeoMaterialesApi = {
   exportar: (filtros: FiltrosMateriales) => {
     const hoy = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Guatemala' })
     return descargarArchivo(`/costeo/materiales/exportar${qs(filtros)}`, `explosion_materiales_${hoy}.xlsx`)
+  },
+
+  /** Planificaciones cargadas, la más reciente primero. */
+  planificaciones: (filtros: { q?: string; desde?: string; hasta?: string }) =>
+    apiFetch<ListadoPlanificaciones>(`/costeo/materiales/planificaciones${qs(filtros)}`),
+
+  /** Libro «ORDENES ACTUALIZADAS PLANI # N» de una planificación. */
+  ordenesActualizadas: (codigo: string) => {
+    const m = /^\d{2}P0*(\d+)$/i.exec(codigo)
+    return descargarArchivo(
+      `/costeo/materiales/ordenes-actualizadas${qs({ planificacion: codigo })}`,
+      `ORDENES ACTUALIZADAS PLANI # ${m ? m[1] : codigo}.xlsx`,
+    )
   },
 
   entrega: (body: { ids: number[]; accion: AccionEntrega; salidaSac?: string; fechaEntrega?: string; motivo?: string }) =>

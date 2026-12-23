@@ -13,6 +13,7 @@ export const TIPOS_CATALOGO_PRODUCTO = [
   'lineas',
   'generos',
   'composiciones',
+  'secciones',
 ] as const;
 export type TipoCatalogoProducto = (typeof TIPOS_CATALOGO_PRODUCTO)[number];
 
@@ -30,6 +31,8 @@ interface Adaptador {
   entidad: string;
   /** Largo máximo de la columna. */
   max: number;
+  /** Guarda el nombre en MAYÚSCULAS (las secciones de reparto van así). */
+  mayusculas?: boolean;
   listar(): Promise<ValorCatalogo[]>;
   /** Busca por nombre sin distinguir mayúsculas. */
   buscar(nombre: string): Promise<{ id: number } | null>;
@@ -58,8 +61,9 @@ function valor(
 }
 
 /**
- * Los cuatro catálogos que describen al producto para la estadística:
- * estilos (tipo de prenda), líneas (comercial), géneros y composiciones.
+ * Los catálogos que describen al producto para la estadística y el reparto:
+ * estilos (tipo de prenda), líneas (comercial), géneros, composiciones y
+ * secciones de reparto (agrupador del reporte Órdenes actualizadas).
  *
  * Son cuatro tablas con la misma forma, así que un adaptador por tabla y una
  * sola lógica de alta/edición — en vez de cuatro servicios que se desalineen.
@@ -221,6 +225,43 @@ export class CatalogosProductoService {
           return valor(x.idComposicion, x);
         },
       },
+      secciones: {
+        entidad: 'recetas.secciones_reparto',
+        max: 80,
+        mayusculas: true,
+        listar: async () =>
+          (
+            await p.seccionReparto.findMany({
+              orderBy: { nombre: 'asc' },
+              include: CONTEO,
+            })
+          ).map((x) => valor(x.idSeccionReparto, x)),
+        buscar: async (n) => {
+          const x = await p.seccionReparto.findFirst({
+            where: { nombre: { equals: n, mode: IG } },
+          });
+          return x ? { id: x.idSeccionReparto } : null;
+        },
+        crear: async (n) => {
+          const x = await p.seccionReparto.create({ data: { nombre: n } });
+          return valor(x.idSeccionReparto, x);
+        },
+        obtener: async (id) => {
+          const x = await p.seccionReparto.findUnique({
+            where: { idSeccionReparto: id },
+            include: CONTEO,
+          });
+          return x ? valor(x.idSeccionReparto, x) : null;
+        },
+        actualizar: async (id, data) => {
+          const x = await p.seccionReparto.update({
+            where: { idSeccionReparto: id },
+            data,
+            include: CONTEO,
+          });
+          return valor(x.idSeccionReparto, x);
+        },
+      },
     };
   }
 
@@ -315,7 +356,8 @@ export class CatalogosProductoService {
   }
 
   private nombreValido(a: Adaptador, crudo: string): string {
-    const nombre = crudo.trim().replace(/\s+/g, ' ');
+    let nombre = crudo.trim().replace(/\s+/g, ' ');
+    if (a.mayusculas) nombre = nombre.toUpperCase();
     if (!nombre) throw new BadRequestException('El nombre no puede ir vacío');
     if (nombre.length > a.max)
       throw new BadRequestException(

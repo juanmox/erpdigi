@@ -112,6 +112,11 @@ const ALIAS_COLUMNAS = {
   // MES: la ruta de producción es de cada ÍTEM (cada fila).
   ruta: ['ruta (opcional)', 'ruta (numero, opcional)', 'ruta'],
   enBlanco: [ENCABEZADO_EN_BLANCO.toLowerCase()],
+  // Descripción del ítem tal como sale del SAC (trae diseño y color). Opcional:
+  // sin ella el reporte «Órdenes actualizadas» usa la del producto. Va al FINAL
+  // de la plantilla, como la Ruta, para no correr las columnas de quien pega
+  // datos por posición (el parser igual la ubica por nombre).
+  descripcion: ['descripcion (opcional)', 'descripcion'],
 } as const;
 
 type ClaveColumna = keyof typeof ALIAS_COLUMNAS;
@@ -584,7 +589,8 @@ export class CosteoOrdenesService {
             idLineaProduccion: l.idLineaProduccion,
             codigoLine: l.codigoLine,
             producto: l.producto.codigo,
-            productoDescripcion: l.producto.descripcion,
+            // La del SAC (con diseño y color) si el ítem la trae; si no, la del producto.
+            productoDescripcion: l.descripcion ?? l.producto.descripcion,
             impresora: l.impresora?.codigo ?? null,
             fechaCliente: l.fechaCliente,
             fechaEntregar: l.fechaEntregar,
@@ -677,6 +683,7 @@ export class CosteoOrdenesService {
       estatus: string;
       prioridad: string;
       ruta: string;
+      descripcion: string;
       /** null = la celda traía texto que no se pudo interpretar. */
       enBlanco: boolean | null;
       tallas: FilaTallaCantidad[];
@@ -744,6 +751,11 @@ export class CosteoOrdenesService {
         estatus: texto(row, 'estatus'),
         prioridad: texto(row, 'prioridad'),
         ruta: texto(row, 'ruta'),
+        // Recortada: la columna admite 300 y un texto de SAC más largo no debe
+        // tirar el import entero (es informativa).
+        descripcion: texto(row, 'descripcion')
+          .replace(/\s+/g, ' ')
+          .slice(0, 300),
         tallas,
         tallasIgnoradas,
         fechasIlegibles,
@@ -933,6 +945,7 @@ export class CosteoOrdenesService {
         prioridad: r.prioridad || null,
         tipoOrden: rTipo.ok ? rTipo.tipo.nombre : null,
         rutaTexto: r.ruta || null,
+        descripcion: r.descripcion || null,
         rutaNumero: rRuta.ok ? (rRuta.ruta?.numero ?? null) : null,
         tallas: r.tallas,
         totalPiezas,
@@ -1214,6 +1227,8 @@ export class CosteoOrdenesService {
             prioridad: f.prioridad,
             idTipoOrden: rTipo.tipo.idTipoOrden,
             idRuta: rRuta.ruta?.idRuta ?? null,
+            // Viaja por el navegador: se recorta de nuevo al guardar.
+            descripcion: f.descripcion?.trim().slice(0, 300) || null,
             creadoPor: idUsuarioActor,
           },
         });
@@ -1277,7 +1292,7 @@ export class CosteoOrdenesService {
     wb.created = new Date();
 
     const ws = wb.addWorksheet('Órdenes e ítems');
-    const totalCols = 14 + TALLAS_IMPORT_LINEAS.length + 1;
+    const totalCols = 14 + TALLAS_IMPORT_LINEAS.length + 2;
     ws.mergeCells(1, 1, 1, totalCols);
     ws.getCell('A1').value =
       'Digital Textil, S.A. (Digitexsa) — Carga de Órdenes de Producción e ítems (consumo de papel)';
@@ -1292,7 +1307,8 @@ export class CosteoOrdenesService {
       'Cliente y Producto deben coincidir con códigos ya existentes — un producto que no exista todavía queda pendiente en el preview, no se crea automáticamente. ' +
       'El tipo de prenda (estilo), la línea, el género y la composición son del PRODUCTO y se cargan en Gestión de datos → Productos, no acá. ' +
       'El Item lo asigna el sistema: es la Orden de compra más un correlativo que arranca en 1 (7011883171-1, -2, -3…), en el orden en que van las filas. Por eso la Orden de compra es obligatoria y el orden de las filas importa. ' +
-      'Tipo de orden: vacío es Normal (ver hoja "Tipos de orden"). Ruta: el número de ruta de producción de ese ítem (ver hoja "Rutas").';
+      'Tipo de orden: vacío es Normal (ver hoja "Tipos de orden"). Ruta: el número de ruta de producción de ese ítem (ver hoja "Rutas"). ' +
+      'Descripción: opcional, pegala como sale del SAC (con el diseño y el color); es la que lleva el reporte «Órdenes actualizadas».';
     ws.getCell('A2').font = { size: 9, color: { argb: 'FF888888' } };
 
     const headerRow = ws.getRow(4);
@@ -1325,6 +1341,8 @@ export class CosteoOrdenesService {
       // Al final para no correr las columnas de quien pega datos de un archivo
       // armado con la plantilla anterior (el parser lee por nombre igual).
       'Ruta (opcional)',
+      // Al final, igual que la Ruta. Se pega tal cual sale del SAC.
+      'Descripción (opcional)',
     ];
     headerRow.eachCell(estiloEncabezado);
     // 13 columnas fijas + tallas + "En blanco" + "Ruta".
@@ -1345,6 +1363,7 @@ export class CosteoOrdenesService {
       ...TALLAS_IMPORT_LINEAS.map(() => 8),
       16, // En blanco
       16, // Ruta
+      48, // Descripción
     ];
     anchos.forEach((w, i) => (ws.getColumn(i + 1).width = w));
 

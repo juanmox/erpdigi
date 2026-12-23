@@ -5,7 +5,7 @@
  * el activo — por si hace falta buscar una OP de un año anterior), se
  * respeta tal cual.
  */
-export function normalizarCodigoCosteo(input: string, prefijo: 'OP' | 'OF'): string {
+export function normalizarCodigoCosteo(input: string, prefijo: 'OP' | 'OF' | 'P'): string {
   const texto = input.trim().toUpperCase()
   if (!texto) return texto
 
@@ -14,7 +14,8 @@ export function normalizarCodigoCosteo(input: string, prefijo: 'OP' | 'OF'): str
 
   if (/^\d+$/.test(texto)) {
     const anioActivo = String(new Date().getFullYear() % 100).padStart(2, '0')
-    return `${anioActivo}${prefijo}${texto.padStart(6, '0')}`
+    // Las órdenes llevan 6 dígitos (26OP000159); las planificaciones, 7 (26P0000298).
+    return `${anioActivo}${prefijo}${texto.padStart(prefijo === 'P' ? 7 : 6, '0')}`
   }
 
   return texto

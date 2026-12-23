@@ -190,3 +190,24 @@ export interface HistorialGlobal {
   truncado: boolean
   items: CambioGlobal[]
 }
+
+/** Una planificación cargada en Ingresos x Planificador (para el reporte «Órdenes actualizadas»). */
+export interface PlanificacionResumen {
+  codigo: string
+  /** yyyy-mm-dd */
+  fechaPlanificadorDesde: string
+  fechaPlanificadorHasta: string
+  ops: number
+  /** OP de la planificación que todavía no están cargadas en Órdenes. */
+  opsSinCargar: number
+  items: number
+  /** Ítems de material que todavía no salen de bodega. */
+  pendientes: number
+  despachoDesde: string | null
+  despachoHasta: string | null
+}
+
+export interface ListadoPlanificaciones {
+  planificaciones: PlanificacionResumen[]
+  truncado: boolean
+}

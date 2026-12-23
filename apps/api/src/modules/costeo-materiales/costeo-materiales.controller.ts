@@ -18,6 +18,7 @@ import { RequirePermissions } from '../auth/decorators/permissions.decorator';
 import type { JwtPayload } from '../auth/types/jwt-payload.type';
 import { CosteoMaterialesReporteService } from './costeo-materiales-reporte.service';
 import { CosteoMaterialesService } from './costeo-materiales.service';
+import { OrdenesActualizadasService } from './ordenes-actualizadas.service';
 import type {
   CampoFecha,
   EstadoMaterial,
@@ -121,6 +122,7 @@ export class CosteoMaterialesController {
   constructor(
     private readonly service: CosteoMaterialesService,
     private readonly reporte: CosteoMaterialesReporteService,
+    private readonly ordenesActualizadas: OrdenesActualizadasService,
   ) {}
 
   @RequirePermissions('costeo.material.importar')
@@ -188,6 +190,44 @@ export class CosteoMaterialesController {
       filtros(q),
       usuario.sub,
       permisosDe(usuario),
+    );
+    res.setHeader(
+      'Content-Type',
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    );
+    res.setHeader('Content-Disposition', `attachment; filename="${nombre}"`);
+    res.send(buffer);
+  }
+
+  /**
+   * Planificaciones cargadas en la empresa, la más reciente primero, con su
+   * fecha del planificador y su despacho. Alimenta el selector del reporte
+   * «Órdenes actualizadas». No lleva dinero.
+   */
+  @RequirePermissions('costeo.material.ver')
+  @Get('planificaciones')
+  planificaciones(
+    @EmpresaActual() idEmpresa: number,
+    @Query() q: Record<string, string | undefined>,
+  ) {
+    return this.ordenesActualizadas.listarPlanificaciones(idEmpresa, {
+      q: q.q,
+      desde: q.desde,
+      hasta: q.hasta,
+    });
+  }
+
+  /** El libro «ORDENES ACTUALIZADAS PLANI # N» de una planificación. */
+  @RequirePermissions('costeo.material.ver')
+  @Get('ordenes-actualizadas')
+  async ordenesActualizadasExcel(
+    @EmpresaActual() idEmpresa: number,
+    @Query('planificacion') planificacion: string,
+    @Res() res: Response,
+  ) {
+    const { buffer, nombre } = await this.ordenesActualizadas.generar(
+      idEmpresa,
+      planificacion,
     );
     res.setHeader(
       'Content-Type',

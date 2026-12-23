@@ -41,6 +41,7 @@ function etiquetaEntidad(entidad: string): string {
     'recetas.lineas': 'Líneas de producto',
     'recetas.generos': 'Géneros',
     'recetas.composiciones': 'Composiciones',
+    'recetas.secciones_reparto': 'Secciones de reparto',
     usuarios: 'Usuarios',
     usuario_empresa_rol: 'Roles de usuario',
     roles: 'Roles',
@@ -354,6 +355,14 @@ export class AuditoriaService {
             select: { idComposicion: true, nombre: true },
           });
           r.forEach((x) => guardar(entidad, x.idComposicion, x.nombre));
+          break;
+        }
+        case 'recetas.secciones_reparto': {
+          const r = await this.prisma.seccionReparto.findMany({
+            where: { idSeccionReparto: { in: ids } },
+            select: { idSeccionReparto: true, nombre: true },
+          });
+          r.forEach((x) => guardar(entidad, x.idSeccionReparto, x.nombre));
           break;
         }
         case 'usuarios':

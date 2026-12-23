@@ -46,10 +46,18 @@ const TIPOS: {
     singular: 'composición',
     ayuda: 'Composición de la tela: 100% Polyester…',
   },
+  {
+    tipo: 'secciones',
+    titulo: 'Secciones de reparto',
+    columna: 'Sección',
+    singular: 'sección',
+    ayuda:
+      'Cómo se reparte el producto en el reporte «Órdenes actualizadas»: Basketball Baseline Short, Baseball V-Neck… Se guardan en mayúsculas. Si un producto no tiene, se usa su estilo.',
+  },
 ]
 
 /**
- * Alta, renombrado y retiro de los cuatro catálogos que describen al producto.
+ * Alta, renombrado y retiro de los catálogos que describen al producto.
  * Un valor se RETIRA y no se borra: lo saca de los selectores sin tocar a los
  * productos que ya lo usan. Mismo patrón que `modal-lineas-producto` de Órdenes,
  * que este reemplaza (el estilo pasó al producto el 2026-10-23).

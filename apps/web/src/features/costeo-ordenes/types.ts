@@ -30,6 +30,8 @@ export interface FilaPreviewLinea {
   /** Lo que decía la celda "Ruta". */
   rutaTexto: string | null
   rutaNumero: number | null
+  /** Descripción del SAC (diseño y color); null = se usa la del producto. */
+  descripcion: string | null
   tallas: FilaTallaCantidad[]
   /** Prendas; no incluye las yardas de un servicio. */
   totalPiezas: number

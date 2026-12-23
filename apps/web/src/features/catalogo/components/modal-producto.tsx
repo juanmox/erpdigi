@@ -57,6 +57,7 @@ export function ModalProducto({ producto, open, onOpenChange, onGuardado }: Moda
   const [idLinea, setIdLinea] = useState('')
   const [idGenero, setIdGenero] = useState('')
   const [idComposicion, setIdComposicion] = useState('')
+  const [idSeccionReparto, setIdSeccionReparto] = useState('')
   const [guardando, setGuardando] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -76,6 +77,7 @@ export function ModalProducto({ producto, open, onOpenChange, onGuardado }: Moda
       setIdLinea(producto?.idLinea ? String(producto.idLinea) : '')
       setIdGenero(producto?.idGenero ? String(producto.idGenero) : '')
       setIdComposicion(producto?.idComposicion ? String(producto.idComposicion) : '')
+      setIdSeccionReparto(producto?.idSeccionReparto ? String(producto.idSeccionReparto) : '')
       setError(null)
     }
   }, [open, producto])
@@ -132,6 +134,7 @@ export function ModalProducto({ producto, open, onOpenChange, onGuardado }: Moda
       idLinea: idLinea ? Number(idLinea) : null,
       idGenero: idGenero ? Number(idGenero) : null,
       idComposicion: idComposicion ? Number(idComposicion) : null,
+      idSeccionReparto: idSeccionReparto ? Number(idSeccionReparto) : null,
     }
     try {
       if (esEdicion) {
@@ -339,6 +342,14 @@ export function ModalProducto({ producto, open, onOpenChange, onGuardado }: Moda
             articulo="la"
             valor={idComposicion}
             onChange={setIdComposicion}
+            puedeAgregar={puedeAgregarAtributos}
+          />
+          <SelectCatalogoProducto
+            tipo="secciones"
+            etiqueta="Sección de reparto"
+            articulo="la"
+            valor={idSeccionReparto}
+            onChange={setIdSeccionReparto}
             puedeAgregar={puedeAgregarAtributos}
           />
         </div>

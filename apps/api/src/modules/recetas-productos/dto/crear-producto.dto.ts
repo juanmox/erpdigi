@@ -52,6 +52,12 @@ export class CrearProductoDto {
   @IsInt()
   idComposicion?: number | null;
 
+  /** Sección de reparto del reporte «Órdenes actualizadas». */
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  idSeccionReparto?: number | null;
+
   @IsOptional()
   @IsString()
   desarrollo?: string | null;

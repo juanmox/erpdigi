@@ -482,6 +482,9 @@ model LineaProduccion {
   // está confirmado que sea una lista cerrada.
   imagen             String?   @db.VarChar(500)
   prioridad          String?   @db.VarChar(20)
+  /// Descripción del ítem como sale del SAC (trae diseño y color). NULL = se usa
+  /// la del producto. Solo la traen las órdenes cargadas desde 2026-12-23.
+  descripcion        String?   @db.VarChar(300)
   // MES (docs/05): la ruta es de cada ÍTEM, el tipo de orden normaliza el texto
   // de `prioridad` (1 = NORMAL, el vacío) y la exportación la fija Despachado.
   idRuta             Int?      @map("id_ruta")

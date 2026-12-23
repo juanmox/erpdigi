@@ -56,10 +56,13 @@ export interface ProductoCatalogo {
   idLinea: number | null
   idGenero: number | null
   idComposicion: number | null
+  /** Sección de reparto del reporte «Órdenes actualizadas» (null = se usa el estilo). */
+  idSeccionReparto: number | null
   estiloNombre: string | null
   lineaNombre: string | null
   generoNombre: string | null
   composicionNombre: string | null
+  seccionNombre: string | null
   costoUnitario: number
   /// Estado del desarrollo asignado (null si no tiene).
   estadoDesarrollo: string | null
@@ -145,8 +148,8 @@ export interface FilaPreviewAltaProducto {
   error: string | null
 }
 
-/** Los cuatro catálogos que describen al producto. */
-export type TipoCatalogoProducto = 'estilos' | 'lineas' | 'generos' | 'composiciones'
+/** Los catálogos que describen al producto (el último es el agrupador del reporte Órdenes actualizadas). */
+export type TipoCatalogoProducto = 'estilos' | 'lineas' | 'generos' | 'composiciones' | 'secciones'
 
 export interface ValorCatalogoProducto {
   id: number
@@ -183,5 +186,23 @@ export interface FilaPreviewInsumoDesarrollo {
   desarrolloNuevo: boolean
   /** El desarrollo ya tiene ese insumo en esa área: aplicar actualiza el consumo. */
   yaCargada: boolean
+  error: string | null
+}
+
+/** Una fila del preview de «Secciones por producto» (asignación masiva). */
+export interface FilaPreviewSeccion {
+  fila: number
+  codigo: string
+  idProducto: number | null
+  descripcion: string | null
+  deporte: string | null
+  estilo: string | null
+  /** Sección que tiene hoy el producto. */
+  seccionActual: string | null
+  /** Sección que quedaría (null = quitar). */
+  seccion: string | null
+  accion: 'ASIGNAR' | 'QUITAR' | 'IGUAL'
+  /** La sección todavía no existe y se crea al aplicar. */
+  seccionNueva: boolean
   error: string | null
 }

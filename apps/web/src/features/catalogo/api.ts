@@ -6,6 +6,7 @@ import type {
   Desarrollo,
   DesarrolloDetalle,
   FilaPreviewAltaProducto,
+  FilaPreviewSeccion,
   FilaPreviewDesarrollo,
   FilaPreviewInsumoDesarrollo,
   LineaReceta,
@@ -33,6 +34,7 @@ export interface AltaProductoBody {
   idLinea?: number | null
   idGenero?: number | null
   idComposicion?: number | null
+  idSeccionReparto?: number | null
 }
 
 async function subirArchivo<T>(path: string, archivo: File): Promise<T> {
@@ -117,6 +119,14 @@ export const catalogoApi = {
     apiFetch(`/recetas/productos/${id}/activo`, { method: 'PATCH', body: JSON.stringify({ activo }) }),
   previewImportarAltasProductos: (archivo: File) =>
     subirArchivo<{ filas: FilaPreviewAltaProducto[] }>('/recetas/productos/importar-altas/preview', archivo),
+  // Sección de reparto por producto (asignación masiva por plantilla)
+  previewSecciones: (archivo: File) =>
+    subirArchivo<{ filas: FilaPreviewSeccion[] }>('/recetas/productos/secciones/preview', archivo),
+  aplicarSecciones: (cambios: { idProducto: number; seccion: string | null }[]) =>
+    apiFetch<{ cambiados: number; creadas: number }>('/recetas/productos/secciones/aplicar', {
+      method: 'POST',
+      body: JSON.stringify({ cambios }),
+    }),
   altasProductos: (altas: AltaProductoBody[]) =>
     apiFetch<{ creados: number }>('/recetas/productos/altas', { method: 'POST', body: JSON.stringify({ altas }) }),
 
@@ -170,6 +180,8 @@ export const catalogoApi = {
 
   // descargas protegidas (requieren Bearer token, se resuelven con fetch+blob)
   exportarProductos: () => descargarArchivo('/recetas/productos/export', `productos_${new Date().toISOString().slice(0, 10)}.xlsx`),
+  plantillaSecciones: () =>
+    descargarArchivo('/recetas/productos/plantilla-secciones', 'plantilla_secciones_por_producto.xlsx'),
   plantillaAltaProductos: () => descargarArchivo('/recetas/productos/plantilla-alta', 'plantilla_alta_productos.xlsx'),
   plantillaDesarrollos: () =>
     descargarArchivo('/recetas/desarrollos/plantilla-importar', 'plantilla_desarrollos.xlsx'),

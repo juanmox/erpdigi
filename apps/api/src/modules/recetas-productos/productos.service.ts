@@ -92,6 +92,7 @@ interface ProductoFila {
   id_linea: number | null;
   id_genero: number | null;
   id_composicion: number | null;
+  id_seccion_reparto: number | null;
   activo: boolean;
   cliente_nombre: string | null;
   subcliente_nombre: string | null;
@@ -99,6 +100,7 @@ interface ProductoFila {
   linea_nombre: string | null;
   genero_nombre: string | null;
   composicion_nombre: string | null;
+  seccion_nombre: string | null;
   costo_unitario: Prisma.Decimal;
   /// Estado del desarrollo asignado (NULL si el producto no tiene uno).
   estado_desarrollo: string | null;
@@ -194,10 +196,12 @@ export class ProductosService {
              d.estado AS estado_desarrollo,
              p.id_cliente, p.id_subcliente, p.activo,
              p.id_estilo, p.id_linea, p.id_genero, p.id_composicion,
+             p.id_seccion_reparto,
              c.nombre AS cliente_nombre,
              sc.nombre AS subcliente_nombre,
              es.nombre AS estilo_nombre, li.nombre AS linea_nombre,
              ge.nombre AS genero_nombre, co.nombre AS composicion_nombre,
+             sr.nombre AS seccion_nombre,
              round(v.costo_unitario, 4) AS costo_unitario
       FROM recetas.productos p
       JOIN recetas.v_producto_costo v ON v.id_producto = p.id_producto
@@ -207,6 +211,7 @@ export class ProductosService {
       LEFT JOIN recetas.lineas li ON li.id_linea = p.id_linea
       LEFT JOIN recetas.generos ge ON ge.id_genero = p.id_genero
       LEFT JOIN recetas.composiciones co ON co.id_composicion = p.id_composicion
+      LEFT JOIN recetas.secciones_reparto sr ON sr.id_seccion_reparto = p.id_seccion_reparto
       LEFT JOIN recetas.desarrollos d ON d.codigo = p.desarrollo
       WHERE ${where}
       ORDER BY p.codigo
@@ -237,10 +242,12 @@ export class ProductosService {
         idLinea: p.id_linea,
         idGenero: p.id_genero,
         idComposicion: p.id_composicion,
+        idSeccionReparto: p.id_seccion_reparto,
         estiloNombre: p.estilo_nombre,
         lineaNombre: p.linea_nombre,
         generoNombre: p.genero_nombre,
         composicionNombre: p.composicion_nombre,
+        seccionNombre: p.seccion_nombre,
         costoUnitario: p.costo_unitario.toNumber(),
         estadoDesarrollo: p.estado_desarrollo,
       })),
@@ -435,16 +442,19 @@ export class ProductosService {
         linea: string | null;
         genero: string | null;
         composicion: string | null;
+        seccion: string | null;
       }[]
     >`
       SELECT p.codigo, p.descripcion, c.nombre AS cliente, p.deporte, p.tamano,
              p.patron, p.desarrollo, p.precio_venta,
              round(v.costo_unitario, 4) AS costo_unitario,
              es.nombre AS estilo, li.nombre AS linea,
-             ge.nombre AS genero, co.nombre AS composicion
+             ge.nombre AS genero, co.nombre AS composicion,
+             sr.nombre AS seccion
       FROM recetas.productos p
       JOIN recetas.v_producto_costo v ON v.id_producto = p.id_producto
       LEFT JOIN recetas.clientes c ON c.id_cliente = p.id_cliente
+      LEFT JOIN recetas.secciones_reparto sr ON sr.id_seccion_reparto = p.id_seccion_reparto
       LEFT JOIN recetas.estilos es ON es.id_estilo = p.id_estilo
       LEFT JOIN recetas.lineas li ON li.id_linea = p.id_linea
       LEFT JOIN recetas.generos ge ON ge.id_genero = p.id_genero
@@ -458,7 +468,7 @@ export class ProductosService {
     wb.created = new Date();
     const ws = wb.addWorksheet('Productos');
 
-    ws.mergeCells('A1:M1');
+    ws.mergeCells('A1:N1');
     ws.getCell('A1').value =
       'Digital Textil, S.A. (Digitexsa) — Listado de productos';
     ws.getCell('A1').font = {
@@ -466,7 +476,7 @@ export class ProductosService {
       size: 14,
       color: { argb: AZUL_DIGITEXSA },
     };
-    ws.mergeCells('A2:M2');
+    ws.mergeCells('A2:N2');
     ws.getCell('A2').value =
       `Generado: ${new Date().toLocaleString('es-GT')}   |   Total: ${rows.length}`;
     ws.getCell('A2').font = { size: 9, color: { argb: 'FF888888' } };
@@ -487,6 +497,7 @@ export class ProductosService {
       'Línea',
       'Género',
       'Composición',
+      'Sección de reparto',
     ];
     headerRow.eachCell(estiloEncabezado);
 
@@ -505,15 +516,16 @@ export class ProductosService {
         r.linea,
         r.genero,
         r.composicion,
+        r.seccion,
       ]);
     }
 
-    const anchos = [16, 48, 18, 14, 10, 20, 14, 16, 18, 14, 22, 14, 22];
+    const anchos = [16, 48, 18, 14, 10, 20, 14, 16, 18, 14, 22, 14, 22, 30];
     anchos.forEach((w, i) => (ws.getColumn(i + 1).width = w));
     ws.getColumn(8).numFmt = '#,##0.00';
     ws.getColumn(9).numFmt = '#,##0.0000';
     ws.views = [{ state: 'frozen', ySplit: 4 }];
-    ws.autoFilter = { from: { row: 4, column: 1 }, to: { row: 4, column: 13 } };
+    ws.autoFilter = { from: { row: 4, column: 1 }, to: { row: 4, column: 14 } };
 
     return wb.xlsx.writeBuffer();
   }
@@ -608,12 +620,14 @@ export class ProductosService {
       idLinea?: number | null;
       idGenero?: number | null;
       idComposicion?: number | null;
+      idSeccionReparto?: number | null;
     },
     actuales?: {
       idEstilo: number | null;
       idLinea: number | null;
       idGenero: number | null;
       idComposicion: number | null;
+      idSeccionReparto: number | null;
     },
   ) {
     const cambia = (
@@ -653,6 +667,15 @@ export class ProductosService {
             where: { idComposicion: nuevos.idComposicion! },
           }),
       ]);
+    if (cambia(nuevos.idSeccionReparto, actuales?.idSeccionReparto))
+      revisiones.push([
+        'La sección de reparto',
+        'retirada',
+        () =>
+          p.seccionReparto.findUnique({
+            where: { idSeccionReparto: nuevos.idSeccionReparto! },
+          }),
+      ]);
     for (const [etiqueta, retirado, buscar] of revisiones) {
       const x = await buscar();
       if (!x) throw new BadRequestException(`${etiqueta} elegido no existe`);
@@ -689,6 +712,7 @@ export class ProductosService {
           idLinea: dto.idLinea ?? null,
           idGenero: dto.idGenero ?? null,
           idComposicion: dto.idComposicion ?? null,
+          idSeccionReparto: dto.idSeccionReparto ?? null,
           desarrollo,
           patron: dto.patron?.trim() || null,
           tamano: dto.tamano?.trim() || null,
@@ -784,6 +808,10 @@ export class ProductosService {
     if (dto.idComposicion !== undefined)
       data.composicion = dto.idComposicion
         ? { connect: { idComposicion: dto.idComposicion } }
+        : { disconnect: true };
+    if (dto.idSeccionReparto !== undefined)
+      data.seccionReparto = dto.idSeccionReparto
+        ? { connect: { idSeccionReparto: dto.idSeccionReparto } }
         : { disconnect: true };
 
     if (dto.desarrollo !== undefined) {

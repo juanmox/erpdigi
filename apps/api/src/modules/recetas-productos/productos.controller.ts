@@ -18,6 +18,10 @@ import { CambiarActivoProductoDto } from './dto/cambiar-activo-producto.dto';
 import { CrearProductoDto } from './dto/crear-producto.dto';
 import { EditarProductoDto } from './dto/editar-producto.dto';
 import { ListarProductosDto } from './dto/listar-productos.dto';
+import {
+  type CambioSeccionInput,
+  ProductosSeccionesService,
+} from './productos-secciones.service';
 import { ProductosService } from './productos.service';
 
 interface AltaProductoBody {
@@ -37,7 +41,10 @@ interface AltaProductoBody {
 
 @Controller('recetas')
 export class ProductosController {
-  constructor(private readonly productosService: ProductosService) {}
+  constructor(
+    private readonly productosService: ProductosService,
+    private readonly seccionesService: ProductosSeccionesService,
+  ) {}
 
   @RequirePermissions('recetas.catalogo.ver')
   @Get('productos')
@@ -127,6 +134,41 @@ export class ProductosController {
     @CurrentUser() usuario: JwtPayload,
   ) {
     return this.productosService.altas(altas, usuario.sub);
+  }
+
+  // ---------- Sección de reparto (reporte Órdenes actualizadas) ----------
+  //
+  // Asignación masiva por plantilla. Mismo permiso que editar un producto:
+  // es lo mismo que cambiarle la sección desde su formulario, en lote.
+
+  @RequirePermissions('recetas.productos.editar')
+  @Get('productos/plantilla-secciones')
+  async plantillaSecciones(@Res() res: Response) {
+    const buffer = await this.seccionesService.plantilla();
+    res.setHeader(
+      'Content-Type',
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    );
+    res.setHeader(
+      'Content-Disposition',
+      'attachment; filename="plantilla_secciones_por_producto.xlsx"',
+    );
+    res.send(buffer);
+  }
+
+  @RequirePermissions('recetas.productos.editar')
+  @Post('productos/secciones/preview')
+  previewSecciones(@Req() req: Request) {
+    return this.seccionesService.preview(req.body as Buffer);
+  }
+
+  @RequirePermissions('recetas.productos.editar')
+  @Post('productos/secciones/aplicar')
+  aplicarSecciones(
+    @Body('cambios') cambios: CambioSeccionInput[],
+    @CurrentUser() usuario: JwtPayload,
+  ) {
+    return this.seccionesService.aplicar(cambios, usuario.sub);
   }
 
   // ---------- Líneas de receta ----------

@@ -199,6 +199,22 @@ model Genero {
   @@schema("recetas")
 }
 
+/// Sección de reparto del producto en el reporte «Órdenes actualizadas»
+/// (Basketball Baseline Short, Baseball V-Neck…). Más fina que el estilo; sin
+/// ella el reporte usa el estilo. + SQL: UNIQUE (lower(nombre)) y CHECK de
+/// nombre no vacío.
+model SeccionReparto {
+  idSeccionReparto Int      @id @default(autoincrement()) @map("id_seccion_reparto")
+  nombre           String   @unique @db.VarChar(80)
+  activo           Boolean  @default(true)
+  creadoEn         DateTime @default(now()) @map("creado_en") @db.Timestamptz(6)
+
+  productos Producto[]
+
+  @@map("secciones_reparto")
+  @@schema("recetas")
+}
+
 /// Composición de la tela del producto (100% Polyester…).
 /// + SQL: UNIQUE (lower(nombre)) y CHECK de nombre no vacío.
 model Composicion {
@@ -288,6 +304,8 @@ model Producto {
   idLinea             Int?                @map("id_linea")
   idGenero            Int?                @map("id_genero")
   idComposicion       Int?                @map("id_composicion")
+  /// Agrupador del reporte «Órdenes actualizadas» (más fino que el estilo).
+  idSeccionReparto    Int?                @map("id_seccion_reparto")
   precioVenta         Decimal             @default(0) @map("precio_venta") @db.Decimal(12, 2)
   /// ⚠️ LEGACY — no son autoritativos: la mano de obra vive en
   /// Desarrollo.minutosMo / .costoMoMinuto desde 2026-08-26, y nada las lee ni
@@ -304,6 +322,7 @@ model Producto {
   linea               Linea?              @relation(fields: [idLinea], references: [idLinea], onDelete: Restrict, onUpdate: Cascade)
   genero              Genero?             @relation(fields: [idGenero], references: [idGenero], onDelete: Restrict, onUpdate: Cascade)
   composicion         Composicion?        @relation(fields: [idComposicion], references: [idComposicion], onDelete: Restrict, onUpdate: Cascade)
+  seccionReparto      SeccionReparto?     @relation(fields: [idSeccionReparto], references: [idSeccionReparto], onDelete: Restrict, onUpdate: Cascade)
 
   /// Relaciones inversas del módulo Costeo Real (costeo.prisma).
   consumosEstandarCosteo  ConsumoEstandar[]

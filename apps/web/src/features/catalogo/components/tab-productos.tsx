@@ -11,7 +11,7 @@ import { useAuth } from '@/features/auth/auth-context'
 import { ApiError } from '@/lib/api'
 import { formatGTQ, formatUSD } from '@digitexsa-erp/shared-utils'
 import { catalogoApi } from '../api'
-import type { Desarrollo, FilaPreviewAltaProducto, ProductoCatalogo } from '../types'
+import type { Desarrollo, FilaPreviewAltaProducto, FilaPreviewSeccion, ProductoCatalogo } from '../types'
 import { ModalCatalogosProducto } from './modal-catalogos-producto'
 import { ModalProducto } from './modal-producto'
 import { ModalRecetaDesarrollo } from './modal-receta-desarrollo'
@@ -19,6 +19,8 @@ import { ModalRecetaDesarrollo } from './modal-receta-desarrollo'
 type Estado = 'activos' | 'inactivos' | 'todos'
 
 const TODOS = '__todos__'
+/** Filtro de Sección: los productos que todavía no tienen una asignada. */
+const SIN_SECCION = '__sin_seccion__'
 
 export function TabProductos() {
   const { tienePermiso } = useAuth()
@@ -40,6 +42,7 @@ export function TabProductos() {
   const [deporte, setDeporte] = useState(TODOS)
   const [talla, setTalla] = useState(TODOS)
   const [estilo, setEstilo] = useState(TODOS)
+  const [seccion, setSeccion] = useState(TODOS)
 
   // Las opciones salen de los productos ya cargados, no de un endpoint nuevo:
   // así solo se ofrecen valores que de verdad filtran algo (mismo criterio que
@@ -52,6 +55,7 @@ export function TabProductos() {
       deportes: uniq(todosLosProductos.map((p) => p.deporte)),
       tallas: uniq(todosLosProductos.map((p) => p.tamano)),
       estilos: uniq(todosLosProductos.map((p) => p.estiloNombre)),
+      secciones: uniq(todosLosProductos.map((p) => p.seccionNombre)),
     }
   }, [todosLosProductos])
 
@@ -64,16 +68,23 @@ export function TabProductos() {
       if (deporte !== TODOS && p.deporte !== deporte) return false
       if (talla !== TODOS && p.tamano !== talla) return false
       if (estilo !== TODOS && p.estiloNombre !== estilo) return false
+      if (seccion === SIN_SECCION ? p.seccionNombre != null : seccion !== TODOS && p.seccionNombre !== seccion) return false
       return true
     })
-  }, [todosLosProductos, busqueda, cliente, deporte, talla, estilo])
+  }, [todosLosProductos, busqueda, cliente, deporte, talla, estilo, seccion])
 
   const hayFiltros =
-    busqueda.trim() !== '' || cliente !== TODOS || deporte !== TODOS || talla !== TODOS || estilo !== TODOS
+    busqueda.trim() !== '' ||
+    cliente !== TODOS ||
+    deporte !== TODOS ||
+    talla !== TODOS ||
+    estilo !== TODOS ||
+    seccion !== TODOS
 
   const [modalProductoAbierto, setModalProductoAbierto] = useState(false)
   const [productoEditando, setProductoEditando] = useState<ProductoCatalogo | null>(null)
   const [importAltasAbierto, setImportAltasAbierto] = useState(false)
+  const [importSeccionesAbierto, setImportSeccionesAbierto] = useState(false)
   const [catalogosAbierto, setCatalogosAbierto] = useState(false)
   const [mensaje, setMensaje] = useState<{ tipo: 'ok' | 'error'; texto: string } | null>(null)
   const [recetaAbierta, setRecetaAbierta] = useState(false)
@@ -163,6 +174,16 @@ export function TabProductos() {
               </Button>
             </>
           )}
+          {puedeEditar && (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setImportSeccionesAbierto(true)}
+              title="Asigna la sección de reparto (la del reporte Órdenes actualizadas) a muchos productos con una plantilla."
+            >
+              Secciones por producto
+            </Button>
+          )}
           <Button variant="outline" size="sm" onClick={() => setCatalogosAbierto(true)}>
             Catálogos de producto
           </Button>
@@ -233,11 +254,26 @@ export function TabProductos() {
             ))}
           </SelectContent>
         </Select>
+        <Select value={seccion} onValueChange={setSeccion}>
+          <SelectTrigger size="sm" className="w-48">
+            <SelectValue placeholder="Sección" />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value={TODOS}>Todas las secciones</SelectItem>
+            <SelectItem value={SIN_SECCION}>Sin sección</SelectItem>
+            {opciones.secciones.map((s) => (
+              <SelectItem key={s} value={s}>
+                {s}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
         {hayFiltros && (
           <Button
             variant="ghost"
             size="sm"
             onClick={() => {
+              setSeccion(TODOS)
               setBusqueda('')
               setCliente(TODOS)
               setDeporte(TODOS)
@@ -262,26 +298,27 @@ export function TabProductos() {
           siempre entra en el ancho disponible y el texto crece hacia abajo.
           min-w evita que a anchos muy chicos quede ilegible: ahí sí scrollea. */}
       <div className="overflow-x-auto rounded-md border">
-        <Table className="w-full table-fixed min-w-[940px]">
+        <Table className="w-full table-fixed min-w-[1020px]">
           <TableHeader>
             <TableRow>
               <TableHead className="w-[8%]">Código</TableHead>
-              <TableHead className="w-[16%]">Descripción</TableHead>
-              <TableHead className="w-[10%]">Desarrollo</TableHead>
-              <TableHead className="w-[12%]">Cliente</TableHead>
+              <TableHead className="w-[13%]">Descripción</TableHead>
+              <TableHead className="w-[9%]">Desarrollo</TableHead>
+              <TableHead className="w-[10%]">Cliente</TableHead>
               <TableHead className="w-[4%]">Talla</TableHead>
               <TableHead className="w-[7%]">Deporte</TableHead>
               <TableHead className="w-[7%]">Estilo</TableHead>
+              <TableHead className="w-[8%]">Sección</TableHead>
               <TableHead className="w-[7%] text-right">Costo</TableHead>
               <TableHead className="w-[8%] text-right">Precio</TableHead>
               <TableHead className="w-[6%]">Estado</TableHead>
-              <TableHead className="w-[15%] text-right">Acciones</TableHead>
+              <TableHead className="w-[13%] text-right">Acciones</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
             {isLoading && (
               <TableRow>
-                <TableCell colSpan={11} className="text-muted-foreground text-center">
+                <TableCell colSpan={12} className="text-muted-foreground text-center">
                   Cargando…
                 </TableCell>
               </TableRow>
@@ -313,6 +350,7 @@ export function TabProductos() {
                 <TableCell>{p.tamano ?? '—'}</TableCell>
                 <TableCell className="whitespace-normal">{p.deporte ?? '—'}</TableCell>
                 <TableCell className="whitespace-normal break-words">{p.estiloNombre ?? '—'}</TableCell>
+                <TableCell className="whitespace-normal break-words text-xs">{p.seccionNombre ?? '—'}</TableCell>
                 <TableCell className="text-right tabular-nums">{formatGTQ(p.costoUnitario)}</TableCell>
                 <TableCell className="text-right tabular-nums">{formatUSD(p.precioVenta)}</TableCell>
                 <TableCell>
@@ -392,6 +430,53 @@ export function TabProductos() {
           return `${resultado.creados} producto(s) creado(s)`
         }}
         textoBotonAplicar="Crear productos"
+      />
+
+      <ImportPreviewDialog<FilaPreviewSeccion>
+        open={importSeccionesAbierto}
+        onOpenChange={(v) => {
+          setImportSeccionesAbierto(v)
+          if (!v) invalidar()
+        }}
+        titulo="Sección de reparto por producto"
+        getError={(f) => f.error}
+        getKey={(f) => f.fila}
+        onDescargarPlantilla={() => catalogoApi.plantillaSecciones()}
+        columnas={[
+          { key: 'codigo', header: 'Código', render: (f) => f.codigo },
+          { key: 'descripcion', header: 'Descripción', className: 'max-w-xs whitespace-normal', render: (f) => f.descripcion ?? '—' },
+          { key: 'deporte', header: 'Deporte', render: (f) => f.deporte ?? '—' },
+          { key: 'estilo', header: 'Estilo', render: (f) => f.estilo ?? '—' },
+          { key: 'actual', header: 'Sección actual', className: 'whitespace-normal', render: (f) => f.seccionActual ?? '—' },
+          {
+            key: 'nueva',
+            header: 'Sección nueva',
+            className: 'whitespace-normal',
+            render: (f) =>
+              f.accion === 'QUITAR' ? (
+                <span className="text-amber-700">(quitar)</span>
+              ) : f.accion === 'IGUAL' ? (
+                <span className="text-muted-foreground">sin cambio</span>
+              ) : (
+                <>
+                  {f.seccion}
+                  {f.seccionNueva && <Badge variant="outline" className="ml-1 font-normal">se crea</Badge>}
+                </>
+              ),
+          },
+          { key: 'estado', header: 'Estado', className: 'whitespace-normal', render: (f) => f.error ?? 'OK' },
+        ]}
+        onArchivoElegido={async (archivo) => (await catalogoApi.previewSecciones(archivo)).filas}
+        onAplicar={async (filas) => {
+          const cambios = filas
+            .filter((f) => f.idProducto != null && f.accion !== 'IGUAL')
+            .map((f) => ({ idProducto: f.idProducto!, seccion: f.accion === 'QUITAR' ? null : f.seccion }))
+          if (cambios.length === 0) return 'No había nada que cambiar: todos los productos ya tenían esa sección.'
+          const r = await catalogoApi.aplicarSecciones(cambios)
+          queryClient.invalidateQueries({ queryKey: ['catalogo', 'catalogo-producto', 'secciones'] })
+          return `${r.cambiados} producto(s) actualizados` + (r.creadas > 0 ? ` · ${r.creadas} sección(es) nueva(s)` : '')
+        }}
+        textoBotonAplicar="Aplicar secciones"
       />
 
       <ModalRecetaDesarrollo desarrollo={recetaDe} open={recetaAbierta} onOpenChange={setRecetaAbierta} soloLectura />
