@@ -48,6 +48,12 @@ const reglaTexto = (r: {
  * las dos empresas, igual que las estaciones. "Quitar" borra lo que nunca se usó
  * y retira (activo = false) lo que ya tiene historia.
  */
+const PLURAL: Record<string, string> = {
+  TOTE: 'totes',
+  UNIPACK: 'unipacks',
+  ROLLO: 'rollos',
+};
+
 @Injectable()
 export class MesConfiguracionService {
   constructor(
@@ -71,6 +77,189 @@ export class MesConfiguracionService {
       accion,
       datosNuevos: { que, cambios: cambios ?? null },
     });
+  }
+
+  // ── Escanear solo en las estaciones asignadas ─────────────────────────────
+
+  /** El interruptor, las estaciones y las personas que escanean con lo que tienen asignado. */
+  async acceso(idEmpresa: number) {
+    const [config, estaciones, filas, asignaciones] = await Promise.all([
+      this.prisma.configuracionMes.findFirst({
+        select: { escaneoPorEstacion: true },
+      }),
+      this.prisma.estacion.findMany({
+        where: { activa: true },
+        orderBy: [{ orden: 'asc' }, { idEstacion: 'asc' }],
+        select: {
+          idEstacion: true,
+          codigo: true,
+          nombre: true,
+          idEstacionPadre: true,
+        },
+      }),
+      // Quienes pueden escanear en esta empresa (por cualquiera de sus roles activos).
+      this.prisma.$queryRaw<
+        {
+          id_usuario: number;
+          username: string;
+          nombre: string;
+          activo: boolean;
+          todas: boolean;
+        }[]
+      >`
+        SELECT u.id_usuario, u.username, u.nombre_completo AS nombre, u.activo,
+               bool_or(p.codigo = 'produccion.estacion.todas') AS todas
+          FROM core.usuarios u
+          JOIN core.usuario_empresa_rol uer ON uer.id_usuario = u.id_usuario
+           AND uer.id_empresa = ${idEmpresa} AND uer.activo
+          JOIN core.rol_permisos rp ON rp.id_rol = uer.id_rol
+          JOIN core.permisos p ON p.id_permiso = rp.id_permiso
+         WHERE u.id_usuario IN (
+                 SELECT uer2.id_usuario
+                   FROM core.usuario_empresa_rol uer2
+                   JOIN core.rol_permisos rp2 ON rp2.id_rol = uer2.id_rol
+                   JOIN core.permisos p2 ON p2.id_permiso = rp2.id_permiso
+                  WHERE uer2.id_empresa = ${idEmpresa} AND uer2.activo
+                    AND p2.codigo = 'produccion.movimiento.capturar')
+           AND p.codigo IN ('produccion.estacion.todas', 'produccion.movimiento.capturar')
+         GROUP BY u.id_usuario, u.username, u.nombre_completo, u.activo
+         ORDER BY u.username`,
+      this.prisma.usuarioEstacion.findMany({
+        select: { idUsuario: true, idEstacion: true },
+      }),
+    ]);
+    const de = new Map<number, number[]>();
+    for (const a of asignaciones)
+      de.set(a.idUsuario, [...(de.get(a.idUsuario) ?? []), a.idEstacion]);
+    return {
+      activo: config?.escaneoPorEstacion ?? false,
+      estaciones,
+      usuarios: filas.map((u) => ({
+        idUsuario: u.id_usuario,
+        username: u.username,
+        nombre: u.nombre,
+        activo: u.activo,
+        todas: u.todas,
+        idEstaciones: de.get(u.id_usuario) ?? [],
+      })),
+    };
+  }
+
+  async editarInterruptor(activo: boolean, actor: Actor) {
+    const antes = await this.prisma.configuracionMes.findFirst({
+      select: { escaneoPorEstacion: true },
+    });
+    if ((antes?.escaneoPorEstacion ?? false) === activo)
+      return { modificado: false };
+    await this.prisma.configuracionMes.upsert({
+      where: { idConfiguracion: 1 },
+      update: { escaneoPorEstacion: activo },
+      create: { idConfiguracion: 1, escaneoPorEstacion: activo },
+    });
+    await this.anotar(
+      actor,
+      'produccion.configuracion',
+      1,
+      'UPDATE',
+      activo
+        ? 'prendió el escaneo solo en las estaciones asignadas'
+        : 'apagó el escaneo por estación: todos escanean en todas',
+    );
+    return { modificado: true };
+  }
+
+  /** Reemplaza las estaciones de una persona por el conjunto recibido. */
+  async asignarEstaciones(
+    idUsuario: number,
+    idEstaciones: number[],
+    actor: Actor,
+  ) {
+    const usuario = await this.prisma.$queryRaw<
+      { username: string; nombre: string }[]
+    >`SELECT username, nombre_completo AS nombre FROM core.usuarios WHERE id_usuario = ${idUsuario}`;
+    if (usuario.length === 0)
+      throw new NotFoundException('No existe esa persona');
+    const ids = [...new Set(idEstaciones)];
+    const validas = await this.prisma.estacion.findMany({
+      where: { idEstacion: { in: ids }, activa: true },
+      select: { idEstacion: true, nombre: true },
+    });
+    if (validas.length !== ids.length)
+      throw new BadRequestException(
+        'Alguna estación no existe o está retirada',
+      );
+    const antes = await this.prisma.usuarioEstacion.findMany({
+      where: { idUsuario },
+      include: { estacion: { select: { nombre: true } } },
+    });
+    const igual =
+      antes.length === ids.length &&
+      antes.every((a) => ids.includes(a.idEstacion));
+    if (igual) return { modificado: false };
+    await this.prisma.$transaction([
+      this.prisma.usuarioEstacion.deleteMany({ where: { idUsuario } }),
+      this.prisma.usuarioEstacion.createMany({
+        data: ids.map((idEstacion) => ({
+          idUsuario,
+          idEstacion,
+          creadoPor: actor.idUsuario,
+        })),
+      }),
+    ]);
+    const lista = (nombres: string[]) =>
+      nombres.length > 0 ? nombres.sort().join(', ') : 'ninguna';
+    await this.anotar(
+      actor,
+      'produccion.acceso',
+      idUsuario,
+      'UPDATE',
+      `cambió las estaciones donde escanea ${usuario[0].username}`,
+      `Antes: ${lista(antes.map((a) => a.estacion.nombre))} · Ahora: ${lista(validas.map((v) => v.nombre))}`,
+    );
+    return { modificado: true };
+  }
+
+  // ── Rutas: nombre que se ve en pantalla (alias) ───────────────────────────
+
+  async rutas() {
+    const rutas = await this.prisma.ruta.findMany({
+      where: { activa: true },
+      orderBy: { numero: 'asc' },
+      include: {
+        estaciones: {
+          orderBy: { secuencia: 'asc' },
+          include: { estacion: { select: { nombre: true } } },
+        },
+      },
+    });
+    return rutas.map((r) => ({
+      idRuta: r.idRuta,
+      numero: r.numero,
+      nombre: r.nombre,
+      alias: r.alias,
+      estaciones: r.estaciones.map((e) => e.estacion.nombre),
+    }));
+  }
+
+  async editarAlias(id: number, alias: string | null, actor: Actor) {
+    const ruta = await this.prisma.ruta.findUnique({ where: { idRuta: id } });
+    if (!ruta) throw new NotFoundException('No existe esa ruta');
+    const nuevo = alias?.replace(/\s+/g, ' ').trim() || null;
+    if ((ruta.alias ?? null) === nuevo) return { modificado: false };
+    await this.prisma.ruta.update({
+      where: { idRuta: id },
+      data: { alias: nuevo },
+    });
+    const vista = (a: string | null) => (a ? `«${a}»` : 'el nombre oficial');
+    await this.anotar(
+      actor,
+      'produccion.ruta',
+      id,
+      'UPDATE',
+      `cambió el alias de la ruta ${ruta.numero} (${ruta.nombre}) a ${vista(nuevo)}`,
+      `Antes: ${vista(ruta.alias)}`,
+    );
+    return { modificado: true };
   }
 
   // ── Hoja de ruta ──────────────────────────────────────────────────────────
@@ -583,7 +772,7 @@ export class MesConfiguracionService {
       'CREATE',
       dto.cantidad === 1
         ? `agregó el ${nombreContenedor(dto.tipo, desde).toLowerCase()}`
-        : `agregó ${dto.cantidad} ${dto.tipo === 'TOTE' ? 'totes' : 'unipacks'} (del ${desde} al ${hasta})`,
+        : `agregó ${dto.cantidad} ${PLURAL[dto.tipo] ?? 'contenedores'} (del ${desde} al ${hasta})`,
     );
     return { desde, hasta };
   }
@@ -593,7 +782,7 @@ export class MesConfiguracionService {
       where: { idContenedor: id },
       include: { _count: { select: { contenido: true } } },
     });
-    if (!c) throw new NotFoundException('No existe ese tote o unipack');
+    if (!c) throw new NotFoundException('No existe ese tote, unipack o rollo');
     const dentro = await this.prisma.contenedorBulto.count({
       where: { idContenedor: id, hasta: null },
     });

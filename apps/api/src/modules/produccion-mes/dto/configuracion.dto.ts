@@ -87,8 +87,8 @@ export class AgregarNivelesDto {
 }
 
 export class CrearContenedoresDto {
-  @IsIn(['TOTE', 'UNIPACK'])
-  tipo!: 'TOTE' | 'UNIPACK';
+  @IsIn(['TOTE', 'UNIPACK', 'ROLLO'])
+  tipo!: 'TOTE' | 'UNIPACK' | 'ROLLO';
 
   @IsInt()
   @Min(1)
@@ -104,4 +104,26 @@ export class EditarHojaRutaDto {
 export class EditarContenedorDto {
   @IsBoolean()
   activo!: boolean;
+}
+
+export class EditarAliasRutaDto {
+  /** Vacío o null quita el alias y vuelve a verse el nombre oficial. */
+  @IsOptional()
+  @Transform(recortado)
+  @IsString()
+  @MaxLength(80)
+  alias?: string | null;
+}
+
+export class EditarInterruptorAccesoDto {
+  @IsBoolean()
+  activo!: boolean;
+}
+
+export class AsignarEstacionesDto {
+  /** El conjunto COMPLETO de estaciones de la persona (no un delta). */
+  @IsArray()
+  @ArrayMaxSize(100)
+  @IsInt({ each: true })
+  idEstaciones!: number[];
 }

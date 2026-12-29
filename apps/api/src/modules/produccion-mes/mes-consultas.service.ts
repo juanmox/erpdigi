@@ -28,10 +28,13 @@ import {
   preseleccionar,
 } from '../../common/mes-secuencia';
 import { semanaDeEntrega } from '../../common/mes-semana';
+import { nombreDeRuta } from '../../common/mes-catalogos';
+import { Pista, pistaDeEstacion } from '../../common/mes-pistas';
 import { sumarTelas, telasDeItem } from '../../common/mes-tela';
 import { parsearCodigoOp } from '../../common/op-codigo';
 import { mensajeOpNoEncontrada } from '../../common/op-otra-empresa';
 import { PrismaService } from '../../prisma/prisma.service';
+import { MesAccesoService } from './mes-acceso.service';
 import {
   BultoVista,
   bultosVivos,
@@ -44,6 +47,8 @@ import {
   rutaDeLinea,
   tallasDeLinea,
   vistaBultos,
+  vistaBultosTodas,
+  tieneCorte,
 } from './mes-datos';
 
 const MAX_HOJAS = 200;
@@ -51,6 +56,8 @@ const MAX_HOJAS = 200;
 interface Actor {
   idUsuario: number;
   idEmpresa: number;
+  /** Tiene `produccion.estacion.todas`: escanea en cualquier estación. */
+  estacionesTodas?: boolean;
 }
 
 type LineasPlanta = Awaited<ReturnType<typeof cargarLineasPlanta>>;
@@ -105,9 +112,12 @@ const INCLUDE_LINEA_CON_TELA = {
 
 @Injectable()
 export class MesConsultasService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly acceso: MesAccesoService,
+  ) {}
 
-  async catalogos(idEmpresa: number) {
+  async catalogos(idEmpresa: number, actor: Actor) {
     const [estaciones, rutas, areas, lineas, estilos] = await Promise.all([
       this.prisma.estacion.findMany({
         where: { activa: true },
@@ -151,10 +161,12 @@ export class MesConsultasService {
         };
       }),
       lineasEnUso: lineasEnUso(lineas),
+      // Con el escaneo por estación prendido, Escanear ofrece solo las suyas (null = todas).
+      acceso: await this.acceso.resumen(actor, estaciones),
       rutas: rutas.map((r) => ({
         idRuta: r.idRuta,
         numero: r.numero,
-        nombre: r.nombre,
+        nombre: nombreDeRuta(r),
         pasos: r.estaciones.map((e) => e.idEstacion),
       })),
       areas,
@@ -173,6 +185,8 @@ export class MesConsultasService {
     const codigo = parsearCodigoMes(texto);
     if (!codigo)
       throw new NotFoundException(`No reconozco el código "${texto.trim()}"`);
+    // La estación elegida (o leída por su QR) tiene que ser una de las suyas.
+    await this.acceso.exigir(idEstacion, actor);
 
     if (codigo.tipo === 'ESTACION') {
       const estacion = await this.prisma.estacion.findFirst({
@@ -180,6 +194,7 @@ export class MesConsultasService {
       });
       if (!estacion)
         throw new NotFoundException(`No existe la estación ${codigo.codigo}`);
+      await this.acceso.exigir(estacion.idEstacion, actor);
       return { tipo: 'ESTACION' as const, estacion };
     }
     if (codigo.tipo === 'NIVEL') return this.leerNivel(codigo, actor);
@@ -237,13 +252,20 @@ export class MesConsultasService {
         throw new NotFoundException(
           `El bulto ${codigoBulto(bulto.idBulto)} ya no existe: ${bulto.estado === 'UNIDO' ? 'se unió a otro' : 'se anuló'}. Leé la hoja de la OP ${bulto.linea.ordenProduccion.codigo}.`,
         );
-      const vista = vistaBultos(bulto.linea);
+      const pista = bulto.pista as Pista;
+      const vista = vistaBultos(bulto.linea, pista);
       const elegido = vista.bultos.find((b) => b.idBulto === bulto.idBulto)!;
       return {
         tipo: 'BULTO' as const,
         orden: ordenResumen(bulto.linea.ordenProduccion),
         items: [
-          this.itemParaMover(bulto.linea, [elegido], vista.descuadre, lugar),
+          this.itemParaMover(
+            bulto.linea,
+            [elegido],
+            vista.descuadre,
+            lugar,
+            pista,
+          ),
         ],
       };
     }
@@ -253,8 +275,20 @@ export class MesConsultasService {
       tipo: 'OP' as const,
       orden: ordenResumen(orden),
       items: orden.lineasProduccion.map((linea) => {
-        const vista = vistaBultos(linea);
-        return this.itemParaMover(linea, vista.bultos, vista.descuadre, lugar);
+        // En Corte se trabaja la pista de la tela; en el resto, la principal.
+        const pista = pistaDeEstacion(
+          lugar.estacion.idEstacion,
+          lugar.secuencia.estaciones,
+          tieneCorte(linea),
+        );
+        const vista = vistaBultos(linea, pista);
+        return this.itemParaMover(
+          linea,
+          vista.bultos,
+          vista.descuadre,
+          lugar,
+          pista,
+        );
       }),
     };
   }
@@ -264,6 +298,7 @@ export class MesConsultasService {
     bultos: BultoVista[],
     descuadre: number,
     lugar: Lugar,
+    pista: Pista = 'PRINCIPAL',
   ) {
     const { estacion, accion, secuencia, lineas, contenedor } = lugar;
     const evaluaciones = bultos.map(
@@ -278,7 +313,12 @@ export class MesConsultasService {
           : null) ??
         (accion === 'SALIDA'
           ? evaluarSalida(b, estacion)
-          : evaluarIngreso(b, estacion, rutaDeLinea(linea), secuencia)),
+          : evaluarIngreso(
+              b,
+              estacion,
+              rutaDeLinea(linea, secuencia.paralelas, pista),
+              secuencia,
+            )),
     );
     const marcados = preseleccionar(evaluaciones);
     // La línea se elige solo al salir de Supermercado o entrar a una de líneas.
@@ -358,7 +398,7 @@ export class MesConsultasService {
       orderBy: { idLineaProduccion: 'asc' },
     });
     const dentro = lineas.map((linea) => {
-      const vista = vistaBultos(linea);
+      const vista = vistaBultosTodas(linea);
       return {
         linea,
         descuadre: vista.descuadre,
@@ -389,7 +429,9 @@ export class MesConsultasService {
       /** Si en la estación elegida se puede seguir cargando. */
       aplicaAqui: !!(codigo.contenedor === 'TOTE'
         ? banderas?.usaTote
-        : banderas?.usaUnipack),
+        : codigo.contenedor === 'ROLLO'
+          ? banderas?.usaRollo
+          : banderas?.usaUnipack),
       otraEmpresa: c.contenido.length - propios.length,
       contenido: dentro.flatMap((d) =>
         d.bultos.map((b) => ({
@@ -409,10 +451,13 @@ export class MesConsultasService {
       items: lugar
         ? dentro.map((d) =>
             // Leer el contenedor mueve su contenido: se evalúa sin él activo.
-            this.itemParaMover(d.linea, d.bultos, d.descuadre, {
-              ...lugar,
-              contenedor: null,
-            }),
+            this.itemParaMover(
+              d.linea,
+              d.bultos,
+              d.descuadre,
+              { ...lugar, contenedor: null },
+              d.bultos[0]?.pista ?? 'PRINCIPAL',
+            ),
           )
         : [],
     };
@@ -560,7 +605,7 @@ export class MesConsultasService {
       ruta: linea.ruta
         ? {
             numero: linea.ruta.numero,
-            nombre: linea.ruta.nombre,
+            nombre: nombreDeRuta(linea.ruta),
             pasos: linea.ruta.estaciones.map((e) => e.idEstacion),
           }
         : null,
@@ -581,6 +626,7 @@ export class MesConsultasService {
         b.idEstacion === null
           ? null
           : (secuencia.estaciones.get(b.idEstacion)?.nombre ?? null),
+      pista: b.pista,
       idEstacionRuta: b.idEstacionRuta,
       desde: b.desde,
       codigoOrigen:
@@ -717,7 +763,7 @@ export class MesConsultasService {
         creadoEn: orden.creadoEn,
       },
       items: orden.lineasProduccion.map((linea) => {
-        const vista = vistaBultos(linea);
+        const vista = vistaBultosTodas(linea);
         const propias = impresiones.filter(
           (i) => i.idLineaProduccion === linea.idLineaProduccion,
         );

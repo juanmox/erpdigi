@@ -38,7 +38,9 @@ export const ETIQUETA_ESTADO: Record<EstadoBulto, string> = {
   ANULADO: 'Anulado',
 }
 
-export function estadoTexto(estado: EstadoBulto, estacion: string | null): string {
+export function estadoTexto(estado: EstadoBulto, estacion: string | null, pista: 'PRINCIPAL' | 'CORTE' = 'PRINCIPAL'): string {
+  // La tela que sale de Corte no "va en tránsito": su pista termina ahí.
+  if (estado === 'TERMINADO' && pista === 'CORTE') return `Terminó en ${estacion ?? '—'}`
   if (estado === 'TERMINADO') return `En tránsito (salió de ${estacion ?? '—'})`
   if (estado === 'EN_PROCESO') return `${ETIQUETA_ESTADO[estado]} ${estacion ?? '—'}`
   return ETIQUETA_ESTADO[estado]
@@ -142,3 +144,6 @@ export function sonar(tipo: 'bien' | 'aviso' | 'mal') {
 }
 
 export const ubicacionTexto = (u: { rack: string; nivel: number }) => `Rack ${u.rack}, nivel ${u.nivel}`
+
+/** "Tote", "Unipack" o "Rollo". */
+export const nombreTipoContenedor = (tipo: string) => (tipo === 'ROLLO' ? 'Rollo' : tipo === 'UNIPACK' ? 'Unipack' : 'Tote')

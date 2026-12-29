@@ -122,7 +122,7 @@ function useItemsNav(): NavItemInfo[] {
     // `DP` no choca con ningún otro código del sidebar.
     ...(tienePermiso('produccion.dashboard.ver') ? [{ to: '/produccion/dashboard', codigo: 'DP', etiqueta: 'Dashboard Prod.' }] : []),
     ...(tienePermiso('produccion.mes.ver') ? [{ to: '/produccion/seguimiento', codigo: 'SO', etiqueta: 'Seguimiento de OP' }] : []),
-    ...(tienePermiso('produccion.configurar') ? [{ to: '/produccion/configuracion', codigo: 'PL', etiqueta: 'Configuración de planta' }] : []),
+    ...((tienePermiso('produccion.configurar') || tienePermiso('produccion.ruta.alias')) ? [{ to: '/produccion/configuracion', codigo: 'PL', etiqueta: 'Configuración de planta' }] : []),
     // Solo si el servidor dice que hay al menos un tablero para este usuario en
     // esta empresa (Superset configurado + permiso por tablero): evita ofrecer
     // un menú que lleva a una pantalla vacía. `TB` no choca con ningún otro código.

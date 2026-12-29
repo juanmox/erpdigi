@@ -259,6 +259,47 @@ reventaba con `RangeError: Invalid time value` y toda la pantalla de Estaciones 
 - ✅ **Pendientes "de personas" de Reposiciones: todos HECHOS** (confirmado por el usuario el 2026-12-18): encabezado AREA de "Registro", rol `REPOSICION_ASIGNA_IMPRESORA`,
   encabezados U1/V1/W1 de FR-RE-0002, equivalencias, desactivar `marjoriesv`/`edsonsv`, `REPOSICION_SIN_VALIDACION`, Superset y cambio de contraseñas provisorias.
 
+## Órdenes actualizadas por planificación (2026-12-23, desplegado)
+Reporte en Excel de lo que planificación mandó actualizado, con una sección del reporte por producto (`recetas`/`costeo`, migración
+`20261223120000_seccion_reparto_y_descripcion_item`): plantilla «Secciones por producto» en Gestión de datos → Productos y columna «Descripción
+(opcional)» al final de la plantilla de Órdenes. Código: `costeo-materiales/ordenes-actualizadas-excel.ts`, `common/ordenes-actualizadas.ts` (con spec).
+El reporte no muestra ceros. «Pendiente» = todavía sin salida de bodega. Propuesta de secciones por revisar: `docs/secciones-reparto-propuesta.xlsx`.
+Pendiente del usuario: revisarla y cargarla en producción; decidir si «sección de reparto» se llama «Sección del reporte» en pantalla.
+
+## MES: rollos, alias de ruta, prendas por estación, acceso por estación y Corte + Diseño en paralelo (2026-12-24, SOLO LOCAL, sin commitear)
+Cinco pedidos de planta (migraciones `20261224120000`, `20261224130000` y `20261224140000`, cada una con su `rollback.sql`).
+- **Rollos** (`produccion.contenedor.tipo = 'ROLLO'`, QR `RL<n>`, nombre «Rollo 12»): un rollo lleva varias OP, igual que un tote pero **sin rack**. Banderas
+  `estacion.usa_rollo` (Diseño con su subestación Montaje, Impresión y Transferencia); se vacía solo al entrar a una estación sin rollos (`bajaDelContenedor`).
+  ⚠️ No es el rollo de papel de Costeo (otra tabla, otros códigos). Alta por rango y etiquetas en Configuración de planta → pestaña «Rollos».
+- **Alias de ruta** (`ruta.alias`, permiso `produccion.ruta.alias`: ADMIN y `MES_CONFIGURACION`): el nombre oficial y el número no cambian; en pantalla,
+  hoja de ruta, seguimiento y plantilla de Órdenes se ve `alias ?? nombre` (`nombreDeRuta`). `resolverRuta` acepta también el alias. Pestaña «Rutas».
+- **Prendas por estación** (`GET produccion/mes/prendas-por-estacion` + Excel, opción «Todas las estaciones» del Resumen de prendas): por estación, OP · Item ·
+  **código de producto** · estilo · deporte · tallas. La suma entre estaciones repite lo que está en dos lugares (la pantalla lo dice). Regla pura en
+  `common/mes-prendas-estaciones.ts`.
+- **Escaneo por estación**: interruptor `configuracion.escaneo_por_estacion` (**apagado de fábrica**: todos escanean como siempre) y tabla
+  `produccion.usuario_estacion`. Prendido, solo se escanea en las estaciones asignadas (asignar una madre incluye sus subestaciones); el permiso
+  `produccion.estacion.todas` (ADMIN, SUPERVISOR_PRODUCCION) deja escanear en todas. Se lee de la base en cada lectura, así que aplica sin volver a entrar.
+  Regla en `common/mes-acceso.ts`, aplicada por `MesAccesoService.exigir` en registrar, leer (QR de estación), cambiar línea, unir y ajustar. Pestaña «Acceso».
+- **Corte y Diseño en paralelo al importar**: cada ítem nuevo con cantidad nace con un bulto `EN_PROCESO` en **Diseño** (pista `PRINCIPAL`) y otro en **Corte**
+  (pista `CORTE`, `estacion.paralela`) si su ruta pasa por Corte o todavía no tiene ruta; las rutas Láser (2 y 6) entran solo a Diseño. Una lectura
+  `AUTOMATICO` por estación, en la misma transacción del import (`produccion-mes/mes-ingreso-automatico.ts`). **No es retroactivo**: las OP ya cargadas no se tocan.
+  - Cada pista suma por separado la cantidad del ítem (`verificarCantidades`, `reconciliar`, `vistaBultos` son por pista). La pista principal recorre la ruta
+    **sin** las estaciones paralelas (ya no avisa «se salta Corte»); la de Corte solo conoce su estación. Reglas puras con spec en `common/mes-pistas.ts`.
+  - **Decisión de diseño (simplifica el plan inicial)**: la tela **no se une** a la principal. Al dar salida en Corte su pista termina ahí (`TERMINADO`), no va
+    «en tránsito» y no entra en Estaciones ni en Dashboard. Si la principal entra a una estación posterior a Corte con la tela sin terminar, hay **aviso** (no bloqueo).
+  - Cambiar la cantidad o la ruta de un ítem con bultos **intactos** (solo el ingreso automático los tocó) los ajusta solo; con lecturas reales vale lo de siempre
+    (`reconciliar` al escanear, «Ajustar» de supervisión). Cambiar a una ruta Láser retira la pista de Corte intacta. Un ítem u OP con solo ingreso automático **sí se
+    puede eliminar** (se borra su seguimiento automático); con una lectura real (aunque anulada), no.
+  - Escanear manda `idBulto`: el bulto de Corte y el de Diseño ya existen, así que «Ingreso» en una estación donde ya están da «Ya está en…» y lo que toca es la
+    salida. Dashboard: «dónde está» y exportación miran solo la pista principal; «Planta» cuenta las lecturas automáticas como ingreso a Diseño y Corte.
+  - Seguimiento y Escanear marcan los bultos de la tela con «Tela».
+- **Verificado en local** (usuarios y datos de prueba borrados por id): 225 pruebas unitarias; por API rollos, alias, prendas por estación (cuadrado contra SQL), acceso
+  por estación y las dos pistas (import con ruta 1, Láser y sin ruta; salida parcial de Corte; aviso; anular; subir y bajar cantidad; cambio de ruta; borrar; tote con
+  bulto de Corte); navegador a 1500 y 390 px sin desborde y con consola limpia.
+- ⚠️ **Al desplegar**: respaldo de `produccion`, `costeo` y `core`; migraciones; seed por separado (permisos `produccion.ruta.alias` y `produccion.estacion.todas`; quien los
+  reciba vuelve a entrar); verificar antes que producción siga con 0 lecturas del MES; medir la interrupción de la API. Prender el interruptor de acceso y asignar las
+  estaciones a cada operario es decisión de personas, desde Configuración de planta.
+
 ## Costeo Real — módulo nuevo en construcción (Fase 3 adelantada)
 Especificación completa en `PROMPT_CLAUDE_CODE.md` (830+ líneas, no se repite aquí), con hallazgos
 forenses del sistema legacy en `ANEXO_A_Hallazgos.md` y catálogos semilla en `ANEXO_B_Catalogos.md`

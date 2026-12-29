@@ -9,6 +9,7 @@ import {
 } from '../../common/mes-secuencia';
 import { codigoContenedor, codigoNivel } from '../../common/mes-codigos';
 import type { BanderasEstacion, LineaPlantaMes } from '../../common/mes-planta';
+import { paralelasDe, Pista, rutaDePista } from '../../common/mes-pistas';
 
 /** Lo que el MES necesita saber de un ítem. */
 /** Dónde está metido un bulto: el contenedor abierto y, en un tote, su nivel. */
@@ -46,6 +47,7 @@ export const INCLUDE_LINEA = {
     select: {
       numero: true,
       nombre: true,
+      alias: true,
       estaciones: {
         select: { idEstacion: true },
         orderBy: { secuencia: 'asc' as const },
@@ -62,7 +64,12 @@ export type LineaMes = Prisma.LineaProduccionGetPayload<{
 export type BultoFila = LineaMes['bultos'][number];
 
 export interface CatalogoSecuencia extends ContextoSecuencia {
-  estaciones: Map<number, EstacionMes & BanderasEstacion & { codigo: string }>;
+  estaciones: Map<
+    number,
+    EstacionMes & BanderasEstacion & { codigo: string; paralela: boolean }
+  >;
+  /** Estaciones que trabajan en paralelo a la ruta principal (Corte). */
+  paralelas: number[];
 }
 
 /** Las líneas de producción con los estilos que hace cada una. */
@@ -127,18 +134,47 @@ export async function cargarSecuencia(
     select: { idEstacion: true },
     distinct: ['idEstacion'],
   });
+  const mapa = new Map(estaciones.map((e) => [e.idEstacion, e]));
   return {
-    estaciones: new Map(estaciones.map((e) => [e.idEstacion, e])),
+    estaciones: mapa,
     enRutas: new Set(enRutas.map((e) => e.idEstacion)),
+    paralelas: paralelasDe(mapa),
   };
 }
 
-export function rutaDeLinea(linea: LineaMes): RutaMes | null {
+/** La ruta completa del ítem, tal como está en el catálogo. */
+export function rutaCompletaDeLinea(linea: LineaMes): RutaMes | null {
   if (!linea.ruta) return null;
   return {
     numero: linea.ruta.numero,
     pasos: linea.ruta.estaciones.map((e) => e.idEstacion),
   };
+}
+
+/** ¿El ítem lleva bultos en la pista de Corte (vivos o ya terminados)? */
+export function tieneCorte(linea: Pick<LineaMes, 'bultos'>): boolean {
+  return linea.bultos.some(
+    (b) =>
+      b.pista === 'CORTE' &&
+      !ESTADOS_BULTO_MUERTOS.includes(b.estado as EstadoBulto),
+  );
+}
+
+/**
+ * La ruta que recorre la pista del ítem. La principal pierde las estaciones
+ * paralelas cuando el ítem lleva Corte por su lado.
+ */
+export function rutaDeLinea(
+  linea: LineaMes,
+  paralelas: number[] = [],
+  pista: Pista = 'PRINCIPAL',
+): RutaMes | null {
+  return rutaDePista(
+    rutaCompletaDeLinea(linea),
+    pista,
+    paralelas,
+    tieneCorte(linea),
+  );
 }
 
 export function tallasDeLinea(linea: Pick<LineaMes, 'tallas'>) {
@@ -159,13 +195,27 @@ export function cantidadDeLinea(linea: Pick<LineaMes, 'tallas'>): {
   };
 }
 
-export function bultosVivos(bultos: BultoFila[]): BultoFila[] {
+/** Los bultos que cuentan de una pista (la principal, si no se dice otra). */
+export function bultosVivos(
+  bultos: BultoFila[],
+  pista: Pista = 'PRINCIPAL',
+): BultoFila[] {
+  return bultos.filter(
+    (b) =>
+      b.pista === pista &&
+      !ESTADOS_BULTO_MUERTOS.includes(b.estado as EstadoBulto),
+  );
+}
+
+/** Los bultos que cuentan de las dos pistas. */
+export function bultosVivosTodos(bultos: BultoFila[]): BultoFila[] {
   return bultos.filter(
     (b) => !ESTADOS_BULTO_MUERTOS.includes(b.estado as EstadoBulto),
   );
 }
 
 export interface BultoVista {
+  pista: Pista;
   /** null: el ítem todavía no tiene un bulto "por iniciar" en la base. */
   idBulto: number | null;
   cantidad: number;
@@ -185,13 +235,17 @@ export interface BultoVista {
  * cantidad) aparece "por iniciar" y recién se crea al moverlo. Si en cambio
  * SOBRA (se le bajó la cantidad), se informa como descuadre.
  */
-export function vistaBultos(linea: LineaMes): {
+export function vistaBultos(
+  linea: LineaMes,
+  pista: Pista = 'PRINCIPAL',
+): {
   bultos: BultoVista[];
   descuadre: number;
 } {
   const { cantidad } = cantidadDeLinea(linea);
-  const vivos = bultosVivos(linea.bultos);
+  const vivos = bultosVivos(linea.bultos, pista);
   const bultos: BultoVista[] = vivos.map((b) => ({
+    pista,
     idBulto: b.idBulto,
     cantidad: b.cantidad,
     estado: b.estado as EstadoBulto,
@@ -209,6 +263,7 @@ export function vistaBultos(linea: LineaMes): {
     if (porIniciar) porIniciar.cantidad += diferencia;
     else
       bultos.push({
+        pista,
         idBulto: null,
         cantidad: diferencia,
         estado: 'POR_INICIAR',
@@ -222,4 +277,22 @@ export function vistaBultos(linea: LineaMes): {
       });
   }
   return { bultos, descuadre: Math.max(0, -diferencia) };
+}
+
+/**
+ * Los bultos de las dos pistas, para quien necesita verlos todos (el seguimiento
+ * de la OP, el contenido de un tote). La de Corte solo entra si el ítem la lleva.
+ */
+export function vistaBultosTodas(linea: LineaMes): {
+  bultos: BultoVista[];
+  descuadre: number;
+} {
+  const principal = vistaBultos(linea, 'PRINCIPAL');
+  if (!tieneCorte(linea)) return principal;
+  const corte = vistaBultos(linea, 'CORTE');
+  return {
+    bultos: [...principal.bultos, ...corte.bultos],
+    // Cada pista cuadra por su lado: lo que sobra se dice una sola vez.
+    descuadre: Math.max(principal.descuadre, corte.descuadre),
+  };
 }

@@ -10,6 +10,7 @@ export interface BanderasEstacion {
   asignaLinea: boolean;
   usaTote: boolean;
   usaUnipack: boolean;
+  usaRollo: boolean;
 }
 
 interface EstacionConBanderas extends BanderasEstacion {
@@ -30,6 +31,7 @@ export function banderasDe(
     asignaLinea: !!(e?.asignaLinea || madre?.asignaLinea),
     usaTote: !!(e?.usaTote || madre?.usaTote),
     usaUnipack: !!(e?.usaUnipack || madre?.usaUnipack),
+    usaRollo: !!(e?.usaRollo || madre?.usaRollo),
   };
 }
 
@@ -135,7 +137,7 @@ export function asignarLinea(
 }
 
 /**
- * Con un tote o unipack activo, lo que ya está en la estación no se mueve: solo
+ * Con un tote, unipack o rollo activo, lo que ya está en la estación no se mueve: solo
  * se carga en él. null: no es ese caso y manda la secuencia de siempre.
  */
 export function evaluarCarga(
@@ -174,6 +176,7 @@ export function bajaDelContenedor(
   estaciones: ReadonlyMap<number, EstacionConBanderas>,
 ): boolean {
   if (tipo === 'TOTE') return !banderasDe(idDestino, estaciones).usaTote;
+  if (tipo === 'ROLLO') return !banderasDe(idDestino, estaciones).usaRollo;
   const madre = (id: number) => estaciones.get(id)?.idEstacionPadre ?? id;
   return madre(idDestino) !== madre(idEstacionCarga);
 }

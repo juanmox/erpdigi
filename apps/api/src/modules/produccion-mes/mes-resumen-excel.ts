@@ -1,5 +1,6 @@
 import ExcelJS from 'exceljs';
 import { estiloEncabezado, FMT_ENTERO, hoja } from '../../common/excel-hojas';
+import type { PrendasPorEstacion } from '../../common/mes-prendas-estaciones';
 import type { Grupo, ResumenPrendas } from '../../common/mes-resumen-prendas';
 
 export type ResumenConEstacion = ResumenPrendas & {
@@ -129,5 +130,128 @@ function matriz(wb: ExcelJS.Workbook, r: ResumenConEstacion, alcance: string) {
     fitToPage: true,
     fitToWidth: 1,
     fitToHeight: 0,
+  };
+}
+
+export type PrendasPorEstacionConFecha = PrendasPorEstacion & {
+  generadoEn: Date;
+};
+
+/** Prendas de todas las estaciones: resumen por estación, detalle por ítem y por producto. */
+export async function excelPrendasPorEstacion(
+  r: PrendasPorEstacionConFecha,
+  alcance: string,
+): Promise<{ buffer: ExcelJS.Buffer; nombre: string }> {
+  const wb = new ExcelJS.Workbook();
+  const colTallas = r.tallas.map((t) => ({ h: t, w: 7, fmt: FMT_ENTERO }));
+  const celdasTallas = (tallas: { talla: string; cantidad: number }[]) => {
+    const de = new Map(tallas.map((t) => [t.talla, t.cantidad]));
+    return r.tallas.map((t) => de.get(t) ?? null);
+  };
+
+  const ws = wb.addWorksheet('Resumen');
+  ws.addRow([
+    `Prendas en todas las estaciones: ${r.ordenes} OP · ${r.piezas} prendas${r.yardas > 0 ? ` · ${r.yardas} yd de servicio` : ''}`,
+  ]).font = { bold: true, size: 14 };
+  ws.addRow([
+    [`Al ${enGuatemala(r.generadoEn)}`, alcance].filter(Boolean).join(' · '),
+  ]);
+  ws.addRow([]);
+  ws.addRow([
+    'Estación',
+    'OP',
+    'Ítems',
+    'Prendas',
+    'Yardas de servicio',
+  ]).eachCell(estiloEncabezado);
+  for (const e of r.estaciones)
+    ws.addRow([
+      e.nombre,
+      e.ordenes,
+      e.items.length,
+      e.piezas,
+      e.yardas || null,
+    ]);
+  const total = ws.addRow([
+    'Total (una OP puede estar en varias estaciones)',
+    r.ordenes,
+    r.estaciones.reduce((s, e) => s + e.items.length, 0),
+    r.piezas,
+    r.yardas || null,
+  ]);
+  total.font = { bold: true };
+  [30, 10, 10, 12, 18].forEach((w, i) => (ws.getColumn(i + 1).width = w));
+  for (let c = 2; c <= 5; c++) ws.getColumn(c).numFmt = FMT_ENTERO;
+  ws.views = [{ state: 'frozen', ySplit: 4 }];
+
+  hoja(
+    wb,
+    'Detalle',
+    [
+      { h: 'Estación', w: 16 },
+      { h: 'Subestación', w: 14 },
+      { h: 'OP', w: 14 },
+      { h: 'Item', w: 16 },
+      { h: 'Código de producto', w: 20 },
+      { h: 'Descripción', w: 44 },
+      { h: 'Estilo', w: 14 },
+      { h: 'Deporte', w: 14 },
+      ...colTallas,
+      { h: SIN_DESGLOSE, w: 12, fmt: FMT_ENTERO },
+      { h: 'Total', w: 10, fmt: FMT_ENTERO },
+      { h: 'Unidad', w: 8 },
+    ],
+    r.estaciones.flatMap((e) =>
+      e.items.map((i) => [
+        e.nombre,
+        i.subestaciones.join(', '),
+        i.codigoOrden,
+        i.codigoLine,
+        i.producto,
+        i.descripcion,
+        i.estilo,
+        i.deporte,
+        ...celdasTallas(i.tallas),
+        i.sinDesglose || null,
+        i.cantidad,
+        i.unidad === 'yd' ? 'yd' : 'pz',
+      ]),
+    ),
+  );
+  hoja(
+    wb,
+    'Por producto',
+    [
+      { h: 'Estación', w: 16 },
+      { h: 'Código de producto', w: 20 },
+      { h: 'Descripción', w: 44 },
+      { h: 'Estilo', w: 14 },
+      { h: 'Deporte', w: 14 },
+      { h: 'OP', w: 8, fmt: FMT_ENTERO },
+      ...colTallas,
+      { h: SIN_DESGLOSE, w: 12, fmt: FMT_ENTERO },
+      { h: 'Total', w: 10, fmt: FMT_ENTERO },
+    ],
+    r.estaciones.flatMap((e) =>
+      e.porProducto.map((p) => [
+        e.nombre,
+        p.producto,
+        p.descripcion,
+        p.estilo,
+        p.deporte,
+        p.ordenes,
+        ...celdasTallas(p.tallas),
+        p.sinDesglose || null,
+        p.piezas,
+      ]),
+    ),
+  );
+
+  const dia = r.generadoEn.toLocaleDateString('en-CA', {
+    timeZone: 'America/Guatemala',
+  });
+  return {
+    buffer: await wb.xlsx.writeBuffer(),
+    nombre: `prendas_por_estacion_${dia}.xlsx`,
   };
 }

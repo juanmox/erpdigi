@@ -23,6 +23,7 @@ export async function recalcularExportacion(
         FROM costeo.linea_produccion l
         LEFT JOIN produccion.bulto b
           ON b.id_linea_produccion = l.id_linea_produccion AND b.estado = 'EXPORTADO'
+         AND b.pista = 'PRINCIPAL'
        WHERE l.id_linea_produccion = ANY(${idsLinea}::int[])
        GROUP BY l.id_linea_produccion
     ), nueva AS (

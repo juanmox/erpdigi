@@ -79,7 +79,9 @@ const ETIQUETAS: Record<string, Etiqueta> = {
   'produccion.bulto': { singular: 'un bulto del MES' },
   'produccion.linea_planta': { singular: 'una línea de producción' },
   'produccion.rack': { singular: 'un rack' },
-  'produccion.contenedor': { singular: 'un tote o unipack' },
+  'produccion.contenedor': { singular: 'un tote, unipack o rollo' },
+  'produccion.ruta': { singular: 'una ruta de producción' },
+  'produccion.acceso': { singular: 'las estaciones de una persona' },
   'produccion.configuracion': { singular: 'la configuración de planta' },
   producto_insumos: { singular: 'una línea de receta' },
 };
@@ -302,13 +304,15 @@ export function narrar(
           : null,
     };
 
-  // Líneas, racks, totes y unipacks: el servidor ya escribió la frase.
+  // Líneas, racks, totes, unipacks, rollos y rutas: el servidor ya escribió la frase.
   const hecho = txt(nuevos.que);
   if (
     hecho &&
     (e === 'produccion.linea_planta' ||
       e === 'produccion.rack' ||
       e === 'produccion.contenedor' ||
+      e === 'produccion.ruta' ||
+      e === 'produccion.acceso' ||
       e === 'produccion.configuracion')
   )
     return { texto: hecho, detalle: txt(nuevos.cambios) };

@@ -62,11 +62,7 @@ export function rangoSemana(hoy: string, desplazamiento = 0): RangoSemana {
 }
 
 export type Tramo =
-  | 'VENCIDA'
-  | 'HOY'
-  | 'UNO_A_TRES'
-  | 'CUATRO_A_SIETE'
-  | 'MAS_DE_SIETE';
+  'VENCIDA' | 'HOY' | 'UNO_A_TRES' | 'CUATRO_A_SIETE' | 'MAS_DE_SIETE';
 
 export const TRAMOS: readonly Tramo[] = [
   'VENCIDA',
@@ -115,7 +111,8 @@ export function fraseEntregas(d: {
   hoy: number;
   exportadas: number;
 }): string {
-  if (d.ordenes === 0) return 'No hay órdenes con fecha de entrega en este rango.';
+  if (d.ordenes === 0)
+    return 'No hay órdenes con fecha de entrega en este rango.';
   const partes = [
     d.vencidas > 0 ? `${d.vencidas.toLocaleString('es-GT')} vencidas` : null,
     d.hoy > 0

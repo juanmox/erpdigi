@@ -3,17 +3,21 @@ import type {
   Accion,
   BultosDeEstacion,
   CatalogosMes,
+  ConfiguracionAcceso,
   ConfiguracionContenedores,
   ConfiguracionLineas,
   FiltrosEstaciones,
   Hojas,
   LecturaCodigo,
+  PrendasPorEstacion,
   RacksDeEstacion,
   RegistrarPayload,
   ResumenEstaciones,
   ResumenLectura,
   ResumenPrendas,
+  RutaConfigurable,
   Seguimiento,
+  TipoContenedor,
 } from './types'
 
 const post = <T>(ruta: string, cuerpo: unknown) => apiFetch<T>(ruta, { method: 'POST', body: JSON.stringify(cuerpo) })
@@ -36,9 +40,14 @@ export const mesConfigApi = {
   quitarRack: (id: number) => borrar<{ eliminado: boolean }>(`${CFG}/racks/${id}`),
   agregarNiveles: (id: number, cantidad: number) => post<{ agregados: number }>(`${CFG}/racks/${id}/niveles`, { cantidad }),
   quitarNivel: (id: number) => borrar<{ eliminado: boolean }>(`${CFG}/niveles/${id}`),
-  crearContenedores: (tipo: 'TOTE' | 'UNIPACK', cantidad: number) => post<{ desde: number; hasta: number }>(`${CFG}/contenedores`, { tipo, cantidad }),
+  crearContenedores: (tipo: TipoContenedor, cantidad: number) => post<{ desde: number; hasta: number }>(`${CFG}/contenedores`, { tipo, cantidad }),
   reactivarContenedor: (id: number) => patch<{ modificado: boolean }>(`${CFG}/contenedores/${id}`, { activo: true }),
   quitarContenedor: (id: number) => borrar<{ eliminado: boolean }>(`${CFG}/contenedores/${id}`),
+  acceso: () => apiFetch<ConfiguracionAcceso>(`${CFG}/acceso`),
+  editarInterruptorAcceso: (activo: boolean) => patch<{ modificado: boolean }>(`${CFG}/acceso/interruptor`, { activo }),
+  asignarEstaciones: (idUsuario: number, idEstaciones: number[]) => apiFetch<{ modificado: boolean }>(`${CFG}/acceso/usuarios/${idUsuario}`, { method: 'PUT', body: JSON.stringify({ idEstaciones }) }),
+  rutas: () => apiFetch<RutaConfigurable[]>(`${CFG}/rutas`),
+  editarAliasRuta: (id: number, alias: string | null) => patch<{ modificado: boolean }>(`${CFG}/rutas/${id}/alias`, { alias }),
 }
 
 function filtros(f: FiltrosEstaciones) {
@@ -61,6 +70,12 @@ export const mesApi = {
     const q = new URLSearchParams(filtros(f))
     if (alcance.length > 0) q.set('alcance', alcance.join(' · '))
     return descargarArchivo(`/produccion/mes/estaciones/${idEstacion}/resumen-prendas/excel?${q}`, nombre)
+  },
+  prendasPorEstacion: (f: FiltrosEstaciones) => apiFetch<PrendasPorEstacion>(`/produccion/mes/prendas-por-estacion?${filtros(f)}`),
+  excelPrendasPorEstacion: (f: FiltrosEstaciones, alcance: string[], nombre: string) => {
+    const q = new URLSearchParams(filtros(f))
+    if (alcance.length > 0) q.set('alcance', alcance.join(' · '))
+    return descargarArchivo(`/produccion/mes/prendas-por-estacion/excel?${q}`, nombre)
   },
   /** Lo que salió de su estación y todavía no entró a otra. */
   bultosEnTransito: (f: FiltrosEstaciones) => apiFetch<BultosDeEstacion>(`/produccion/mes/estaciones/transito/bultos?${filtros(f)}`),

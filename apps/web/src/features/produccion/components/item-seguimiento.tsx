@@ -4,7 +4,7 @@ import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { cn } from '@/lib/utils'
 import type { BultoMes, Estacion, ItemSeguimiento } from '../types'
-import { conUnidad, dia, estadoTexto, fechaHora, haceCuanto, tallasTexto, ubicacionTexto } from '../utiles'
+import { conUnidad, dia, estadoTexto, fechaHora, haceCuanto, nombreTipoContenedor, tallasTexto, ubicacionTexto } from '../utiles'
 import { InsigniaTipo } from './insignia-tipo'
 
 /** La ruta del ítem con cuántas prendas hay hoy en cada paso. */
@@ -93,7 +93,7 @@ export function TarjetaSeguimiento({
           </span>
         )}
         <span className="ml-auto text-xs text-ink-muted">
-          {item.ruta ? `Ruta ${item.ruta.numero} · ` : ''}Cliente {dia(item.fechaCliente)}
+          {item.ruta ? `Ruta ${item.ruta.numero} (${item.ruta.nombre}) · ` : ''}Cliente {dia(item.fechaCliente)}
         </span>
       </div>
       <div className="text-xs break-words text-ink-muted">{item.descripcion}</div>
@@ -121,12 +121,13 @@ export function TarjetaSeguimiento({
             )}
             <b className="min-w-12 text-right tabular-nums">{conUnidad(b.cantidad, item.unidad)}</b>
             <span className="min-w-0 flex-1">
-              <span className="font-medium text-ink">{estadoTexto(b.estado, b.estacion)}</span>
+              {b.pista === 'CORTE' && <span className="mr-2 rounded bg-muted px-1.5 py-0.5 text-[11px] font-bold text-ink-muted">Tela</span>}
+              <span className="font-medium text-ink">{estadoTexto(b.estado, b.estacion, b.pista)}</span>
               {b.desde && <span className="ml-2 text-xs text-ink-faint">{haceCuanto(b.desde)}</span>}
               {b.lineaPlanta !== null && <span className="ml-2 text-xs font-bold text-ink">Línea {b.lineaPlanta}</span>}
               {b.contenedor && (
                 <span className="ml-2 text-xs font-semibold text-ink-muted">
-                  {b.contenedor.tipo === 'TOTE' ? 'Tote' : 'Unipack'} {b.contenedor.numero}
+                  {nombreTipoContenedor(b.contenedor.tipo)} {b.contenedor.numero}
                   {b.contenedor.ubicacion && ` · ${ubicacionTexto(b.contenedor.ubicacion)}`}
                 </span>
               )}

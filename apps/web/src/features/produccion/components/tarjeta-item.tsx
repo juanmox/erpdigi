@@ -2,7 +2,7 @@ import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
 import { cn } from '@/lib/utils'
 import type { ItemParaMover, LineaPlanta, Seleccion } from '../types'
-import { claveBulto, estadoTexto, sePuedeMarcar, tallasTexto } from '../utiles'
+import { claveBulto, estadoTexto, nombreTipoContenedor, sePuedeMarcar, tallasTexto } from '../utiles'
 import { InsigniaTipo } from './insignia-tipo'
 
 /** Un ítem leído, con sus bultos: cuáles se mueven y cuánto de cada uno. */
@@ -32,7 +32,7 @@ export function TarjetaItem({
         <b className="text-ink">{item.codigoLine}</b>
         <span className="text-sm text-ink">{item.producto}</span>
         <InsigniaTipo tipo={item.tipoOrden} />
-        <span className="ml-auto text-xs text-ink-muted">{item.ruta ? `Ruta ${item.ruta.numero}` : 'Sin ruta'}</span>
+        <span className="ml-auto text-xs text-ink-muted">{item.ruta ? `Ruta ${item.ruta.numero} · ${item.ruta.nombre}` : 'Sin ruta'}</span>
       </div>
       <div className="text-xs break-words text-ink-faint">{tallasTexto(item)}</div>
       {item.descuadre > 0 && (
@@ -86,12 +86,13 @@ export function TarjetaItem({
                   onCheckedChange={(v) => onCambiar(clave, { ...valor, marcado: v === true })}
                 />
                 <label className="min-w-0 flex-1 text-sm">
-                  <span className="font-semibold text-ink">{estadoTexto(b.estado, b.estacion)}</span>
+                  {b.pista === 'CORTE' && <span className="mr-1 rounded bg-muted px-1.5 py-0.5 text-[11px] font-bold text-ink-muted">Tela</span>}
+                  <span className="font-semibold text-ink">{estadoTexto(b.estado, b.estacion, b.pista)}</span>
                   {b.codigo && <span className="ml-1 font-mono text-xs text-ink-faint">{b.codigo}</span>}
                   {b.lineaPlanta !== null && <span className="ml-1 text-xs font-semibold text-ink-muted">Línea {b.lineaPlanta}</span>}
                   {b.contenedor && (
                     <span className="ml-1 text-xs text-ink-muted">
-                      {b.contenedor.tipo === 'TOTE' ? 'Tote' : 'Unipack'} {b.contenedor.numero}
+                      {nombreTipoContenedor(b.contenedor.tipo)} {b.contenedor.numero}
                     </span>
                   )}
                 </label>

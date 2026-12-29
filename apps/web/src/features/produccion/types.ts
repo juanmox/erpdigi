@@ -14,6 +14,7 @@ export interface Estacion {
   pideSalida: boolean
   usaTote: boolean
   usaUnipack: boolean
+  usaRollo: boolean
   usaLinea: boolean
   asignaLinea: boolean
   activa: boolean
@@ -50,9 +51,12 @@ export interface LineaPlanta {
   reglas: ReglaLinea[]
 }
 
+/** Tote (en rack), unipack (carro) o rollo (como un tote, sin rack). */
+export type TipoContenedor = 'TOTE' | 'UNIPACK' | 'ROLLO'
+
 export interface Contenedor {
   idContenedor: number
-  tipo: 'TOTE' | 'UNIPACK'
+  tipo: TipoContenedor
   numero: number
   codigo: string
   ubicacion: { rack: string; nivel: number; codigo: string } | null
@@ -65,6 +69,8 @@ export interface CatalogosMes {
   estaciones: Estacion[]
   rutas: RutaMes[]
   areas: Planta[]
+  /** Con el escaneo por estación prendido: las estaciones de esta persona (null = todas). */
+  acceso: { restringido: boolean; permitidas: number[] | null }
 }
 
 export interface OrdenResumenMes {
@@ -74,6 +80,8 @@ export interface OrdenResumenMes {
 }
 
 export interface BultoMes {
+  /** PRINCIPAL: la ruta del ítem. CORTE: la tela, que corre por su lado desde que se importa. */
+  pista: 'PRINCIPAL' | 'CORTE'
   /** null: lo "por iniciar" que todavía no se creó. */
   idBulto: number | null
   codigo: string | null
@@ -473,7 +481,7 @@ export interface ConfiguracionContenedores {
   }[]
   contenedores: {
     idContenedor: number
-    tipo: 'TOTE' | 'UNIPACK'
+    tipo: TipoContenedor
     numero: number
     codigo: string
     activo: boolean
@@ -490,4 +498,63 @@ export interface FiltrosEstaciones {
   idLineaPlanta?: number
   soloAtrasados?: boolean
   consolidado?: boolean
+}
+
+/** Una ruta con su nombre oficial y el alias con que se ve (Configuración → Rutas). */
+export interface RutaConfigurable {
+  idRuta: number
+  numero: number
+  nombre: string
+  alias: string | null
+  estaciones: string[]
+}
+
+// ── Prendas de todas las estaciones ──
+
+export interface FilaPrendasEstacion {
+  codigoOrden: string
+  codigoLine: string
+  producto: string
+  descripcion: string
+  estilo: string
+  deporte: string
+  subestaciones: string[]
+  tallas: { talla: string; cantidad: number }[]
+  sinDesglose: number
+  cantidad: number
+  unidad: 'pz' | 'yd'
+}
+
+export interface PrendasPorEstacion {
+  generadoEn: string
+  ordenes: number
+  piezas: number
+  yardas: number
+  tallas: string[]
+  estaciones: {
+    idEstacion: number
+    codigo: string
+    nombre: string
+    ordenes: number
+    piezas: number
+    yardas: number
+    items: FilaPrendasEstacion[]
+    porProducto: {
+      producto: string
+      descripcion: string
+      estilo: string
+      deporte: string
+      tallas: { talla: string; cantidad: number }[]
+      sinDesglose: number
+      piezas: number
+      ordenes: number
+    }[]
+  }[]
+}
+
+// ── Configuración: escanear solo en las estaciones asignadas ──
+export interface ConfiguracionAcceso {
+  activo: boolean
+  estaciones: { idEstacion: number; codigo: string; nombre: string; idEstacionPadre: number | null }[]
+  usuarios: { idUsuario: number; username: string; nombre: string; activo: boolean; todas: boolean; idEstaciones: number[] }[]
 }

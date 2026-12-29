@@ -14,8 +14,8 @@ import { avisarError, avisarExito } from '@/lib/avisos'
 import { cn } from '@/lib/utils'
 import { mesConfigApi } from './api'
 import { imprimirCartelesLineas, imprimirEtiquetasPlanta } from './imprimir'
-import type { ConfiguracionContenedores, ConfiguracionLineas } from './types'
-import { ubicacionTexto } from './utiles'
+import type { ConfiguracionAcceso, ConfiguracionContenedores, ConfiguracionLineas, RutaConfigurable, TipoContenedor } from './types'
+import { nombreTipoContenedor, ubicacionTexto } from './utiles'
 
 type Linea = ConfiguracionLineas['lineas'][number]
 type Rack = ConfiguracionContenedores['racks'][number]
@@ -45,7 +45,7 @@ function useAccion() {
 type Accion = ReturnType<typeof useAccion>
 
 /** Quitar pide confirmar: lo que nunca se usó se borra de verdad. */
-function Confirmar({ pregunta, onConfirmar, onCerrar, ocupado }: { pregunta: { titulo: string; detalle: string } | null; onConfirmar: () => void; onCerrar: () => void; ocupado: boolean }) {
+function Confirmar({ pregunta, onConfirmar, onCerrar, ocupado, boton = 'Quitar' }: { pregunta: { titulo: string; detalle: string } | null; onConfirmar: () => void; onCerrar: () => void; ocupado: boolean; boton?: string }) {
   return (
     <Dialog open={!!pregunta} onOpenChange={(v) => !v && onCerrar()}>
       <DialogContent className="max-w-md">
@@ -57,8 +57,8 @@ function Confirmar({ pregunta, onConfirmar, onCerrar, ocupado }: { pregunta: { t
           <Button variant="outline" onClick={onCerrar} disabled={ocupado}>
             Cancelar
           </Button>
-          <Button variant="destructive" onClick={onConfirmar} disabled={ocupado}>
-            Quitar
+          <Button variant={boton === 'Quitar' ? 'destructive' : 'default'} onClick={onConfirmar} disabled={ocupado}>
+            {boton}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -287,7 +287,7 @@ function TabLineas() {
   )
 }
 
-// ── Racks, totes y unipacks ──────────────────────────────────────────────────
+// ── Racks, totes, unipacks y rollos ──────────────────────────────────────────────────
 
 const etiquetasDeRack = (r: Rack) => r.niveles.map((n) => ({ codigo: n.codigo, titulo: `Rack ${r.codigo} · Nivel ${n.numero}`, detalle: r.estacion }))
 
@@ -336,13 +336,13 @@ function NuevoRack({ estaciones, accion }: { estaciones: ConfiguracionContenedor
   )
 }
 
-/** Totes o unipacks: agregar varios, quitar de a uno e imprimir sus etiquetas. */
-function Contenedores({ tipo, todos, accion }: { tipo: 'TOTE' | 'UNIPACK'; todos: Contenedor[]; accion: Accion }) {
+/** Totes, unipacks o rollos: agregar varios, quitar de a uno e imprimir sus etiquetas. */
+function Contenedores({ tipo, todos, accion }: { tipo: TipoContenedor; todos: Contenedor[]; accion: Accion }) {
   const [cantidad, setCantidad] = useState('1')
   const [quitar, setQuitar] = useState<Contenedor | null>(null)
   const lista = todos.filter((c) => c.tipo === tipo)
   const activos = lista.filter((c) => c.activo)
-  const singular = tipo === 'TOTE' ? 'Tote' : 'Unipack'
+  const singular = nombreTipoContenedor(tipo)
   const n = Number(cantidad)
   const valido = Number.isInteger(n) && n >= 1 && n <= 200
   const etiqueta = (c: Contenedor) => ({ codigo: c.codigo, titulo: `${singular.toUpperCase()} ${c.numero}` })
@@ -404,13 +404,13 @@ function Contenedores({ tipo, todos, accion }: { tipo: 'TOTE' | 'UNIPACK'; todos
   )
 }
 
-function TabContenedores({ tipo }: { tipo: 'TOTE' | 'UNIPACK' }) {
+function TabContenedores({ tipo }: { tipo: TipoContenedor }) {
   const accion = useAccion()
   const { data, error } = useQuery({ queryKey: ['mes', 'configuracion', 'contenedores'], queryFn: mesConfigApi.contenedores })
   const [quitar, setQuitar] = useState<{ titulo: string; detalle: string; hacer: () => Promise<unknown> } | null>(null)
   if (error) return <p className="text-sm text-red-600">No se pudo cargar.</p>
   if (!data) return <p className="text-sm text-ink-faint">Cargando…</p>
-  if (tipo === 'UNIPACK') return <Contenedores tipo="UNIPACK" todos={data.contenedores} accion={accion} />
+  if (tipo !== 'TOTE') return <Contenedores tipo={tipo} todos={data.contenedores} accion={accion} />
   return (
     <div className="space-y-5">
       <section className="space-y-2">
@@ -513,31 +513,187 @@ function TabHojaRuta() {
   )
 }
 
+// ── Rutas: alias ─────────────────────────────────────────────────────────────
+
+function FilaRuta({ ruta, accion }: { ruta: RutaConfigurable; accion: Accion }) {
+  const [alias, setAlias] = useState(ruta.alias ?? '')
+  const cambio = alias.trim() !== (ruta.alias ?? '')
+  return (
+    <li className="rounded-xl border border-border bg-card p-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <b className="text-ink">Ruta {ruta.numero}</b>
+        <span className="text-sm text-ink-muted">{ruta.nombre}</span>
+      </div>
+      <p className="mt-1 text-xs text-ink-muted">{ruta.estaciones.join(' › ')}</p>
+      <form
+        className="mt-2 flex flex-wrap items-end gap-2"
+        onSubmit={async (e) => {
+          e.preventDefault()
+          if (cambio) await accion.hacer(() => mesConfigApi.editarAliasRuta(ruta.idRuta, alias.trim() || null), alias.trim() ? `Ruta ${ruta.numero}: se verá como «${alias.trim()}»` : `Ruta ${ruta.numero}: vuelve su nombre oficial`)
+        }}
+      >
+        <div className="min-w-0 flex-1 sm:max-w-xs">
+          <Label htmlFor={`alias-${ruta.idRuta}`} className="mb-1 block text-xs">
+            Alias (cómo se ve en pantalla)
+          </Label>
+          <Input id={`alias-${ruta.idRuta}`} value={alias} maxLength={80} placeholder={ruta.nombre} onChange={(e) => setAlias(e.target.value)} />
+        </div>
+        <Button type="submit" size="sm" disabled={!cambio || accion.ocupado}>
+          Guardar
+        </Button>
+        {ruta.alias && (
+          <Button type="button" size="sm" variant="ghost" disabled={accion.ocupado} onClick={() => accion.hacer(() => mesConfigApi.editarAliasRuta(ruta.idRuta, null), `Ruta ${ruta.numero}: vuelve su nombre oficial`).then(() => setAlias(''))}>
+            Quitar alias
+          </Button>
+        )}
+      </form>
+    </li>
+  )
+}
+
+function TabRutas() {
+  const accion = useAccion()
+  const { data, error } = useQuery({ queryKey: ['mes', 'configuracion', 'rutas'], queryFn: mesConfigApi.rutas })
+  if (error) return <p className="text-sm text-red-600">No se pudo cargar.</p>
+  if (!data) return <p className="text-sm text-ink-faint">Cargando…</p>
+  return (
+    <div className="space-y-3">
+      <p className="text-sm text-ink-faint">
+        El alias es el nombre con que se ven las rutas en pantalla y en la hoja de ruta. El número y el nombre oficial no cambian, y en la plantilla de Órdenes se puede escribir el número, el
+        nombre oficial o el alias.
+      </p>
+      <ul className="space-y-2">
+        {data.map((r) => (
+          <FilaRuta key={`${r.idRuta}-${r.alias ?? ''}`} ruta={r} accion={accion} />
+        ))}
+      </ul>
+    </div>
+  )
+}
+
+// ── Acceso: escanear solo en las estaciones asignadas ────────────────────────
+
+function FilaAcceso({ u, estaciones, accion }: { u: ConfiguracionAcceso['usuarios'][number]; estaciones: ConfiguracionAcceso['estaciones']; accion: Accion }) {
+  const [marcadas, setMarcadas] = useState<number[]>(u.idEstaciones)
+  const igual = marcadas.length === u.idEstaciones.length && marcadas.every((id) => u.idEstaciones.includes(id))
+  const alternar = (id: number) => setMarcadas((m) => (m.includes(id) ? m.filter((x) => x !== id) : [...m, id]))
+  return (
+    <li className="rounded-xl border border-border bg-card p-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <b className="text-ink">{u.nombre}</b>
+        <span className="text-xs text-ink-muted">{u.username}</span>
+        {!u.activo && <span className="rounded bg-muted px-1.5 py-0.5 text-xs text-ink-muted">Desactivado</span>}
+        {u.todas && <span className="rounded bg-emerald-100 px-1.5 py-0.5 text-xs font-semibold text-emerald-800">Escanea en todas (permiso)</span>}
+      </div>
+      {!u.todas && (
+        <>
+          <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1.5">
+            {estaciones.map((e) => (
+              <label key={e.idEstacion} className={cn('flex items-center gap-1.5 text-sm', e.idEstacionPadre && 'ml-3 text-ink-muted')}>
+                <Checkbox checked={marcadas.includes(e.idEstacion)} onCheckedChange={() => alternar(e.idEstacion)} aria-label={`${u.username}: ${e.nombre}`} />
+                {e.idEstacionPadre ? `↳ ${e.nombre}` : e.nombre}
+              </label>
+            ))}
+          </div>
+          <div className="mt-2 flex items-center gap-2">
+            <Button size="sm" disabled={igual || accion.ocupado} onClick={() => accion.hacer(() => mesConfigApi.asignarEstaciones(u.idUsuario, marcadas), `Estaciones de ${u.username} guardadas`)}>
+              Guardar
+            </Button>
+            {marcadas.length === 0 && <span className="text-xs text-ink-faint">Sin estaciones: con el escaneo por estación prendido no podrá registrar.</span>}
+          </div>
+        </>
+      )}
+    </li>
+  )
+}
+
+function TabAcceso() {
+  const accion = useAccion()
+  const { data, error } = useQuery({ queryKey: ['mes', 'configuracion', 'acceso'], queryFn: mesConfigApi.acceso })
+  const [confirmar, setConfirmar] = useState(false)
+  if (error) return <p className="text-sm text-red-600">No se pudo cargar.</p>
+  if (!data) return <p className="text-sm text-ink-faint">Cargando…</p>
+  return (
+    <div className="space-y-3">
+      <div className="space-y-2 rounded-xl border border-border bg-card p-3">
+        <h2 className="text-sm font-bold text-ink">Escanear solo en las estaciones asignadas</h2>
+        <p className="text-sm text-ink-faint">
+          Apagado, todos registran en cualquier estación (como hasta ahora). Prendido, cada persona solo puede registrar en las estaciones que se le asignan abajo; asignar una estación incluye sus subestaciones. Quien tiene el
+          permiso «Escanear en todas las estaciones» (supervisión) no tiene restricción. Aplica al instante, sin volver a entrar.
+        </p>
+        <div className="flex flex-wrap items-center gap-2">
+          <span className={cn('rounded px-2 py-1 text-xs font-bold', data.activo ? 'bg-emerald-100 text-emerald-800' : 'bg-muted text-ink-muted')}>{data.activo ? 'PRENDIDO' : 'APAGADO'}</span>
+          <Button size="sm" variant={data.activo ? 'outline' : 'default'} disabled={accion.ocupado} onClick={() => (data.activo ? accion.hacer(() => mesConfigApi.editarInterruptorAcceso(false), 'Todos escanean en todas las estaciones') : setConfirmar(true))}>
+            {data.activo ? 'Apagar' : 'Prender'}
+          </Button>
+        </div>
+      </div>
+      <ul className="space-y-2">
+        {data.usuarios.map((u) => (
+          <FilaAcceso key={`${u.idUsuario}-${u.idEstaciones.join(',')}`} u={u} estaciones={data.estaciones} accion={accion} />
+        ))}
+      </ul>
+      {data.usuarios.length === 0 && <p className="text-sm text-ink-faint">Nadie tiene todavía el permiso de escanear en esta empresa.</p>}
+      <Confirmar
+        pregunta={confirmar ? { titulo: '¿Prender el escaneo por estación?', detalle: `Desde ahora cada persona solo podrá registrar en sus estaciones asignadas. Quien no tenga ninguna no podrá registrar (${data.usuarios.filter((u) => !u.todas && u.idEstaciones.length === 0).length} persona(s) hoy).` } : null}
+        ocupado={accion.ocupado}
+        boton="Prender"
+        onCerrar={() => setConfirmar(false)}
+        onConfirmar={async () => {
+          await accion.hacer(() => mesConfigApi.editarInterruptorAcceso(true), 'Escaneo por estación prendido')
+          setConfirmar(false)
+        }}
+      />
+    </div>
+  )
+}
+
 /** Lo que la planta cambia sin pedir cambios al sistema. */
 export function ConfiguracionPlantaPage() {
   const { tienePermiso } = useAuth()
   // El color de la semana es solo de administradores (permiso aparte de `produccion.configurar`).
   const verHoja = tienePermiso('produccion.hoja_color.configurar')
+  // El alias de las rutas tiene su propio permiso: quien solo lo tiene ve únicamente esa pestaña.
+  const configura = tienePermiso('produccion.configurar')
+  const verRutas = tienePermiso('produccion.ruta.alias')
   return (
     <div className="mx-auto max-w-5xl space-y-3 p-4">
       <h1 className="text-lg font-bold text-ink">Configuración de planta</h1>
-      <Tabs defaultValue="lineas">
+      <Tabs defaultValue={configura ? 'lineas' : 'rutas'}>
         <TabsList>
-          <TabsTrigger value="lineas">Líneas</TabsTrigger>
-          <TabsTrigger value="racks">Racks y totes</TabsTrigger>
-          <TabsTrigger value="unipacks">Unipacks</TabsTrigger>
-          {verHoja && <TabsTrigger value="hoja">Hoja de ruta</TabsTrigger>}
+          {configura && <TabsTrigger value="lineas">Líneas</TabsTrigger>}
+          {configura && <TabsTrigger value="racks">Racks y totes</TabsTrigger>}
+          {configura && <TabsTrigger value="unipacks">Unipacks</TabsTrigger>}
+          {configura && <TabsTrigger value="rollos">Rollos</TabsTrigger>}
+          {configura && <TabsTrigger value="acceso">Acceso</TabsTrigger>}
+          {verRutas && <TabsTrigger value="rutas">Rutas</TabsTrigger>}
+          {configura && verHoja && <TabsTrigger value="hoja">Hoja de ruta</TabsTrigger>}
         </TabsList>
-        <TabsContent value="lineas">
-          <TabLineas />
-        </TabsContent>
-        <TabsContent value="racks">
-          <TabContenedores tipo="TOTE" />
-        </TabsContent>
-        <TabsContent value="unipacks">
-          <TabContenedores tipo="UNIPACK" />
-        </TabsContent>
-        {verHoja && (
+        {configura && (
+          <>
+            <TabsContent value="lineas">
+              <TabLineas />
+            </TabsContent>
+            <TabsContent value="racks">
+              <TabContenedores tipo="TOTE" />
+            </TabsContent>
+            <TabsContent value="unipacks">
+              <TabContenedores tipo="UNIPACK" />
+            </TabsContent>
+            <TabsContent value="rollos">
+              <TabContenedores tipo="ROLLO" />
+            </TabsContent>
+            <TabsContent value="acceso">
+              <TabAcceso />
+            </TabsContent>
+          </>
+        )}
+        {verRutas && (
+          <TabsContent value="rutas">
+            <TabRutas />
+          </TabsContent>
+        )}
+        {configura && verHoja && (
           <TabsContent value="hoja">
             <TabHojaRuta />
           </TabsContent>

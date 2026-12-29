@@ -1,7 +1,7 @@
 import QRCode from 'qrcode'
 import { encabezadoMarcaHTML, type MarcaEmpresa } from '@/app/marca-empresa'
 import { esc, imprimirHTML } from '@/lib/imprimir'
-import type { Estacion, Etiqueta, HojaOrden, ResumenPrendas } from './types'
+import type { Estacion, Etiqueta, HojaOrden, PrendasPorEstacion, ResumenPrendas } from './types'
 import { dia, tallasResumen, tallasTexto } from './utiles'
 
 /** El QR como SVG embebido: se imprime nítido a cualquier tamaño. */
@@ -27,7 +27,7 @@ export async function imprimirHojasDeRuta(ordenes: HojaOrden[], marca: MarcaEmpr
       const mezclados = new Set(o.items.map((i) => i.tipoOrden.codigo)).size > 1
       // Solo si los ítems no comparten fecha se repite en cada uno.
       const variasFechas = new Set(o.items.map((i) => i.fechaCliente?.slice(0, 10))).size > 1
-      const rutas = [...new Map(o.items.filter((i) => i.ruta).map((i) => [i.ruta!.numero, i.estaciones]))].sort(([a], [b]) => a - b)
+      const rutas = [...new Map(o.items.filter((i) => i.ruta).map((i) => [i.ruta!.numero, { nombre: i.ruta!.nombre, estaciones: i.estaciones }]))].sort(([a], [b]) => a - b)
       const piezas = o.items.reduce((s, i) => s + (i.unidad === 'pz' ? i.cantidad : 0), 0)
       const yardas = o.items.reduce((s, i) => s + (i.unidad === 'yd' ? i.cantidad : 0), 0)
       const filas = o.items
@@ -67,7 +67,7 @@ export async function imprimirHojasDeRuta(ordenes: HojaOrden[], marca: MarcaEmpr
           <tbody>${filas}</tbody>
           <tfoot><tr><td colspan="4">${o.items.length} ítem(s)</td><td class="r">${[piezas && `${piezas}`, yardas && `${yardas} yd`].filter(Boolean).join(' · ') || '0'}</td><td></td></tr></tfoot>
         </table>
-        ${rutas.length ? `<div class="rutas">${rutas.map(([n, estaciones]) => `<div><b>Ruta ${n}:</b> ${esc(estaciones.join(' › '))}</div>`).join('')}</div>` : ''}
+        ${rutas.length ? `<div class="rutas">${rutas.map(([n, r]) => `<div><b>Ruta ${n}${r.nombre ? ` (${esc(r.nombre)})` : ''}:</b> ${esc(r.estaciones.join(' › '))}</div>`).join('')}</div>` : ''}
         ${
           o.telaTotal.length > 0
             ? `<div class="telatotal">
@@ -150,6 +150,52 @@ export function imprimirResumenPrendas(r: ResumenPrendas, marca: MarcaEmpresa, a
     <h1>${esc(r.estacion.nombre)}: ${r.ordenes} OP · ${r.piezas} prendas${r.yardas > 0 ? ` · ${r.yardas} yd de servicio` : ''}</h1>
     <div class="sub">${esc([`Al ${corte}`, ...alcance].join(' · '))}</div>
     ${estilos || '<p>No hay prendas en esta estación.</p>'}
+  </body></html>`)
+}
+
+/** Prendas de todas las estaciones: una tabla por estación con el código de producto de cada ítem. */
+export function imprimirPrendasPorEstacion(r: PrendasPorEstacion, marca: MarcaEmpresa, alcance: string[]) {
+  const corte = new Date(r.generadoEn).toLocaleString('es-GT', { timeZone: 'America/Guatemala', hour12: false })
+  const estaciones = r.estaciones
+    .map(
+      (e) => `<section>
+        <h2>${esc(e.nombre)} <span class="n">${e.ordenes} OP · ${e.piezas} prendas${e.yardas > 0 ? ` · ${e.yardas} yd` : ''}</span></h2>
+        <table>
+          <thead><tr><th class="op">OP</th><th class="cod">Producto</th><th>Estilo · deporte</th><th>Tallas</th><th class="r">Total</th></tr></thead>
+          <tbody>${e.items
+            .map(
+              (i) => `<tr>
+                <td class="op">${esc(i.codigoOrden)}<br><span class="d">${esc(i.codigoLine)}</span></td>
+                <td class="cod"><b>${esc(i.producto)}</b><br><span class="d">${esc(i.descripcion)}</span></td>
+                <td>${esc(i.estilo)}<br><span class="d">${esc(i.deporte)}</span>${i.subestaciones.length ? `<br><span class="d">${esc(i.subestaciones.join(', '))}</span>` : ''}</td>
+                <td>${esc(i.tallas.length ? i.tallas.map((t) => `${t.talla} ${t.cantidad}`).join(' · ') : i.unidad === 'yd' ? 'Servicio por yardas' : 'Sin desglose')}</td>
+                <td class="r">${i.cantidad}${i.unidad === 'yd' ? ' yd' : ''}</td>
+              </tr>`,
+            )
+            .join('')}</tbody>
+        </table>
+      </section>`,
+    )
+    .join('')
+  imprimirHTML(`<!doctype html><html><head><meta charset="utf-8"><title>Prendas por estación</title><style>${BASE}
+    @page{size:letter landscape;margin:0.4in;}
+    body{font-size:10.5px;}
+    h1{font-size:17px;margin:8px 0 2px;}
+    .sub{color:#555;font-size:10.5px;margin-bottom:10px;}
+    section{margin-bottom:12px;}
+    h2{font-size:13px;margin:0 0 3px;text-transform:uppercase;}
+    h2 .n{font-weight:normal;font-size:11px;color:#444;text-transform:none;}
+    table{width:100%;border-collapse:collapse;table-layout:fixed;}
+    th,td{border:1px solid #888;padding:3px 5px;vertical-align:top;overflow-wrap:break-word;text-align:left;}
+    th{background:#eee;}
+    tr{page-break-inside:avoid;}
+    .op{width:14%;} .cod{width:30%;} .r{width:8%;text-align:right;font-weight:bold;}
+    .d{color:#555;font-size:9.5px;}
+  </style></head><body>
+    ${encabezadoMarcaHTML(marca, 40, 180)}
+    <h1>Prendas por estación: ${r.estaciones.length} estaciones · ${r.piezas} prendas${r.yardas > 0 ? ` · ${r.yardas} yd de servicio` : ''}</h1>
+    <div class="sub">${esc([`Al ${corte}`, 'Una OP puede estar en varias estaciones a la vez', ...alcance].join(' · '))}</div>
+    ${estaciones || '<p>No hay nada en planta.</p>'}
   </body></html>`)
 }
 

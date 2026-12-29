@@ -17,6 +17,10 @@ import {
   resumirPrendas,
   type ItemEnEstacion,
 } from '../../common/mes-resumen-prendas';
+import {
+  prendasPorEstacion,
+  type ItemEnPlanta,
+} from '../../common/mes-prendas-estaciones';
 import { siguientePaso } from '../../common/mes-secuencia';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -72,6 +76,12 @@ const INCLUDE_BULTO = {
       tallas: {
         select: { cantidad: true, talla: { select: { nombre: true } } },
       },
+      // Para saber si el ítem lleva Corte por su lado (otra pista de bultos).
+      bultos: {
+        where: { pista: 'CORTE' },
+        select: { idBulto: true },
+        take: 1,
+      },
       ordenProduccion: {
         select: {
           codigo: true,
@@ -108,11 +118,16 @@ function diaDeFecha(fecha: Date | null | undefined): string | null {
 function destinoDe(
   b: BultoConLinea,
   nombres: ReadonlyMap<number, string>,
+  paralelas: number[],
 ): string | null {
+  // Si Corte corre por su lado, la pista principal no lo tiene como siguiente paso.
+  const sinParalelas = b.pista === 'PRINCIPAL' && b.linea.bultos.length > 0;
   const ruta = b.linea.ruta
     ? {
         numero: b.linea.ruta.numero,
-        pasos: b.linea.ruta.estaciones.map((e) => e.idEstacion),
+        pasos: b.linea.ruta.estaciones
+          .map((e) => e.idEstacion)
+          .filter((id) => !sinParalelas || !paralelas.includes(id)),
       }
     : null;
   const id = siguientePaso(b.idEstacionRuta, ruta);
@@ -143,6 +158,8 @@ export class MesEstacionesService {
     return {
       estado: { in: ESTADOS_EN_PLANTA },
       idEstacion: { not: null },
+      // La tela que ya salió de Corte no va "en tránsito": cada pista cierra por su lado.
+      NOT: { pista: 'CORTE', estado: 'TERMINADO' },
       ...(f.consolidado ? {} : { idEmpresa: a.idEmpresa }),
       ...(f.idLineaPlanta === undefined
         ? {}
@@ -233,6 +250,9 @@ export class MesEstacionesService {
       sinTote: vacio(),
     });
     const nombres = new Map(estaciones.map((e) => [e.idEstacion, e.nombre]));
+    const paralelas = estaciones
+      .filter((e) => e.paralela)
+      .map((e) => e.idEstacion);
     // Lo que salió de una estación y no ha entrado a otra, y de dónde a dónde va.
     const transito = nuevo();
     let transitoPeor: SemaforoWip | null = null;
@@ -297,7 +317,7 @@ export class MesEstacionesService {
       if (semaforo === 'ATRASADO') transitoPeor = 'ATRASADO';
       else if (semaforo === 'POR_VENCER') transitoPeor ??= 'POR_VENCER';
       const de = nombres.get(b.idEstacion!) ?? '—';
-      const destino = destinoDe(b, nombres);
+      const destino = destinoDe(b, nombres, paralelas);
       const clave = `${de}>${destino ?? ''}`;
       const tramo = tramos.get(clave) ?? {
         de,
@@ -533,6 +553,81 @@ export class MesEstacionesService {
     };
   }
 
+  /**
+   * Las prendas de TODAS las estaciones: por estación, cada ítem con su código de
+   * producto, estilo, deporte y tallas. Una subestación suma a su estación madre.
+   */
+  async prendasPorEstacion(f: FiltrosEstaciones, actor: Actor) {
+    const ahora = new Date();
+    const todas = await this.prisma.estacion.findMany({
+      where: { activa: true },
+    });
+    const porId = new Map(todas.map((e) => [e.idEstacion, e]));
+    const bultos = await this.prisma.bulto.findMany({
+      where: {
+        ...this.alcance(f, actor, limitesPorEstacion(todas), ahora),
+        estado: 'EN_PROCESO',
+      },
+      select: {
+        cantidad: true,
+        idEmpresa: true,
+        idEstacion: true,
+        linea: {
+          select: {
+            idLineaProduccion: true,
+            codigoLine: true,
+            ordenProduccion: { select: { codigo: true } },
+            producto: {
+              select: {
+                codigo: true,
+                descripcion: true,
+                deporte: true,
+                estilo: { select: { nombre: true } },
+              },
+            },
+            tallas: {
+              select: {
+                cantidad: true,
+                talla: { select: { nombre: true, orden: true } },
+              },
+            },
+          },
+        },
+      },
+    });
+    const items: ItemEnPlanta[] = [];
+    for (const b of bultos) {
+      const aqui = porId.get(b.idEstacion!);
+      if (!aqui) continue;
+      const madre = aqui.idEstacionPadre
+        ? (porId.get(aqui.idEstacionPadre) ?? aqui)
+        : aqui;
+      const l = b.linea;
+      items.push({
+        idEstacion: madre.idEstacion,
+        codigoEstacion: madre.codigo,
+        estacion: madre.nombre,
+        ordenEstacion: madre.orden,
+        subestacion: madre === aqui ? null : aqui.nombre,
+        claveOrden: `${b.idEmpresa}:${l.ordenProduccion.codigo}`,
+        codigoOrden: l.ordenProduccion.codigo,
+        idLineaProduccion: l.idLineaProduccion,
+        codigoLine: l.codigoLine,
+        producto: l.producto.codigo,
+        descripcion: l.producto.descripcion,
+        estilo: l.producto.estilo?.nombre ?? null,
+        deporte: l.producto.deporte,
+        tallas: l.tallas.map((t) => ({
+          talla: t.talla.nombre,
+          orden: t.talla.orden,
+          cantidad: t.cantidad,
+        })),
+        enEstacion: b.cantidad,
+      });
+    }
+    return { generadoEn: ahora, ...prendasPorEstacion(items) };
+  }
+
   /** Los racks de una estación, con lo que lleva cada tote ahora. */
   async racks(idEstacion: number, f: FiltrosEstaciones, actor: Actor) {
     if (f.consolidado && !actor.puedeConsolidado)
@@ -649,11 +744,14 @@ export class MesEstacionesService {
 
   private async detalle(
     dondeEstan: Prisma.BultoWhereInput,
-    estaciones: { idEstacion: number; nombre: string }[],
+    estaciones: { idEstacion: number; nombre: string; paralela: boolean }[],
     limites: Map<number, number>,
     ahora: Date,
   ) {
     const nombres = new Map(estaciones.map((e) => [e.idEstacion, e.nombre]));
+    const paralelas = estaciones
+      .filter((e) => e.paralela)
+      .map((e) => e.idEstacion);
     const [cuantos, filas, empresas] = await Promise.all([
       this.prisma.bulto.count({ where: dondeEstan }),
       this.prisma.bulto.findMany({
@@ -700,7 +798,8 @@ export class MesEstacionesService {
           unidad: q.yardas > 0 ? ('yd' as const) : ('pz' as const),
           desde: b.desde,
           estacion: b.estacion,
-          siguiente: b.estado === 'TERMINADO' ? destinoDe(b, nombres) : null,
+          siguiente:
+            b.estado === 'TERMINADO' ? destinoDe(b, nombres, paralelas) : null,
           empresa: nombreEmpresa.get(b.idEmpresa) ?? null,
           orden: {
             codigo: b.linea.ordenProduccion.codigo,

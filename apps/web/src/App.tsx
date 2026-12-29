@@ -236,7 +236,7 @@ function App() {
             <Route
               path="produccion/configuracion"
               element={
-                <RutaConPermiso permisos={['produccion.configurar']}>
+                <RutaConPermiso permisos={['produccion.configurar', 'produccion.ruta.alias']}>
                   <ConfiguracionPlantaPage />
                 </RutaConPermiso>
               }

@@ -1,4 +1,8 @@
-import { BadRequestException, ForbiddenException, Injectable } from '@nestjs/common';
+import {
+  BadRequestException,
+  ForbiddenException,
+  Injectable,
+} from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import {
   inicioDelDiaGT,
@@ -131,6 +135,7 @@ export class MesDashboardService {
        WHERE b.id_linea_produccion = li.id
          AND b.estado IN ('EN_PROCESO', 'TERMINADO')
          AND b.id_estacion IS NOT NULL
+         AND b.pista = 'PRINCIPAL'
        ORDER BY b.desde
        LIMIT 1
     ) st ON TRUE`;
@@ -170,11 +175,7 @@ export class MesDashboardService {
    * Movimientos de ingreso por estación y día: una fila por orden que entró.
    * Estaciones agrupadas en su madre (Montaje cuenta como Diseño).
    */
-  private flujoBase(
-    lin: Prisma.Sql,
-    desdeTs: Date,
-    hastaTs: Date,
-  ): Prisma.Sql {
+  private flujoBase(lin: Prisma.Sql, desdeTs: Date, hastaTs: Date): Prisma.Sql {
     return Prisma.sql`
       WITH lin AS (${lin})
       SELECT (l.creado_en AT TIME ZONE ${GT})::date AS dia,
@@ -233,12 +234,7 @@ export class MesDashboardService {
        WHERE mov.despues_estado = 'EN_PROCESO' AND mov.despues_cantidad > 0`;
   }
 
-  async planta(
-    f: FiltrosDashboard,
-    a: Actor,
-    desde: string,
-    hasta: string,
-  ) {
+  async planta(f: FiltrosDashboard, a: Actor, desde: string, hasta: string) {
     this.validar(f, a, desde, hasta, MAX_DIAS_PLANTA);
     const hoy = this.hoy();
     const ahora = new Date();
@@ -274,6 +270,7 @@ export class MesDashboardService {
             FROM produccion.bulto b
             JOIN lin li ON li.id = b.id_linea_produccion
            WHERE b.estado IN ${EN_PLANTA} AND b.id_estacion IS NOT NULL
+             AND NOT (b.pista = 'CORTE' AND b.estado = 'TERMINADO')
            GROUP BY b.id_estacion, b.estado, li.id_op`,
         this.prisma.$queryRaw<
           { dia: string | null; grupo: number | null; ordenes: bigint }[]
@@ -376,7 +373,9 @@ export class MesDashboardService {
 
     const filasEstacion = grupos
       .map((g) => {
-        const hijas = estaciones.filter((e) => e.idEstacionPadre === g.idEstacion);
+        const hijas = estaciones.filter(
+          (e) => e.idEstacionPadre === g.idEstacion,
+        );
         const f1 = fl.porGrupo.get(g.idEstacion);
         const c1 = ci.porGrupo.get(g.idEstacion);
         const ahoraG = ahoraGrupo.get(g.idEstacion);
@@ -454,7 +453,13 @@ export class MesDashboardService {
           )
         : this.cierreBase(linPlanta, p.dia, p.dia, hoy);
     const filas = await this.prisma.$queryRaw<
-      { op: string; cliente: string; tipo: string; piezas: number; total: bigint }[]
+      {
+        op: string;
+        cliente: string;
+        tipo: string;
+        piezas: number;
+        total: bigint;
+      }[]
     >`
       SELECT op.codigo AS op, c.nombre AS cliente, MIN(t.codigo) AS tipo,
              (SELECT COALESCE(SUM(CASE WHEN ta.nombre = 'YARDAS' THEN 0 ELSE lt.cantidad END), 0)
@@ -487,23 +492,25 @@ export class MesDashboardService {
 
   // ───────────────────────────── Entregas ─────────────────────────────
 
-  async entregas(
-    f: FiltrosDashboard,
-    a: Actor,
-    desde: string,
-    hasta: string,
-  ) {
+  async entregas(f: FiltrosDashboard, a: Actor, desde: string, hasta: string) {
     this.validar(f, a, desde, hasta, MAX_DIAS_ENTREGAS);
     const hoy = this.hoy();
     const enRango = Prisma.sql`lp.fecha_cliente BETWEEN ${desde}::date AND ${hasta}::date`;
     const lin = this.lineas(f, a, [enRango]);
     const estacionActual = MesDashboardService.ESTACION_ACTUAL;
 
-    const [porDia, tramos, totales, antes, dondeVencidas, criticas, estaciones] =
-      await Promise.all([
-        this.prisma.$queryRaw<
-          { dia: string; estado: string; ordenes: bigint; piezas: bigint }[]
-        >`
+    const [
+      porDia,
+      tramos,
+      totales,
+      antes,
+      dondeVencidas,
+      criticas,
+      estaciones,
+    ] = await Promise.all([
+      this.prisma.$queryRaw<
+        { dia: string; estado: string; ordenes: bigint; piezas: bigint }[]
+      >`
           WITH lin AS (${lin})
           SELECT fecha_cliente::text AS dia, estado,
                  COUNT(DISTINCT id_op) AS ordenes, SUM(piezas) AS piezas
@@ -516,9 +523,9 @@ export class MesDashboardService {
                 FROM lin li
             ) x
            GROUP BY 1, 2`,
-        this.prisma.$queryRaw<
-          { tramo: Tramo; ordenes: bigint; piezas: bigint }[]
-        >`
+      this.prisma.$queryRaw<
+        { tramo: Tramo; ordenes: bigint; piezas: bigint }[]
+      >`
           WITH lin AS (${lin})
           SELECT CASE WHEN fecha_cliente < ${hoy}::date THEN 'VENCIDA'
                       WHEN fecha_cliente = ${hoy}::date THEN 'HOY'
@@ -528,23 +535,28 @@ export class MesDashboardService {
                  COUNT(DISTINCT id_op) AS ordenes, SUM(piezas) AS piezas
             FROM lin WHERE exportada_el IS NULL
            GROUP BY 1`,
-        this.prisma.$queryRaw<
-          { ordenes: bigint; pendientes: bigint; piezas: bigint }[]
-        >`
+      this.prisma.$queryRaw<
+        { ordenes: bigint; pendientes: bigint; piezas: bigint }[]
+      >`
           WITH lin AS (${lin})
           SELECT COUNT(DISTINCT id_op) AS ordenes,
                  COUNT(DISTINCT id_op) FILTER (WHERE exportada_el IS NULL) AS pendientes,
                  COALESCE(SUM(piezas), 0) AS piezas
             FROM lin`,
-        this.prisma.$queryRaw<{ ordenes: bigint; piezas: bigint }[]>`
+      this.prisma.$queryRaw<{ ordenes: bigint; piezas: bigint }[]>`
           WITH lin AS (${this.lineas(f, a, [
             Prisma.sql`lp.fecha_cliente < ${desde}::date AND lp.fecha_cliente >= DATE '2020-01-01'`,
             Prisma.sql`lp.fecha_exportacion IS NULL`,
           ])})
           SELECT COUNT(DISTINCT id_op) AS ordenes, COALESCE(SUM(piezas), 0) AS piezas FROM lin`,
-        this.prisma.$queryRaw<
-          { grupo: number | null; estado: string | null; ordenes: bigint; piezas: bigint }[]
-        >`
+      this.prisma.$queryRaw<
+        {
+          grupo: number | null;
+          estado: string | null;
+          ordenes: bigint;
+          piezas: bigint;
+        }[]
+      >`
           WITH lin AS (${lin})
           SELECT st.grupo, st.estado,
                  COUNT(DISTINCT li.id_op) AS ordenes, SUM(li.piezas) AS piezas
@@ -552,20 +564,20 @@ export class MesDashboardService {
             ${estacionActual}
            WHERE li.exportada_el IS NULL AND li.fecha_cliente < ${hoy}::date
            GROUP BY st.grupo, st.estado`,
-        this.prisma.$queryRaw<
-          {
-            op: string;
-            codigo_line: string;
-            cliente: string;
-            tipo: string;
-            estilo: string | null;
-            fecha_cliente: string;
-            piezas: number;
-            grupo: number | null;
-            estado: string | null;
-            total: bigint;
-          }[]
-        >`
+      this.prisma.$queryRaw<
+        {
+          op: string;
+          codigo_line: string;
+          cliente: string;
+          tipo: string;
+          estilo: string | null;
+          fecha_cliente: string;
+          piezas: number;
+          grupo: number | null;
+          estado: string | null;
+          total: bigint;
+        }[]
+      >`
           WITH lin AS (${lin})
           SELECT li.op, li.codigo_line, li.cliente, li.tipo, li.estilo,
                  li.fecha_cliente::text AS fecha_cliente, li.piezas,
@@ -575,14 +587,16 @@ export class MesDashboardService {
            WHERE li.exportada_el IS NULL AND li.fecha_cliente <= ${hoy}::date + 3
            ORDER BY li.fecha_cliente, li.op, li.codigo_line
            LIMIT ${MAX_CRITICAS}`,
-        this.prisma.estacion.findMany({
-          where: { activa: true, idEstacionPadre: null },
-          orderBy: [{ orden: 'asc' }, { idEstacion: 'asc' }],
-          select: { idEstacion: true, nombre: true },
-        }),
-      ]);
+      this.prisma.estacion.findMany({
+        where: { activa: true, idEstacionPadre: null },
+        orderBy: [{ orden: 'asc' }, { idEstacion: 'asc' }],
+        select: { idEstacion: true, nombre: true },
+      }),
+    ]);
 
-    const nombreEstacion = new Map(estaciones.map((e) => [e.idEstacion, e.nombre]));
+    const nombreEstacion = new Map(
+      estaciones.map((e) => [e.idEstacion, e.nombre]),
+    );
     const dondeEsta = (grupo: number | null, estado: string | null): string =>
       grupo === null
         ? 'Sin iniciar'
@@ -599,7 +613,10 @@ export class MesDashboardService {
 
     // Por día de entrega: las cuatro situaciones posibles de lo que se debe entregar.
     const dias = diasDelRango(desde, hasta);
-    const mapaDia = new Map<string, Record<string, { ordenes: number; piezas: number }>>();
+    const mapaDia = new Map<
+      string,
+      Record<string, { ordenes: number; piezas: number }>
+    >();
     for (const r of porDia) {
       const m = mapaDia.get(r.dia) ?? {};
       m[r.estado] = { ordenes: n(r.ordenes), piezas: n(r.piezas) };
@@ -642,7 +659,10 @@ export class MesDashboardService {
       }),
       totales: { ordenes, exportadas, piezas: n(t?.piezas) },
       tramos: tramosOut,
-      antesDelRango: { ordenes: n(antes[0]?.ordenes), piezas: n(antes[0]?.piezas) },
+      antesDelRango: {
+        ordenes: n(antes[0]?.ordenes),
+        piezas: n(antes[0]?.piezas),
+      },
       porDia: porDiaOut,
       vencidasEn,
       criticas: {
@@ -738,7 +758,9 @@ export class MesDashboardService {
       where: { activa: true, idEstacionPadre: null },
       select: { idEstacion: true, nombre: true },
     });
-    const nombreEstacion = new Map(estaciones.map((e) => [e.idEstacion, e.nombre]));
+    const nombreEstacion = new Map(
+      estaciones.map((e) => [e.idEstacion, e.nombre]),
+    );
 
     const s = salidas[0];
     const conFecha = n(s?.con_fecha);
@@ -762,7 +784,10 @@ export class MesDashboardService {
         exportadasOrdenes: n(s?.ordenes),
         exportadasPiezas: n(s?.piezas),
         aTiempoPct,
-        leadTimeDias: s?.lead_dias === null || s?.lead_dias === undefined ? null : Number(s.lead_dias),
+        leadTimeDias:
+          s?.lead_dias === null || s?.lead_dias === undefined
+            ? null
+            : Number(s.lead_dias),
       },
       porTipo: porTipo.map((r) => ({
         tipo: r.tipo,
@@ -781,7 +806,9 @@ export class MesDashboardService {
         cliente: r.cliente,
         estilo: r.estilo,
         fechaCliente: r.fecha_cliente,
-        dias: Math.round((Date.parse(r.fecha_cliente) - Date.parse(hoy)) / 86_400_000),
+        dias: Math.round(
+          (Date.parse(r.fecha_cliente) - Date.parse(hoy)) / 86_400_000,
+        ),
         piezas: n(r.piezas),
         donde:
           r.grupo === null

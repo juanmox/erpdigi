@@ -15,6 +15,8 @@ model Estacion {
   pideSalida      Boolean @default(false) @map("pide_salida")
   usaTote         Boolean @default(false) @map("usa_tote")
   usaUnipack      Boolean @default(false) @map("usa_unipack")
+  /// Aquí se trabaja con rollos (contenedor sin rack, como el unipack).
+  usaRollo        Boolean @default(false) @map("usa_rollo")
   /// Aquí se trabaja por línea de producción.
   usaLinea        Boolean @default(false) @map("usa_linea")
   /// Al dar salida de aquí se asigna la línea (Supermercado).
@@ -24,6 +26,8 @@ model Estacion {
   marcaExportacion Boolean @default(false) @map("marca_exportacion")
   /// Horas detenido en la estación a partir de las cuales se considera atrasado (WIP). NULL = el de la madre o el general.
   horasAtraso Int? @map("horas_atraso") @db.SmallInt
+  /// Trabaja en paralelo a la ruta principal del ítem (Corte): lleva su propia pista de bultos.
+  paralela        Boolean @default(false)
 
   padre         Estacion?      @relation("SubEstacion", fields: [idEstacionPadre], references: [idEstacion], onDelete: Restrict, onUpdate: NoAction)
   subestaciones Estacion[]     @relation("SubEstacion")
@@ -35,6 +39,7 @@ model Estacion {
   antesRuta     Movimiento[]   @relation("MovimientoAntesRuta")
   racks         Rack[]
   cargas        ContenedorBulto[]
+  accesos       UsuarioEstacion[]
 
   @@index([idEstacionPadre], map: "idx_estacion_padre")
   @@map("estacion")
@@ -46,6 +51,8 @@ model Ruta {
   idRuta Int     @id @default(autoincrement()) @map("id_ruta")
   numero Int     @unique(map: "ux_ruta_numero") @db.SmallInt
   nombre String  @db.VarChar(80)
+  /// Nombre que se ve en pantalla en lugar del oficial; NULL = el oficial.
+  alias  String? @db.VarChar(80)
   activa Boolean @default(true)
 
   estaciones RutaEstacion[]
@@ -132,6 +139,8 @@ model Bulto {
   desde             DateTime @default(now()) @db.Timestamptz(3)
   idBultoOrigen     Int?     @map("id_bulto_origen")
   idLineaPlanta     Int?     @map("id_linea_planta")
+  /// PRINCIPAL: la ruta del ítem. CORTE: la tela, que corre en paralelo y suma por su lado.
+  pista             String   @default("PRINCIPAL") @db.VarChar(10)
   creadoEn          DateTime @default(now()) @map("creado_en") @db.Timestamptz(3)
   creadoPor         Int      @map("creado_por")
 
@@ -246,7 +255,7 @@ model RackNivel {
   @@schema("produccion")
 }
 
-/// Tote (caja en un nivel de rack) o unipack (carro).
+/// Tote (caja en un nivel de rack), unipack (carro) o rollo (como un tote, sin rack).
 // + SQL: CHECK de tipo, número y de que solo los totes tienen nivel.
 model Contenedor {
   idContenedor Int     @id @default(autoincrement()) @map("id_contenedor")
@@ -290,7 +299,26 @@ model ContenedorBulto {
 model ConfiguracionMes {
   idConfiguracion Int     @id @default(1) @map("id_configuracion") @db.SmallInt
   hojaColorSemana Boolean @default(false) @map("hoja_color_semana")
+  /// Con esto prendido, cada quien escanea solo en las estaciones que se le asignan.
+  escaneoPorEstacion Boolean @default(false) @map("escaneo_por_estacion")
 
   @@map("configuracion")
+  @@schema("produccion")
+}
+
+/// A qué estaciones puede escanear una persona (con el interruptor de la configuración prendido).
+/// Asignar una estación madre incluye sus subestaciones. Las FK a core.usuarios van solo en SQL.
+model UsuarioEstacion {
+  idUsuarioEstacion Int      @id @default(autoincrement()) @map("id_usuario_estacion")
+  idUsuario         Int      @map("id_usuario")
+  idEstacion        Int      @map("id_estacion")
+  creadoEn          DateTime @default(now()) @map("creado_en") @db.Timestamptz(3)
+  creadoPor         Int?     @map("creado_por")
+
+  estacion Estacion @relation(fields: [idEstacion], references: [idEstacion], onDelete: Restrict, onUpdate: NoAction)
+
+  @@unique([idUsuario, idEstacion], map: "ux_usuario_estacion")
+  @@index([idEstacion], map: "idx_usuario_estacion_estacion")
+  @@map("usuario_estacion")
   @@schema("produccion")
 }

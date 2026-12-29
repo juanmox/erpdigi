@@ -17,7 +17,7 @@ import { imprimirCarteles, imprimirEtiquetas } from './imprimir'
 import type { Accion, ItemParaMover, LecturaContenedor, LecturaLinea, LineaActiva, MovimientoPayload, NivelRack, Origen, ResumenLectura, Seleccion } from './types'
 import { claveBulto, conUnidad, guardarPreferencia, leerPreferencia, nuevoIdLectura, sePuedeMarcar, sonar, sumaTexto, ubicacionTexto } from './utiles'
 
-/** Lo que se puede mover: una OP, un bulto o el contenido de un tote o unipack. */
+/** Lo que se puede mover: una OP, un bulto o el contenido de un tote, unipack o rollo. */
 interface Leido {
   tipo: 'OP' | 'BULTO'
   titulo: string
@@ -162,7 +162,11 @@ export function EscanearPage() {
   const inicioTecleo = useRef(0)
   const cola = useRef<Promise<void>>(Promise.resolve())
 
-  const estaciones = catalogos?.estaciones ?? []
+  const todasLasEstaciones = catalogos?.estaciones ?? []
+  // Con el escaneo por estación prendido solo se ofrecen las asignadas.
+  const permitidas = catalogos?.acceso.permitidas ?? null
+  const estaciones = permitidas ? todasLasEstaciones.filter((e) => permitidas.includes(e.idEstacion)) : todasLasEstaciones
+  const sinEstaciones = !!catalogos && !!permitidas && permitidas.length === 0
   const areas = catalogos?.areas ?? []
   const estacion = estaciones.find((e) => e.idEstacion === idEstacion) ?? null
   const area = areas.find((a) => a.idArea === idArea) ?? null
@@ -206,6 +210,15 @@ export function EscanearPage() {
     setMensaje(m)
     sonar(m.tono)
   }
+
+  // Una estación recordada de antes que ya no es de esta persona se descarta.
+  useEffect(() => {
+    if (catalogos && idEstacion && permitidas && !permitidas.includes(idEstacion)) {
+      setIdEstacion(null)
+      ajustes.current = { ...ajustes.current, idEstacion: null }
+      guardarPreferencia(PREF.estacion, '')
+    }
+  }, [catalogos, idEstacion, permitidas])
 
   function soltar() {
     setPendiente(null)
@@ -554,7 +567,7 @@ export function EscanearPage() {
         <h1 className="text-lg font-bold text-ink">Escanear</h1>
         <div className="flex flex-wrap gap-2">
           {tienePermiso('produccion.configurar') && (
-            <Button variant="outline" size="sm" onClick={() => imprimirCarteles(estaciones).catch(() => avisarError('No se pudieron generar los carteles'))}>
+            <Button variant="outline" size="sm" onClick={() => imprimirCarteles(todasLasEstaciones).catch(() => avisarError('No se pudieron generar los carteles'))}>
               <Printer /> Carteles de estación
             </Button>
           )}
@@ -565,6 +578,11 @@ export function EscanearPage() {
       </div>
 
       {errorCatalogos && <p className="text-sm text-red-600">No se pudo cargar el catálogo de estaciones.</p>}
+      {sinEstaciones && (
+        <p role="alert" className="rounded-lg border border-amber-500 bg-amber-50 p-3 text-sm text-ink">
+          Todavía no tenés estaciones asignadas, así que no podés registrar. Pedile acceso a un administrador.
+        </p>
+      )}
 
       <div className="space-y-2 rounded-xl border border-border bg-card p-3">
         <label className="block text-xs font-semibold text-ink-muted" htmlFor="mes-estacion">
@@ -671,7 +689,7 @@ export function EscanearPage() {
       </label>
       {tactil && (
         <p className="text-xs text-ink-faint">
-          Tocá <b>Cámara</b> para leer un QR (estación, OP, bulto, línea, tote o unipack). Para escribir la OP, tocá el ícono del teclado.
+          Tocá <b>Cámara</b> para leer un QR (estación, OP, bulto, línea, tote, unipack o rollo). Para escribir la OP, tocá el ícono del teclado.
         </p>
       )}
 

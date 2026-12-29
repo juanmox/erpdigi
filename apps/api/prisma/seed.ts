@@ -255,6 +255,10 @@ const PERMISOS_PRODUCCION = [
   // Color de fondo de la semana en la hoja de ruta (Configuración de planta → Hoja de ruta). Solo ADMIN:
   // MES_CONFIGURACION trae el resto de la configuración pero NO este.
   'produccion.hoja_color.configurar',
+  // Cambiar el nombre (alias) con que se ve cada ruta en pantalla. Lo reciben ADMIN y MES_CONFIGURACION.
+  'produccion.ruta.alias',
+  // Con el escaneo por estación prendido, quien lo tiene escanea en TODAS las estaciones sin asignación.
+  'produccion.estacion.todas',
 ]
 
 const ROLES_GRANULARES_COSTEO: Array<[codigo: string, nombre: string, permisos: string[]]> = [
@@ -502,6 +506,7 @@ const ROLES_GRANULARES_COSTEO: Array<[codigo: string, nombre: string, permisos: 
       'produccion.mes.ver',
       'produccion.movimiento.capturar',
       'produccion.movimiento.corregir',
+      'produccion.estacion.todas',
       'produccion.productividad.ver',
       'produccion.dashboard.ver',
     ],
@@ -512,7 +517,7 @@ const ROLES_GRANULARES_COSTEO: Array<[codigo: string, nombre: string, permisos: 
   ['MES_DASHBOARD', 'MES — Dashboard Prod.', ['produccion.mes.ver', 'produccion.dashboard.ver']],
   // Aditivo: Configuración de planta (líneas, racks, totes, unipacks, hoja de ruta y horas de atraso) solo para
   // quien la administra. Aparte de MES_OPERARIO a propósito: así ese rol no se toca ni queda `personalizado`.
-  ['MES_CONFIGURACION', 'MES — Configuración de planta', ['produccion.mes.ver', 'produccion.configurar']],
+  ['MES_CONFIGURACION', 'MES — Configuración de planta', ['produccion.mes.ver', 'produccion.configurar', 'produccion.ruta.alias']],
   [
     'GERENCIA_COSTEO',
     'Gerencia',
@@ -869,7 +874,9 @@ const DESCRIPCIONES_PERMISOS: Record<string, string> = {
   'produccion.mes.ver': 'Ver el seguimiento de producción (MES): piezas por estación, órdenes y su historial',
   'produccion.movimiento.capturar': 'Registrar el ingreso y la salida de órdenes en las estaciones (escaneo)',
   'produccion.movimiento.corregir': 'Anular o corregir movimientos de producción, propios o ajenos',
-  'produccion.configurar': 'Administrar estaciones, subestaciones, rutas y totes',
+  'produccion.configurar': 'Administrar estaciones, subestaciones, rutas, totes, unipacks y rollos',
+  'produccion.estacion.todas': 'Escanear en todas las estaciones, aunque el escaneo por estación esté prendido (supervisión)',
+  'produccion.ruta.alias': 'Cambiar el nombre con que se ve cada ruta de producción en pantalla (alias); el número y el nombre oficial no cambian',
   'produccion.consolidado.ver': 'Ver la producción de planta de las dos empresas a la vez',
   'produccion.productividad.ver': 'Ver la productividad por persona y por turno',
   'produccion.hoja_color.configurar': 'Activar o quitar el color de fondo de la semana en la hoja de ruta (Configuración de planta)',

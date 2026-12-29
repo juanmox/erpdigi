@@ -7,6 +7,7 @@ import {
   ParseIntPipe,
   Patch,
   Post,
+  Put,
 } from '@nestjs/common';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { EmpresaActual } from '../auth/decorators/empresa-actual.decorator';
@@ -14,10 +15,13 @@ import { RequirePermissions } from '../auth/decorators/permissions.decorator';
 import type { JwtPayload } from '../auth/types/jwt-payload.type';
 import {
   AgregarNivelesDto,
+  AsignarEstacionesDto,
   CrearContenedoresDto,
   CrearRackDto,
+  EditarAliasRutaDto,
   EditarContenedorDto,
   EditarHojaRutaDto,
+  EditarInterruptorAccesoDto,
   EditarLineaPlantaDto,
   EditarRackDto,
 } from './dto/configuracion.dto';
@@ -51,6 +55,60 @@ export class MesConfiguracionController {
   ) {
     return this.servicio.editarHojaRuta(
       dto.colorSemana,
+      actor(idEmpresa, usuario),
+    );
+  }
+
+  // El alias de las rutas tiene su propio permiso (el del método sustituye al de la clase).
+  @RequirePermissions('produccion.ruta.alias')
+  @Get('rutas')
+  rutas() {
+    return this.servicio.rutas();
+  }
+
+  @RequirePermissions('produccion.ruta.alias')
+  @Patch('rutas/:id/alias')
+  editarAlias(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() dto: EditarAliasRutaDto,
+    @EmpresaActual() idEmpresa: number,
+    @CurrentUser() usuario: JwtPayload,
+  ) {
+    return this.servicio.editarAlias(
+      id,
+      dto.alias ?? null,
+      actor(idEmpresa, usuario),
+    );
+  }
+
+  // ── Escanear solo en las estaciones asignadas ──
+  @Get('acceso')
+  acceso(@EmpresaActual() idEmpresa: number) {
+    return this.servicio.acceso(idEmpresa);
+  }
+
+  @Patch('acceso/interruptor')
+  editarInterruptor(
+    @Body() dto: EditarInterruptorAccesoDto,
+    @EmpresaActual() idEmpresa: number,
+    @CurrentUser() usuario: JwtPayload,
+  ) {
+    return this.servicio.editarInterruptor(
+      dto.activo,
+      actor(idEmpresa, usuario),
+    );
+  }
+
+  @Put('acceso/usuarios/:id')
+  asignarEstaciones(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() dto: AsignarEstacionesDto,
+    @EmpresaActual() idEmpresa: number,
+    @CurrentUser() usuario: JwtPayload,
+  ) {
+    return this.servicio.asignarEstaciones(
+      id,
+      dto.idEstaciones,
       actor(idEmpresa, usuario),
     );
   }

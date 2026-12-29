@@ -19,6 +19,13 @@ import {
 } from '../../common/mes-planta';
 import { recalcularExportacion } from '../../common/mes-exportacion';
 import {
+  corteSinTerminar,
+  madreDe,
+  Pista,
+  PISTAS,
+  pistaDeEstacion,
+} from '../../common/mes-pistas';
+import {
   Evaluacion,
   EstadoBulto,
   evaluarIngreso,
@@ -27,6 +34,7 @@ import {
 } from '../../common/mes-secuencia';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AuditoriaService } from '../auditoria/auditoria.service';
+import { MesAccesoService } from './mes-acceso.service';
 import {
   AjustarBultoDto,
   CambiarLineaDto,
@@ -36,13 +44,16 @@ import {
 import {
   BultoFila,
   bultosVivos,
+  bultosVivosTodos,
   CatalogoSecuencia,
   cantidadDeLinea,
   cargarLineasPlanta,
   cargarSecuencia,
   INCLUDE_LINEA,
   LineaMes,
+  rutaCompletaDeLinea,
   rutaDeLinea,
+  tieneCorte,
 } from './mes-datos';
 
 type Tx = Prisma.TransactionClient;
@@ -50,10 +61,14 @@ type Tx = Prisma.TransactionClient;
 interface Actor {
   idUsuario: number;
   idEmpresa: number;
+  /** Tiene `produccion.estacion.todas`: escanea en cualquier estación. */
+  estacionesTodas?: boolean;
 }
 
 /** Lo que se le va a hacer a un bulto (o a lo "por iniciar" de un ítem). */
 interface Paso {
+  /** La pista del ítem a la que pertenece este bulto. */
+  pista: Pista;
   linea: LineaMes;
   /** null: todavía no existe en la base. */
   bulto: BultoFila | null;
@@ -88,6 +103,7 @@ export class MesMovimientosService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly auditoria: AuditoriaService,
+    private readonly acceso: MesAccesoService,
   ) {}
 
   // ── Ingreso y salida ───────────────────────────────────────────────────────
@@ -111,6 +127,8 @@ export class MesMovimientosService {
     dto: RegistrarLecturaDto,
     actor: Actor,
   ): Promise<string[]> {
+    // Con el interruptor prendido, solo en las estaciones asignadas.
+    await this.acceso.exigir(dto.idEstacion, actor, tx);
     const estacion = await tx.estacion.findUnique({
       where: { idEstacion: dto.idEstacion },
     });
@@ -127,7 +145,8 @@ export class MesMovimientosService {
 
     let lineas = await this.cargarLineas(tx, idsLinea);
     for (const linea of lineas.values())
-      await this.reconciliar(tx, linea, actor);
+      for (const pista of PISTAS)
+        await this.reconciliar(tx, linea, actor, pista);
     lineas = await this.cargarLineas(tx, idsLinea);
 
     const secuencia = await cargarSecuencia(tx);
@@ -144,7 +163,13 @@ export class MesMovimientosService {
     const usados = new Set<string>();
     const pasos: Paso[] = dto.movimientos.map((m) => {
       const linea = lineas.get(m.idLinea)!;
-      const vivos = bultosVivos(linea.bultos);
+      // Corte corre en paralelo: sus bultos son otra pista del mismo ítem.
+      const pista = pistaDeEstacion(
+        estacion.idEstacion,
+        secuencia.estaciones,
+        tieneCorte(linea),
+      );
+      const vivos = bultosVivos(linea.bultos, pista);
       let bulto: BultoFila | null = null;
       if (m.idBulto != null) {
         bulto = vivos.find((b) => b.idBulto === m.idBulto) ?? null;
@@ -200,8 +225,14 @@ export class MesMovimientosService {
         carga ??
         (dto.accion === 'SALIDA'
           ? evaluarSalida(actual, destino)
-          : evaluarIngreso(actual, destino, rutaDeLinea(linea), secuencia));
+          : evaluarIngreso(
+              actual,
+              destino,
+              rutaDeLinea(linea, secuencia.paralelas, pista),
+              secuencia,
+            ));
       return {
+        pista,
         linea,
         bulto,
         disponible,
@@ -246,6 +277,20 @@ export class MesMovimientosService {
       destino.codigo,
       dto,
     );
+    if (dto.accion === 'INGRESO')
+      for (const p of pasos) {
+        if (p.pista !== 'PRINCIPAL' || !tieneCorte(p.linea)) continue;
+        const cortes = bultosVivos(p.linea.bultos, 'CORTE');
+        if (
+          corteSinTerminar(
+            madreDe(estacion.idEstacion, secuencia.estaciones),
+            rutaCompletaDeLinea(p.linea)?.pasos ?? null,
+            secuencia.paralelas,
+            cortes.every((b) => b.estado === 'TERMINADO'),
+          )
+        )
+          avisos.push(`${p.linea.codigoLine}: Corte aún no termina este ítem`);
+      }
 
     await tx.lectura.create({
       data: {
@@ -348,6 +393,7 @@ export class MesMovimientosService {
       idEmpresa: d.actor.idEmpresa,
       idLineaProduccion: p.linea.idLineaProduccion,
       creadoPor: d.actor.idUsuario,
+      pista: p.pista,
     };
     const movido = {
       idLectura: d.idLectura,
@@ -459,10 +505,16 @@ export class MesMovimientosService {
     const c = await tx.contenedor.findUnique({ where: { idContenedor } });
     if (!c || !c.activo)
       throw new BadRequestException(
-        'Ese tote o unipack no existe o está retirado',
+        'Ese tote, unipack o rollo no existe o está retirado',
       );
     const banderas = banderasDe(idEstacion, secuencia.estaciones);
-    if (!(c.tipo === 'TOTE' ? banderas.usaTote : banderas.usaUnipack))
+    const aplica =
+      c.tipo === 'TOTE'
+        ? banderas.usaTote
+        : c.tipo === 'ROLLO'
+          ? banderas.usaRollo
+          : banderas.usaUnipack;
+    if (!aplica)
       throw new BadRequestException(
         `${nombreContenedor(c.tipo, c.numero)} no se usa en ${secuencia.estaciones.get(idEstacion)!.nombre}`,
       );
@@ -522,10 +574,11 @@ export class MesMovimientosService {
       await this.bloquearLineas(tx, [idLinea], actor.idEmpresa);
       if (await this.yaRegistrada(tx, dto.idLectura, actor)) return;
       const linea = (await this.cargarLineas(tx, [idLinea])).get(idLinea)!;
-      const bulto = bultosVivos(linea.bultos).find(
+      const bulto = bultosVivosTodos(linea.bultos).find(
         (b) => b.idBulto === idBulto,
       );
       if (!bulto) throw new ConflictException('Ese bulto ya no existe');
+      await this.acceso.exigir(bulto.idEstacion, actor, tx);
       if (bulto.estado === 'EXPORTADO')
         throw new ConflictException('Ese bulto ya fue despachado');
       const nueva =
@@ -603,6 +656,7 @@ export class MesMovimientosService {
           desde: bulto.desde,
           idLineaPlanta: dto.idLineaPlanta,
           idBultoOrigen: idBulto,
+          pista: bulto.pista,
           creadoPor: actor.idUsuario,
         },
       });
@@ -618,8 +672,13 @@ export class MesMovimientosService {
    * subió entra "por iniciar" y lo que bajó se descuenta de lo "por iniciar". Si
    * no alcanza, alguien de supervisión tiene que decir de dónde sobra.
    */
-  private async reconciliar(tx: Tx, linea: LineaMes, actor: Actor) {
-    const vivos = bultosVivos(linea.bultos);
+  private async reconciliar(
+    tx: Tx,
+    linea: LineaMes,
+    actor: Actor,
+    pista: Pista,
+  ) {
+    const vivos = bultosVivos(linea.bultos, pista);
     if (vivos.length === 0) return;
     const { cantidad } = cantidadDeLinea(linea);
     let diferencia = cantidad - vivos.reduce((s, b) => s + b.cantidad, 0);
@@ -677,6 +736,7 @@ export class MesMovimientosService {
             idLineaProduccion: linea.idLineaProduccion,
             cantidad: diferencia,
             estado: 'POR_INICIAR',
+            pista,
             creadoPor: actor.idUsuario,
           },
         });
@@ -899,7 +959,7 @@ export class MesMovimientosService {
       await this.bloquearLineas(tx, [idLinea], actor.idEmpresa);
       if (await this.yaRegistrada(tx, dto.idLectura, actor)) return;
       const linea = (await this.cargarLineas(tx, [idLinea])).get(idLinea)!;
-      const vivos = bultosVivos(linea.bultos);
+      const vivos = bultosVivosTodos(linea.bultos);
       const buscar = (id: number) => {
         const b = vivos.find((x) => x.idBulto === id);
         if (!b)
@@ -909,9 +969,11 @@ export class MesMovimientosService {
         return b;
       };
       const destino = buscar(dto.idBultoDestino);
+      await this.acceso.exigir(destino.idEstacion, actor, tx);
       const otros = ids.map(buscar);
       const distinto = otros.find(
         (b) =>
+          b.pista !== destino.pista ||
           b.estado !== destino.estado ||
           b.idEstacion !== destino.idEstacion ||
           b.idLineaPlanta !== destino.idLineaPlanta ||
@@ -990,9 +1052,12 @@ export class MesMovimientosService {
       await this.bloquearLineas(tx, [idLinea], actor.idEmpresa);
       if (await this.yaRegistrada(tx, dto.idLectura, actor)) return;
       const linea = (await this.cargarLineas(tx, [idLinea])).get(idLinea)!;
-      const vivos = bultosVivos(linea.bultos);
-      const bulto = vivos.find((b) => b.idBulto === idBulto);
+      const bulto = bultosVivosTodos(linea.bultos).find(
+        (b) => b.idBulto === idBulto,
+      );
       if (!bulto) throw new ConflictException('Ese bulto ya no existe');
+      await this.acceso.exigir(bulto.idEstacion, actor, tx);
+      const vivos = bultosVivos(linea.bultos, bulto.pista as Pista);
       const sobra =
         vivos.reduce((s, b) => s + b.cantidad, 0) -
         cantidadDeLinea(linea).cantidad;
@@ -1181,14 +1246,16 @@ export class MesMovimientosService {
   /** La suma de los bultos de cada ítem movido es la cantidad del ítem. */
   private async verificarCantidades(tx: Tx, ids: number[]) {
     for (const linea of (await this.cargarLineas(tx, ids)).values()) {
-      const suma = bultosVivos(linea.bultos).reduce(
-        (s, b) => s + b.cantidad,
-        0,
-      );
-      if (suma !== cantidadDeLinea(linea).cantidad)
-        throw new InternalServerErrorException(
-          `${linea.codigoLine}: las cantidades no cuadran (${suma}). No se guardó nada.`,
-        );
+      // Cada pista (la principal y, si la lleva, la de Corte) suma la cantidad del ítem.
+      for (const pista of PISTAS) {
+        const vivos = bultosVivos(linea.bultos, pista);
+        if (pista === 'CORTE' && vivos.length === 0) continue;
+        const suma = vivos.reduce((s, b) => s + b.cantidad, 0);
+        if (suma !== cantidadDeLinea(linea).cantidad)
+          throw new InternalServerErrorException(
+            `${linea.codigoLine}: las cantidades no cuadran (${suma}). No se guardó nada.`,
+          );
+      }
     }
   }
 }

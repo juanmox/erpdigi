@@ -1,4 +1,10 @@
-import { codigoLinea, codigoNivel, parsearCodigoMes } from './mes-codigos';
+import {
+  codigoContenedor,
+  codigoLinea,
+  codigoNivel,
+  nombreContenedor,
+  parsearCodigoMes,
+} from './mes-codigos';
 import {
   asignarLinea,
   bajaDelContenedor,
@@ -18,6 +24,7 @@ const base = () => ({
   asignaLinea: false,
   usaTote: false,
   usaUnipack: false,
+  usaRollo: false,
 });
 const SUP = 1;
 const PRE = 2;
@@ -25,6 +32,9 @@ const CON = 3;
 const AUD = 4;
 const EMP = 5;
 const SUB_CON = 6;
+const DIS = 7;
+const MON = 8;
+const TRA = 9;
 const estaciones = new Map(
   [
     est(SUP, { asignaLinea: true, usaTote: true }),
@@ -33,6 +43,9 @@ const estaciones = new Map(
     est(AUD, { usaUnipack: true }),
     est(EMP, { usaLinea: true }),
     est(SUB_CON, { idEstacionPadre: CON }),
+    est(DIS, { usaRollo: true }),
+    est(MON, { idEstacionPadre: DIS }),
+    est(TRA, { usaRollo: true }),
   ].map((e) => [e.idEstacion, e]),
 );
 
@@ -155,6 +168,29 @@ describe('totes y unipacks', () => {
     expect(bajaDelContenedor('UNIPACK', AUD, AUD, estaciones)).toBe(false);
     expect(bajaDelContenedor('UNIPACK', EMP, AUD, estaciones)).toBe(true);
     expect(bajaDelContenedor('UNIPACK', SUB_CON, CON, estaciones)).toBe(false);
+  });
+});
+
+describe('rollos', () => {
+  it('un rollo sigue entre Diseño, Montaje y Transferencia y se vacía en Corte', () => {
+    expect(bajaDelContenedor('ROLLO', MON, DIS, estaciones)).toBe(false);
+    expect(bajaDelContenedor('ROLLO', TRA, DIS, estaciones)).toBe(false);
+    expect(bajaDelContenedor('ROLLO', CON, TRA, estaciones)).toBe(true);
+    expect(banderasDe(MON, estaciones).usaRollo).toBe(true);
+    expect(banderasDe(CON, estaciones).usaRollo).toBe(false);
+  });
+
+  it('el QR del rollo es RL y su nombre dice Rollo', () => {
+    expect(parsearCodigoMes('rl7')).toEqual({
+      tipo: 'CONTENEDOR',
+      contenedor: 'ROLLO',
+      numero: 7,
+    });
+    expect(parsearCodigoMes('RL0')).toBeNull();
+    expect(codigoContenedor('ROLLO', 7)).toBe('RL7');
+    expect(nombreContenedor('ROLLO', 7)).toBe('Rollo 7');
+    expect(codigoContenedor('TOTE', 7)).toBe('TT7');
+    expect(nombreContenedor('UNIPACK', 2)).toBe('Unipack 2');
   });
 });
 

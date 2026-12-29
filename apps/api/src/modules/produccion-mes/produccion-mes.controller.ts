@@ -29,7 +29,10 @@ import { MesConfiguracionService } from './mes-configuracion.service';
 import { MesConsultasService } from './mes-consultas.service';
 import { MesDashboardService } from './mes-dashboard.service';
 import { MesEstacionesService } from './mes-estaciones.service';
-import { excelResumenPrendas } from './mes-resumen-excel';
+import {
+  excelPrendasPorEstacion,
+  excelResumenPrendas,
+} from './mes-resumen-excel';
 import { MesMovimientosService } from './mes-movimientos.service';
 
 const VER = 'produccion.mes.ver';
@@ -66,6 +69,13 @@ function filtrosDashboard(q: Record<string, string | undefined>) {
   };
 }
 
+/** Quien escanea: su empresa y si puede usar todas las estaciones. */
+const actorMes = (idEmpresa: number, usuario: JwtPayload) => ({
+  idUsuario: usuario.sub,
+  idEmpresa,
+  estacionesTodas: usuario.permisos.includes('produccion.estacion.todas'),
+});
+
 const actorPlanta = (idEmpresa: number, usuario: JwtPayload) => ({
   idEmpresa,
   puedeConsolidado: usuario.permisos.includes(CONSOLIDADO),
@@ -83,8 +93,11 @@ export class ProduccionMesController {
 
   @RequirePermissions(VER)
   @Get('catalogos')
-  catalogos(@EmpresaActual() idEmpresa: number) {
-    return this.consultas.catalogos(idEmpresa);
+  catalogos(
+    @EmpresaActual() idEmpresa: number,
+    @CurrentUser() usuario: JwtPayload,
+  ) {
+    return this.consultas.catalogos(idEmpresa, actorMes(idEmpresa, usuario));
   }
 
   // ── Dashboard Prod.: solo lectura, un permiso propio (`produccion.dashboard.ver`) ──
@@ -189,10 +202,48 @@ export class ProduccionMesController {
     const r = await this.estaciones.configurarHorasAtraso(
       id,
       dto.horasAtraso ?? null,
-      { idUsuario: usuario.sub, idEmpresa },
+      actorMes(idEmpresa, usuario),
     );
     if (!r) throw new NotFoundException('No existe esa estación');
     return r;
+  }
+
+  // Todas las estaciones a la vez, con el código de producto de cada ítem.
+  @RequirePermissions(VER)
+  @Get('prendas-por-estacion')
+  prendasPorEstacion(
+    @EmpresaActual() idEmpresa: number,
+    @CurrentUser() usuario: JwtPayload,
+    @Query() q: Record<string, string>,
+  ) {
+    return this.estaciones.prendasPorEstacion(
+      filtrosDe(q),
+      actorPlanta(idEmpresa, usuario),
+    );
+  }
+
+  @RequirePermissions(VER)
+  @Get('prendas-por-estacion/excel')
+  async prendasPorEstacionExcel(
+    @EmpresaActual() idEmpresa: number,
+    @CurrentUser() usuario: JwtPayload,
+    @Query() q: Record<string, string>,
+    @Res() res: Response,
+  ) {
+    const r = await this.estaciones.prendasPorEstacion(
+      filtrosDe(q),
+      actorPlanta(idEmpresa, usuario),
+    );
+    const { buffer, nombre } = await excelPrendasPorEstacion(
+      r,
+      String(q.alcance ?? '').slice(0, 300),
+    );
+    res.setHeader(
+      'Content-Type',
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    );
+    res.setHeader('Content-Disposition', `attachment; filename="${nombre}"`);
+    res.send(buffer);
   }
 
   @RequirePermissions(VER)
@@ -302,7 +353,7 @@ export class ProduccionMesController {
       codigo,
       entero(idEstacion),
       accion === 'SALIDA' ? 'SALIDA' : 'INGRESO',
-      { idUsuario: usuario.sub, idEmpresa },
+      actorMes(idEmpresa, usuario),
       entero(idContenedor),
     );
   }
@@ -325,10 +376,7 @@ export class ProduccionMesController {
     @EmpresaActual() idEmpresa: number,
     @CurrentUser() usuario: JwtPayload,
   ) {
-    return this.movimientos.cambiarLinea(id, dto, {
-      idUsuario: usuario.sub,
-      idEmpresa,
-    });
+    return this.movimientos.cambiarLinea(id, dto, actorMes(idEmpresa, usuario));
   }
 
   @RequirePermissions(CAPTURAR)
@@ -338,10 +386,7 @@ export class ProduccionMesController {
     @EmpresaActual() idEmpresa: number,
     @CurrentUser() usuario: JwtPayload,
   ) {
-    return this.movimientos.registrar(dto, {
-      idUsuario: usuario.sub,
-      idEmpresa,
-    });
+    return this.movimientos.registrar(dto, actorMes(idEmpresa, usuario));
   }
 
   // Anular la propia basta con capturar; la de otra persona pide corregir.
@@ -356,7 +401,7 @@ export class ProduccionMesController {
     return this.movimientos.anular(
       id,
       dto.motivo,
-      { idUsuario: usuario.sub, idEmpresa },
+      actorMes(idEmpresa, usuario),
       usuario.permisos.includes(CORREGIR),
     );
   }
@@ -368,7 +413,7 @@ export class ProduccionMesController {
     @EmpresaActual() idEmpresa: number,
     @CurrentUser() usuario: JwtPayload,
   ) {
-    return this.movimientos.unir(dto, { idUsuario: usuario.sub, idEmpresa });
+    return this.movimientos.unir(dto, actorMes(idEmpresa, usuario));
   }
 
   @RequirePermissions(CORREGIR)
@@ -379,10 +424,7 @@ export class ProduccionMesController {
     @EmpresaActual() idEmpresa: number,
     @CurrentUser() usuario: JwtPayload,
   ) {
-    return this.movimientos.ajustar(id, dto, {
-      idUsuario: usuario.sub,
-      idEmpresa,
-    });
+    return this.movimientos.ajustar(id, dto, actorMes(idEmpresa, usuario));
   }
 
   @RequirePermissions(VER)
@@ -398,7 +440,7 @@ export class ProduccionMesController {
         codigos: codigos?.split(/[\s,;]+/).filter(Boolean),
         cargadasEl: cargadasEl && DIA.test(cargadasEl) ? cargadasEl : undefined,
       },
-      { idUsuario: usuario.sub, idEmpresa },
+      actorMes(idEmpresa, usuario),
     );
   }
 
@@ -409,13 +451,9 @@ export class ProduccionMesController {
     @EmpresaActual() idEmpresa: number,
     @CurrentUser() usuario: JwtPayload,
   ) {
-    return this.consultas.seguimiento(
-      codigo,
-      { idUsuario: usuario.sub, idEmpresa },
-      {
-        capturar: usuario.permisos.includes(CAPTURAR),
-        corregir: usuario.permisos.includes(CORREGIR),
-      },
-    );
+    return this.consultas.seguimiento(codigo, actorMes(idEmpresa, usuario), {
+      capturar: usuario.permisos.includes(CAPTURAR),
+      corregir: usuario.permisos.includes(CORREGIR),
+    });
   }
 }

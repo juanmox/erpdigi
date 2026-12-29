@@ -3,7 +3,7 @@
  * números (docs/05 §5): un lector en modo teclado con otra distribución puede
  * cambiar los símbolos, así que acá no hay ninguno que interpretar.
  */
-export type TipoContenedor = 'TOTE' | 'UNIPACK';
+export type TipoContenedor = 'TOTE' | 'UNIPACK' | 'ROLLO';
 
 export type CodigoMes =
   | { tipo: 'OP'; codigo: string }
@@ -12,6 +12,23 @@ export type CodigoMes =
   | { tipo: 'CONTENEDOR'; contenedor: TipoContenedor; numero: number }
   | { tipo: 'NIVEL'; rack: string; numero: number }
   | { tipo: 'LINEA'; numero: number };
+
+/** TT = tote, UP = unipack, RL = rollo. */
+const PREFIJO_A_TIPO: Record<string, TipoContenedor> = {
+  TT: 'TOTE',
+  UP: 'UNIPACK',
+  RL: 'ROLLO',
+};
+const TIPO_A_PREFIJO: Record<string, string> = {
+  TOTE: 'TT',
+  UNIPACK: 'UP',
+  ROLLO: 'RL',
+};
+const TIPO_A_NOMBRE: Record<string, string> = {
+  TOTE: 'Tote',
+  UNIPACK: 'Unipack',
+  ROLLO: 'Rollo',
+};
 
 export function parsearCodigoMes(texto: string): CodigoMes | null {
   const t = texto.replace(/\s+/g, '').toUpperCase();
@@ -22,11 +39,11 @@ export function parsearCodigoMes(texto: string): CodigoMes | null {
   const bulto = /^BU(\d{1,9})$/.exec(t);
   if (bulto && Number(bulto[1]) > 0)
     return { tipo: 'BULTO', idBulto: Number(bulto[1]) };
-  const contenedor = /^(TT|UP)(\d{1,9})$/.exec(t);
+  const contenedor = /^(TT|UP|RL)(\d{1,9})$/.exec(t);
   if (contenedor && Number(contenedor[2]) > 0)
     return {
       tipo: 'CONTENEDOR',
-      contenedor: contenedor[1] === 'TT' ? 'TOTE' : 'UNIPACK',
+      contenedor: PREFIJO_A_TIPO[contenedor[1]],
       numero: Number(contenedor[2]),
     };
   const nivel = /^NV([A-Z]{1,3})(\d{1,2})$/.exec(t);
@@ -43,12 +60,12 @@ export function codigoBulto(idBulto: number): string {
 }
 
 export function codigoContenedor(tipo: string, numero: number): string {
-  return `${tipo === 'TOTE' ? 'TT' : 'UP'}${numero}`;
+  return `${TIPO_A_PREFIJO[tipo] ?? 'TT'}${numero}`;
 }
 
-/** "Tote 12", "Unipack 3". */
+/** "Tote 12", "Unipack 3", "Rollo 5". */
 export function nombreContenedor(tipo: string, numero: number): string {
-  return `${tipo === 'TOTE' ? 'Tote' : 'Unipack'} ${numero}`;
+  return `${TIPO_A_NOMBRE[tipo] ?? 'Tote'} ${numero}`;
 }
 
 /** El QR de una línea de producción de la planta: LN5. */

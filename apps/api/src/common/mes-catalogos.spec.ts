@@ -1,4 +1,5 @@
 import {
+  nombreDeRuta,
   resolverRuta,
   resolverTipoOrden,
   RutaCatalogo,
@@ -75,5 +76,29 @@ describe('resolverRuta', () => {
     expect(ruta('8')).toContain('no existe');
     expect(ruta('3.5')).toContain('no existe');
     expect(ruta('6')).toContain('retirada');
+  });
+});
+
+describe('alias de ruta', () => {
+  const CON_ALIAS: RutaCatalogo[] = [
+    { idRuta: 11, numero: 1, nombre: 'Corte', alias: 'Playera', activa: true },
+    { idRuta: 12, numero: 2, nombre: 'Láser', alias: null, activa: true },
+  ];
+
+  it('se ve el alias y, sin él, el nombre oficial', () => {
+    expect(nombreDeRuta(CON_ALIAS[0])).toBe('Playera');
+    expect(nombreDeRuta(CON_ALIAS[1])).toBe('Láser');
+    expect(nombreDeRuta({ nombre: 'Corte', alias: '  ' })).toBe('Corte');
+  });
+
+  it('la plantilla acepta el alias, el nombre oficial y el número', () => {
+    const id = (t: string) => {
+      const r = resolverRuta(t, CON_ALIAS);
+      return r.ok ? (r.ruta?.idRuta ?? null) : r.motivo;
+    };
+    expect(id('playera')).toBe(11);
+    expect(id('Corte')).toBe(11);
+    expect(id('1')).toBe(11);
+    expect(id('Láser')).toBe(12);
   });
 });

@@ -10,8 +10,18 @@ import { fechaCelda, textoCelda } from '../../common/excel-celda';
 import { parsearCodigoOp } from '../../common/op-codigo';
 import { mensajeOpNoEncontrada } from '../../common/op-otra-empresa';
 import { separarCantidad } from '../../common/cantidad-linea';
-import { resolverRuta, resolverTipoOrden } from '../../common/mes-catalogos';
+import {
+  nombreDeRuta,
+  resolverRuta,
+  resolverTipoOrden,
+} from '../../common/mes-catalogos';
 import { recalcularExportacion } from '../../common/mes-exportacion';
+import {
+  ajustarIngresoAutomatico,
+  borrarIngresoAutomatico,
+  hayLecturasReales,
+  ingresarLineasNuevas,
+} from '../produccion-mes/mes-ingreso-automatico';
 import { PrismaService } from '../../prisma/prisma.service';
 import { parcialesDeServicio } from '../../common/servicio-parcial';
 import { ligarMaterialesPendientes } from '../costeo-materiales/costeo-materiales.service';
@@ -380,7 +390,9 @@ export class CosteoOrdenesService {
               },
             },
             tallas: { include: { talla: true } },
-            ruta: { select: { idRuta: true, numero: true, nombre: true } },
+            ruta: {
+              select: { idRuta: true, numero: true, nombre: true, alias: true },
+            },
             tipoOrden: {
               select: { idTipoOrden: true, codigo: true, nombre: true },
             },
@@ -436,6 +448,13 @@ export class CosteoOrdenesService {
           const parcial = parciales.get(l.idLineaProduccion);
           return {
             ...l,
+            ruta: l.ruta
+              ? {
+                  idRuta: l.ruta.idRuta,
+                  numero: l.ruta.numero,
+                  nombre: nombreDeRuta(l.ruta),
+                }
+              : null,
             enviada: consumosPapel.length > 0 && !parcial,
             ...(parcial
               ? {
@@ -1142,6 +1161,7 @@ export class CosteoOrdenesService {
       const idOrdenPorCodigo = new Map<string, number>();
       let ordenesCreadas = 0;
       let lineasCreadas = 0;
+      const idsLineasNuevas: number[] = [];
 
       for (const f of filas) {
         if (
@@ -1233,6 +1253,7 @@ export class CosteoOrdenesService {
           },
         });
         lineasCreadas++;
+        idsLineasNuevas.push(linea.idLineaProduccion);
 
         const tallasValidas = f.tallas
           .map((t) => ({
@@ -1254,6 +1275,14 @@ export class CosteoOrdenesService {
           });
         }
       }
+
+      // Cada ítem nuevo entra de una vez a Diseño y a Corte (el MES lo ve ya).
+      await ingresarLineasNuevas(
+        tx,
+        idEmpresa,
+        idUsuarioActor,
+        idsLineasNuevas,
+      );
 
       // Los materiales (explosión) que se cargaron ANTES que su OP quedaron
       // sueltos, con el código como texto. Ahora que la OP existe se ligan, en
@@ -1386,7 +1415,7 @@ export class CosteoOrdenesService {
       .forEach((r) =>
         wsRutas.addRow([
           r.numero,
-          r.nombre,
+          nombreDeRuta(r),
           r.estaciones.map((e) => e.estacion.nombre).join(' > '),
         ]),
       );
@@ -1432,7 +1461,11 @@ export class CosteoOrdenesService {
       tipos: tipos.filter((t) => t.activo),
       rutas: rutas
         .filter((r) => r.activa)
-        .map((r) => ({ idRuta: r.idRuta, numero: r.numero, nombre: r.nombre })),
+        .map((r) => ({
+          idRuta: r.idRuta,
+          numero: r.numero,
+          nombre: nombreDeRuta(r),
+        })),
     };
   }
 
@@ -1784,6 +1817,12 @@ export class CosteoOrdenesService {
         // bultos del MES se ajustan en su siguiente lectura.
         await recalcularExportacion(tx, [idLinea]);
       }
+      // Cantidad o ruta nuevas con los bultos todavía intactos (solo el ingreso
+      // automático los tocó): se ajustan solos, sin esperar una lectura.
+      if (tallasNuevas || dto.idRuta !== undefined)
+        await ajustarIngresoAutomatico(tx, idEmpresa, idUsuarioActor, [
+          idLinea,
+        ]);
     });
 
     await this.auditoria.registrar({
@@ -1844,15 +1883,22 @@ export class CosteoOrdenesService {
       throw new ConflictException(
         'Este ítem tiene consumo de papel registrado (aunque esté anulado) y no se puede eliminar.',
       );
-    if (linea.bultos.length > 0)
+    // El ingreso automático de la importación no cuenta: solo las lecturas reales.
+    if (
+      linea.bultos.length > 0 &&
+      (await hayLecturasReales(this.prisma, [idLinea]))
+    )
       throw new ConflictException(
         'Este ítem ya tiene seguimiento en el MES (aunque esté anulado) y no se puede eliminar.',
       );
 
     // `linea_produccion_talla` tiene onDelete: Cascade hacia esta tabla —
     // no hace falta borrarlas antes.
-    await this.prisma.lineaProduccion.delete({
-      where: { idLineaProduccion: idLinea },
+    await this.prisma.$transaction(async (tx) => {
+      await borrarIngresoAutomatico(tx, [idLinea]);
+      await tx.lineaProduccion.delete({
+        where: { idLineaProduccion: idLinea },
+      });
     });
 
     await this.auditoria.registrar({
@@ -1906,12 +1952,17 @@ export class CosteoOrdenesService {
       throw new ConflictException(
         'Esta orden está o estuvo asignada a una Orden de Facturación y no se puede eliminar.',
       );
-    if (orden.lineasProduccion.some((l) => l.bultos.length > 0))
+    const idsLineas = orden.lineasProduccion.map((l) => l.idLineaProduccion);
+    if (
+      orden.lineasProduccion.some((l) => l.bultos.length > 0) &&
+      (await hayLecturasReales(this.prisma, idsLineas))
+    )
       throw new ConflictException(
         'Esta orden ya tiene seguimiento en el MES (aunque esté anulado) y no se puede eliminar.',
       );
 
     await this.prisma.$transaction(async (tx) => {
+      await borrarIngresoAutomatico(tx, idsLineas);
       // onDelete: Cascade cubre linea_produccion_talla; linea_produccion no
       // tiene cascade hacia orden_produccion (y no debería), así que las
       // líneas se borran explícitamente antes.

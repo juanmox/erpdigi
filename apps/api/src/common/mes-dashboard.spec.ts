@@ -85,14 +85,24 @@ describe('mes-dashboard', () => {
     ).toBe(
       'En este rango se entregan 312 órdenes: 41 vencidas, 18 vencen hoy, 96 ya se exportaron.',
     );
-    expect(fraseEntregas({ ordenes: 0, vencidas: 0, hoy: 0, exportadas: 0 })).toMatch(
-      /No hay órdenes/,
-    );
     expect(
-      frasePlanta({ hayLecturas: false, enPlanta: 0, ingresaron: 0, exportadas: 0 }),
+      fraseEntregas({ ordenes: 0, vencidas: 0, hoy: 0, exportadas: 0 }),
+    ).toMatch(/No hay órdenes/);
+    expect(
+      frasePlanta({
+        hayLecturas: false,
+        enPlanta: 0,
+        ingresaron: 0,
+        exportadas: 0,
+      }),
     ).toMatch(/Todavía no hay lecturas/);
     expect(
-      fraseTipos({ ordenes: 10, aExportar: 4, exportadas: 1, aTiempoPct: 87.6 }),
+      fraseTipos({
+        ordenes: 10,
+        aExportar: 4,
+        exportadas: 1,
+        aTiempoPct: 87.6,
+      }),
     ).toContain('88 %');
   });
 });

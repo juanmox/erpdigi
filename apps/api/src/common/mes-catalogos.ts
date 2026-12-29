@@ -19,7 +19,17 @@ export interface RutaCatalogo {
   idRuta: number;
   numero: number;
   nombre: string;
+  /** Nombre que se ve en pantalla en lugar del oficial. */
+  alias?: string | null;
   activa: boolean;
+}
+
+/** El nombre con que se ve una ruta: su alias si lo tiene. */
+export function nombreDeRuta(r: {
+  nombre: string;
+  alias?: string | null;
+}): string {
+  return r.alias?.trim() || r.nombre;
 }
 
 /** El id de NORMAL, el default de `linea_produccion.id_tipo_orden`. */
@@ -81,7 +91,7 @@ export function resolverTipoOrden(
 export type ResultadoRuta =
   { ok: true; ruta: RutaCatalogo | null } | { ok: false; motivo: string };
 
-/** Vacío = sin ruta. Acepta `3`, `R3`, `Ruta 3` o el nombre de la ruta. */
+/** Vacío = sin ruta. Acepta `3`, `R3`, `Ruta 3` su nombre o su alias. */
 export function resolverRuta(
   texto: string | null | undefined,
   catalogo: readonly RutaCatalogo[],
@@ -91,7 +101,9 @@ export function resolverRuta(
   const numero = /^(?:RUTA|R)?(\d+)$/.exec(k)?.[1];
   const ruta = numero
     ? catalogo.find((r) => r.numero === Number(numero))
-    : catalogo.find((r) => clave(r.nombre) === k);
+    : catalogo.find(
+        (r) => clave(r.nombre) === k || (!!r.alias && clave(r.alias) === k),
+      );
   if (!ruta) {
     const validas = catalogo
       .filter((r) => r.activa)
