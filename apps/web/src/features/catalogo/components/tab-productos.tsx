@@ -179,7 +179,7 @@ export function TabProductos() {
               variant="outline"
               size="sm"
               onClick={() => setImportSeccionesAbierto(true)}
-              title="Asigna la sección de reparto (la del reporte Órdenes actualizadas) a muchos productos con una plantilla."
+              title="Asigna la sección del reporte (la de Órdenes actualizadas) a muchos productos con una plantilla."
             >
               Secciones por producto
             </Button>
@@ -438,7 +438,7 @@ export function TabProductos() {
           setImportSeccionesAbierto(v)
           if (!v) invalidar()
         }}
-        titulo="Sección de reparto por producto"
+        titulo="Sección del reporte por producto"
         getError={(f) => f.error}
         getKey={(f) => f.fila}
         onDescargarPlantilla={() => catalogoApi.plantillaSecciones()}

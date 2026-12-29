@@ -152,19 +152,26 @@ function PrendasTodas({ filtros, alcance, children }: { filtros: FiltrosEstacion
                 <table className="w-full min-w-[640px] text-left text-xs">
                   <thead className="text-ink-muted">
                     <tr>
-                      <th className="py-1 pr-2 font-semibold">OP · Item</th>
-                      <th className="py-1 pr-2 font-semibold">Producto</th>
                       <th className="py-1 pr-2 font-semibold">Estilo · deporte</th>
+                      <th className="py-1 pr-2 font-semibold">Producto</th>
+                      <th className="py-1 pr-2 font-semibold">OP · Item</th>
                       <th className="py-1 pr-2 font-semibold">Tallas</th>
                       <th className="py-1 text-right font-semibold">Total</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {e.items.map((i) => (
-                      <tr key={`${i.codigoOrden}-${i.codigoLine}`} className="border-t border-border align-top">
+                    {e.items.map((i, n) => {
+                      // El estilo y el deporte se escriben una vez por grupo y una línea más gruesa marca dónde cambia.
+                      const nuevoGrupo = n === 0 || e.items[n - 1].estilo !== i.estilo || e.items[n - 1].deporte !== i.deporte
+                      return (
+                      <tr key={`${i.codigoOrden}-${i.codigoLine}`} className={`align-top ${nuevoGrupo ? 'border-t-2 border-border' : 'border-t border-border/50'}`}>
                         <td className="py-1 pr-2">
-                          <b>{i.codigoOrden}</b>
-                          <div className="text-ink-faint">{i.codigoLine}</div>
+                          {nuevoGrupo && (
+                            <>
+                              <b>{i.estilo}</b>
+                              <div className="text-ink-faint">{i.deporte}</div>
+                            </>
+                          )}
                         </td>
                         <td className="py-1 pr-2">
                           <b>{i.producto}</b>
@@ -173,9 +180,9 @@ function PrendasTodas({ filtros, alcance, children }: { filtros: FiltrosEstacion
                           </div>
                         </td>
                         <td className="py-1 pr-2">
-                          {i.estilo}
+                          <b>{i.codigoOrden}</b>
                           <div className="text-ink-faint">
-                            {i.deporte}
+                            {i.codigoLine}
                             {i.subestaciones.length > 0 && ` · ${i.subestaciones.join(', ')}`}
                           </div>
                         </td>
@@ -187,7 +194,8 @@ function PrendasTodas({ filtros, alcance, children }: { filtros: FiltrosEstacion
                           {i.unidad === 'yd' && ' yd'}
                         </td>
                       </tr>
-                    ))}
+                    )
+                    })}
                   </tbody>
                 </table>
               </div>

@@ -41,7 +41,7 @@ function etiquetaEntidad(entidad: string): string {
     'recetas.lineas': 'Líneas de producto',
     'recetas.generos': 'Géneros',
     'recetas.composiciones': 'Composiciones',
-    'recetas.secciones_reparto': 'Secciones de reparto',
+    'recetas.secciones_reparto': 'Secciones del reporte',
     usuarios: 'Usuarios',
     usuario_empresa_rol: 'Roles de usuario',
     roles: 'Roles',

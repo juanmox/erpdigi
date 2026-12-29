@@ -5,7 +5,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 
 /**
- * Asignación masiva de la «sección de reparto» de los productos, por plantilla
+ * Asignación masiva de la «sección del reporte» de los productos, por plantilla
  * (Código · Sección). Es el agrupador del reporte «Órdenes actualizadas».
  *
  * Reglas de la celda Sección:
@@ -67,7 +67,7 @@ export class ProductosSeccionesService {
     wb.creator = 'Digitexsa ERP';
     const ws = wb.addWorksheet('Secciones por producto');
     ws.mergeCells('A1:B1');
-    ws.getCell('A1').value = 'Sección de reparto por producto';
+    ws.getCell('A1').value = 'Sección del reporte por producto';
     ws.getCell('A1').font = { bold: true, size: 14, color: { argb: AZUL } };
     ws.mergeCells('A2:B2');
     ws.getCell('A2').value =
@@ -76,7 +76,7 @@ export class ProductosSeccionesService {
     ws.getCell('A2').alignment = { wrapText: true, vertical: 'top' };
     ws.getRow(2).height = 42;
     const enc = ws.getRow(4);
-    enc.values = ['Código de producto', 'Sección de reparto'];
+    enc.values = ['Código de producto', 'Sección del reporte'];
     enc.eachCell((c) => {
       c.font = { bold: true, color: { argb: 'FFFFFFFF' } };
       c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: AZUL } };
@@ -86,7 +86,7 @@ export class ProductosSeccionesService {
     ws.views = [{ state: 'frozen', ySplit: 4 }];
 
     const wr = wb.addWorksheet('Secciones existentes');
-    wr.getRow(1).values = ['Secciones de reparto activas'];
+    wr.getRow(1).values = ['Secciones del reporte activas'];
     wr.getRow(1).font = { bold: true };
     secciones.forEach((s, i) => (wr.getRow(i + 2).getCell(1).value = s.nombre));
     if (secciones.length === 0)

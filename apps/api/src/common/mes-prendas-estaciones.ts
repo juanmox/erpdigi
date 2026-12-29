@@ -81,6 +81,21 @@ export const SIN_DEPORTE_DETALLE = 'Sin deporte';
 
 const alfa = (a: string, b: string) => a.localeCompare(b, 'es');
 
+/**
+ * Estilo de prenda y luego deporte, alfabético; «Sin estilo» y «Sin deporte» al final de
+ * su grupo para que lo no clasificado no se mezcle con lo demás.
+ */
+const porEstiloYDeporte = (
+  x: { estilo: string; deporte: string },
+  y: { estilo: string; deporte: string },
+) =>
+  Number(x.estilo === SIN_ESTILO_DETALLE) -
+    Number(y.estilo === SIN_ESTILO_DETALLE) ||
+  alfa(x.estilo, y.estilo) ||
+  Number(x.deporte === SIN_DEPORTE_DETALLE) -
+    Number(y.deporte === SIN_DEPORTE_DETALLE) ||
+  alfa(x.deporte, y.deporte);
+
 export function prendasPorEstacion(items: ItemEnPlanta[]): PrendasPorEstacion {
   const ordenTalla = new Map<string, number>();
   const todasOrdenes = new Set<string>();
@@ -216,9 +231,13 @@ export function prendasPorEstacion(items: ItemEnPlanta[]): PrendasPorEstacion {
       productos.set(b.producto, p);
     }
 
+    // Estación (ya viene ordenada), luego estilo, deporte, producto y por último OP e ítem.
     filas.sort(
       (x, y) =>
-        alfa(x.codigoOrden, y.codigoOrden) || alfa(x.codigoLine, y.codigoLine),
+        porEstiloYDeporte(x, y) ||
+        alfa(x.producto, y.producto) ||
+        alfa(x.codigoOrden, y.codigoOrden) ||
+        alfa(x.codigoLine, y.codigoLine),
     );
     const porProducto: FilaProducto[] = [...productos.values()]
       .map((p) => ({
@@ -236,7 +255,7 @@ export function prendasPorEstacion(items: ItemEnPlanta[]): PrendasPorEstacion {
         piezas: p.piezas,
         ordenes: p.ordenesSet.size,
       }))
-      .sort((x, y) => alfa(x.producto, y.producto));
+      .sort((x, y) => porEstiloYDeporte(x, y) || alfa(x.producto, y.producto));
 
     resultado.push({
       idEstacion: e.base.idEstacion,

@@ -55,7 +55,7 @@ const ETIQUETAS: Record<string, Etiqueta> = {
   'recetas.lineas': { singular: 'una línea de producto' },
   'recetas.generos': { singular: 'un género' },
   'recetas.composiciones': { singular: 'una composición' },
-  'recetas.secciones_reparto': { singular: 'una sección de reparto' },
+  'recetas.secciones_reparto': { singular: 'una sección del reporte' },
   usuarios: { singular: 'un usuario' },
   'core.usuarios': { singular: 'un usuario' },
   usuario_empresa_rol: {

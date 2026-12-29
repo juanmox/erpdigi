@@ -329,7 +329,7 @@ function hojaAvisos(wb: ExcelJS.Workbook, a: AvisosReporte) {
     ]);
   for (const p of a.productosSinSeccion)
     ws.addRow([
-      'Producto sin sección de reparto',
+      'Producto sin sección del reporte',
       `${p.codigo} (${p.items} ítem${p.items === 1 ? '' : 's'})`,
       `Se repartió por su estilo (${p.estilo ?? 'sin estilo'}). Asignarle una sección en Gestión de datos → Productos.`,
     ]);

@@ -48,7 +48,7 @@ const TIPOS: {
   },
   {
     tipo: 'secciones',
-    titulo: 'Secciones de reparto',
+    titulo: 'Secciones del reporte',
     columna: 'Sección',
     singular: 'sección',
     ayuda:

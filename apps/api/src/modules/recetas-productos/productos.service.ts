@@ -497,7 +497,7 @@ export class ProductosService {
       'Línea',
       'Género',
       'Composición',
-      'Sección de reparto',
+      'Sección del reporte',
     ];
     headerRow.eachCell(estiloEncabezado);
 
@@ -669,7 +669,7 @@ export class ProductosService {
       ]);
     if (cambia(nuevos.idSeccionReparto, actuales?.idSeccionReparto))
       revisiones.push([
-        'La sección de reparto',
+        'La sección del reporte',
         'retirada',
         () =>
           p.seccionReparto.findUnique({

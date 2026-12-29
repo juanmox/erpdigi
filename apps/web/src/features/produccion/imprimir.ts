@@ -161,17 +161,18 @@ export function imprimirPrendasPorEstacion(r: PrendasPorEstacion, marca: MarcaEm
       (e) => `<section>
         <h2>${esc(e.nombre)} <span class="n">${e.ordenes} OP · ${e.piezas} prendas${e.yardas > 0 ? ` · ${e.yardas} yd` : ''}</span></h2>
         <table>
-          <thead><tr><th class="op">OP</th><th class="cod">Producto</th><th>Estilo · deporte</th><th>Tallas</th><th class="r">Total</th></tr></thead>
+          <thead><tr><th class="est">Estilo · deporte</th><th class="cod">Producto</th><th class="op">OP · Item</th><th>Tallas</th><th class="r">Total</th></tr></thead>
           <tbody>${e.items
-            .map(
-              (i) => `<tr>
-                <td class="op">${esc(i.codigoOrden)}<br><span class="d">${esc(i.codigoLine)}</span></td>
+            .map((i, n) => {
+              const nuevo = n === 0 || e.items[n - 1].estilo !== i.estilo || e.items[n - 1].deporte !== i.deporte
+              return `<tr${nuevo ? ' class="g"' : ''}>
+                <td class="est">${nuevo ? `<b>${esc(i.estilo)}</b><br><span class="d">${esc(i.deporte)}</span>` : ''}</td>
                 <td class="cod"><b>${esc(i.producto)}</b><br><span class="d">${esc(i.descripcion)}</span></td>
-                <td>${esc(i.estilo)}<br><span class="d">${esc(i.deporte)}</span>${i.subestaciones.length ? `<br><span class="d">${esc(i.subestaciones.join(', '))}</span>` : ''}</td>
+                <td class="op">${esc(i.codigoOrden)}<br><span class="d">${esc(i.codigoLine)}</span>${i.subestaciones.length ? `<br><span class="d">${esc(i.subestaciones.join(', '))}</span>` : ''}</td>
                 <td>${esc(i.tallas.length ? i.tallas.map((t) => `${t.talla} ${t.cantidad}`).join(' · ') : i.unidad === 'yd' ? 'Servicio por yardas' : 'Sin desglose')}</td>
                 <td class="r">${i.cantidad}${i.unidad === 'yd' ? ' yd' : ''}</td>
-              </tr>`,
-            )
+              </tr>`
+            })
             .join('')}</tbody>
         </table>
       </section>`,
@@ -189,7 +190,8 @@ export function imprimirPrendasPorEstacion(r: PrendasPorEstacion, marca: MarcaEm
     th,td{border:1px solid #888;padding:3px 5px;vertical-align:top;overflow-wrap:break-word;text-align:left;}
     th{background:#eee;}
     tr{page-break-inside:avoid;}
-    .op{width:14%;} .cod{width:30%;} .r{width:8%;text-align:right;font-weight:bold;}
+    .est{width:13%;} .op{width:14%;} .cod{width:30%;} .r{width:8%;text-align:right;font-weight:bold;}
+    tr.g td{border-top:2px solid #333;}
     .d{color:#555;font-size:9.5px;}
   </style></head><body>
     ${encabezadoMarcaHTML(marca, 40, 180)}

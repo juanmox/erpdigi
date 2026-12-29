@@ -346,7 +346,7 @@ export function ModalProducto({ producto, open, onOpenChange, onGuardado }: Moda
           />
           <SelectCatalogoProducto
             tipo="secciones"
-            etiqueta="Sección de reparto"
+            etiqueta="Sección del reporte"
             articulo="la"
             valor={idSeccionReparto}
             onChange={setIdSeccionReparto}

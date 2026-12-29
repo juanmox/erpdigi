@@ -266,7 +266,7 @@ Reporte en Excel de lo que planificación mandó actualizado, con una sección d
 El reporte no muestra ceros. «Pendiente» = todavía sin salida de bodega. Propuesta de secciones por revisar: `docs/secciones-reparto-propuesta.xlsx`.
 Pendiente del usuario: revisarla y cargarla en producción; decidir si «sección de reparto» se llama «Sección del reporte» en pantalla.
 
-## MES: rollos, alias de ruta, prendas por estación, acceso por estación y Corte + Diseño en paralelo (2026-12-24, SOLO LOCAL, sin commitear)
+## MES: rollos, alias de ruta, prendas por estación, acceso por estación y Corte + Diseño en paralelo (2026-12-24, desplegado el 2026-12-28)
 Cinco pedidos de planta (migraciones `20261224120000`, `20261224130000` y `20261224140000`, cada una con su `rollback.sql`).
 - **Rollos** (`produccion.contenedor.tipo = 'ROLLO'`, QR `RL<n>`, nombre «Rollo 12»): un rollo lleva varias OP, igual que un tote pero **sin rack**. Banderas
   `estacion.usa_rollo` (Diseño con su subestación Montaje, Impresión y Transferencia); se vacía solo al entrar a una estación sin rollos (`bajaDelContenedor`).
@@ -296,9 +296,27 @@ Cinco pedidos de planta (migraciones `20261224120000`, `20261224130000` y `20261
 - **Verificado en local** (usuarios y datos de prueba borrados por id): 225 pruebas unitarias; por API rollos, alias, prendas por estación (cuadrado contra SQL), acceso
   por estación y las dos pistas (import con ruta 1, Láser y sin ruta; salida parcial de Corte; aviso; anular; subir y bajar cantidad; cambio de ruta; borrar; tote con
   bulto de Corte); navegador a 1500 y 390 px sin desborde y con consola limpia.
-- ⚠️ **Al desplegar**: respaldo de `produccion`, `costeo` y `core`; migraciones; seed por separado (permisos `produccion.ruta.alias` y `produccion.estacion.todas`; quien los
-  reciba vuelve a entrar); verificar antes que producción siga con 0 lecturas del MES; medir la interrupción de la API. Prender el interruptor de acceso y asignar las
-  estaciones a cada operario es decisión de personas, desde Configuración de planta.
+- **Orden del reporte «todas las estaciones» (2026-12-29, SOLO LOCAL, sin commitear)**: dentro de cada estación va estilo → deporte → producto → OP · Item (lo sin estilo o sin
+  deporte al final de su grupo), en la regla común `mes-prendas-estaciones.ts` (con spec), así que pantalla, impresión y Excel coinciden. En pantalla e impresión el estilo y el
+  deporte se escriben una vez por grupo, con una línea más marcada donde cambian, y las columnas pasan a Estilo · deporte | Producto | OP · Item. En el Excel, Estilo y Deporte van
+  antes del código de producto.
+- ✅ **Desplegado el 2026-12-28 22:38 (`b02a496`)**, de noche y sin actividad (0 acciones en los 30 min previos). ⚠️ **Producción ya NO tenía 0 lecturas del MES**: tenía
+  1,762 lecturas y 2,759 bultos (la planta ya escanea), así que las migraciones se **ensayaron antes sobre una copia fresca de producción** (aplican sin tocar datos, todos los
+  bultos quedan en la pista PRINCIPAL) y la API se probó contra esa copia (endpoints de Estaciones, Dashboard, Seguimiento y una salida parcial real con su anulación).
+  Respaldo `~/backups/mes-paralelo-antes-20261228-223419.sql` (core, costeo, produccion, recetas). **La API no respondió ~1.3 s** y la web 0 (web compilada en `dist.nuevo` y
+  cambiada con `mv`; la anterior quedó en `apps/web/dist.anterior-mes-paralelo`). Seed aparte: `produccion.ruta.alias` (ADMIN, MES_CONFIGURACION) y `produccion.estacion.todas`
+  (ADMIN, SUPERVISOR_PRODUCCION); quien los reciba vuelve a entrar. El interruptor de acceso por estación sigue **apagado**; prenderlo y asignar estaciones a cada operario es
+  decisión de personas, desde Configuración de planta. Las OP ya cargadas no tienen el ingreso automático a Corte/Diseño (no es retroactivo): solo las que se importen desde ahora.
+
+## Receta por talla: papel textprint en lote y «Sección del reporte» (2026-12-28, SOLO LOCAL, sin commitear)
+- **«Sección de reparto» se llama «Sección del reporte» en pantalla**, plantillas, Excel y bitácora (decisión del usuario). Los nombres internos (`secciones_reparto`,
+  `seccionReparto`, `idSeccionReparto`) no cambian; la plantilla de secciones se lee por posición, así que los archivos armados siguen cargando.
+- **Papel textprint en las recetas** (`apps/api/scripts/agregar-papel-textprint.mjs`, solo revisión sin `--aplicar`; `--informe archivo.xlsx` guarda el detalle). Idea del usuario:
+  poner textprint (173014) en todas las recetas que no tienen papel de rollo y corregir a mano las que no lo usan, antes de prender el interruptor de receta por talla.
+  Medido en la copia local: 329 recetas con líneas; 30 ya tienen textprint; **162 se les agregaría** (consumo = Consumo Estándar vigente de la talla base, área Diseño, un solo
+  valor); **137 quedan a mano** (81 sin estándar en la talla base, 28 que en producción usaron también Digital Protect, 22 sin talla base, 6 sin producto). Sube el costo de esas
+  recetas entre Q0.51 y Q11.68 por prenda (mediana Q5.28). Las 140 sin producción entran como textprint por defecto. **No se ha aplicado en ninguna base**; en producción pide
+  respaldo y aprobación. Liberar las tallas sigue siendo producto por producto.
 
 ## Costeo Real — módulo nuevo en construcción (Fase 3 adelantada)
 Especificación completa en `PROMPT_CLAUDE_CODE.md` (830+ líneas, no se repite aquí), con hallazgos

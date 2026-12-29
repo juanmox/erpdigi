@@ -29,6 +29,63 @@ const item = (extra: Partial<ItemEnPlanta>): ItemEnPlanta => ({
 });
 
 describe('prendas de todas las estaciones', () => {
+  it('ordena por estilo, luego deporte, luego producto y OP; lo sin clasificar al final', () => {
+    const f = (n: number, extra: Partial<ItemEnPlanta>) =>
+      item({
+        idLineaProduccion: n,
+        codigoLine: `L-${n}`,
+        claveOrden: `1:${extra.codigoOrden ?? '26OP000001'}`,
+        ...extra,
+      });
+    const r = prendasPorEstacion([
+      f(1, {
+        codigoOrden: '26OP000010',
+        estilo: 'PANTS',
+        deporte: 'Football',
+        producto: 'B',
+      }),
+      f(2, {
+        codigoOrden: '26OP000011',
+        estilo: 'JERSEY',
+        deporte: 'Baseball',
+        producto: 'A',
+      }),
+      f(3, {
+        codigoOrden: '26OP000005',
+        estilo: null,
+        deporte: null,
+        producto: 'Z',
+      }),
+      f(4, {
+        codigoOrden: '26OP000012',
+        estilo: 'JERSEY',
+        deporte: 'Football',
+        producto: 'C',
+      }),
+      f(5, {
+        codigoOrden: '26OP000002',
+        estilo: 'JERSEY',
+        deporte: 'Football',
+        producto: 'C',
+      }),
+      f(6, {
+        codigoOrden: '26OP000003',
+        estilo: 'JERSEY',
+        deporte: 'Football',
+        producto: 'A',
+      }),
+    ]);
+    const orden = r.estaciones[0].items.map((i) => i.codigoLine);
+    // JERSEY/Baseball, JERSEY/Football (A, luego C por OP), PANTS, y al final sin estilo
+    expect(orden).toEqual(['L-2', 'L-6', 'L-5', 'L-4', 'L-1', 'L-3']);
+    expect(r.estaciones[0].porProducto.map((p) => p.producto)).toEqual([
+      'A',
+      'C',
+      'B',
+      'Z',
+    ]);
+  });
+
   it('lleva el código de producto y las tallas de cada ítem', () => {
     const r = prendasPorEstacion([item({})]);
     expect(r.estaciones).toHaveLength(1);
