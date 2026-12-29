@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
-import { FileSpreadsheet, Printer } from 'lucide-react'
-import { useState, type ReactNode } from 'react'
+import { ChevronDown, ChevronRight, FileSpreadsheet, Printer } from 'lucide-react'
+import { Fragment, useState, type ReactNode } from 'react'
 import { useMarcaEmpresa } from '@/app/marca-empresa'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -10,7 +10,7 @@ import { ApiError } from '@/lib/api'
 import { avisarError } from '@/lib/avisos'
 import { mesApi } from '../api'
 import { imprimirPrendasPorEstacion, imprimirResumenPrendas } from '../imprimir'
-import type { EstacionResumen, FiltrosEstaciones, GrupoPrendas } from '../types'
+import type { EstacionResumen, FilaPrendasEstacion, FiltrosEstaciones, GrupoPrendas, PrendasPorEstacion } from '../types'
 import { tallasResumen } from '../utiles'
 
 function Fila({ nombre, g, total }: { nombre: string; g: GrupoPrendas; total?: boolean }) {
@@ -97,7 +97,73 @@ export function ResumenPrendas({
   )
 }
 
-/** Todas las estaciones a la vez, con el código de producto de cada ítem. */
+type EstacionTodas = PrendasPorEstacion['estaciones'][number]
+type FilaTodas = FilaPrendasEstacion
+
+interface GrupoDeporte {
+  deporte: string
+  items: FilaTodas[]
+}
+interface GrupoEstilo {
+  estilo: string
+  deportes: GrupoDeporte[]
+  items: FilaTodas[]
+}
+
+/** Los ítems ya vienen ordenados por estilo y deporte: aquí solo se agrupan, sin reordenar. */
+function agruparPorEstilo(items: FilaTodas[]): GrupoEstilo[] {
+  const estilos: GrupoEstilo[] = []
+  for (const i of items) {
+    let e = estilos[estilos.length - 1]
+    if (!e || e.estilo !== i.estilo) {
+      e = { estilo: i.estilo, deportes: [], items: [] }
+      estilos.push(e)
+    }
+    let d = e.deportes[e.deportes.length - 1]
+    if (!d || d.deporte !== i.deporte) {
+      d = { deporte: i.deporte, items: [] }
+      e.deportes.push(d)
+    }
+    d.items.push(i)
+    e.items.push(i)
+  }
+  return estilos
+}
+
+/** «12 ítems · 340 prendas · 80 yd» de un grupo. */
+function totalesDe(items: FilaTodas[]) {
+  const prendas = items.filter((i) => i.unidad === 'pz').reduce((s, i) => s + i.cantidad, 0)
+  const yardas = items.filter((i) => i.unidad === 'yd').reduce((s, i) => s + i.cantidad, 0)
+  const partes = [`${items.length} ${items.length === 1 ? 'ítem' : 'ítems'}`]
+  if (prendas > 0 || yardas === 0) partes.push(`${prendas} prendas`)
+  if (yardas > 0) partes.push(`${yardas} yd`)
+  return partes.join(' · ')
+}
+
+/** Una estación con pocos ítems se ve completa; una grande abre hasta los deportes y deja los ítems cerrados. */
+const ITEMS_PARA_CERRAR = 25
+
+const kEstacion = (e: EstacionTodas) => `e:${e.idEstacion}`
+const kEstilo = (e: EstacionTodas, estilo: string) => `s:${e.idEstacion}|${estilo}`
+const kDeporte = (e: EstacionTodas, estilo: string, deporte: string) => `d:${e.idEstacion}|${estilo}|${deporte}`
+
+function Encabezado({ abierto, nivel, titulo, detalle, onClick }: { abierto: boolean; nivel: 0 | 1 | 2; titulo: string; detalle: string; onClick: () => void }) {
+  const Icono = abierto ? ChevronDown : ChevronRight
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-expanded={abierto}
+      className={`flex w-full items-center gap-2 py-1.5 text-left hover:bg-muted/60 ${nivel === 0 ? 'px-0' : nivel === 1 ? 'bg-muted/40 px-2' : 'px-2 pl-7'}`}
+    >
+      <Icono className="size-4 shrink-0 text-ink-muted" aria-hidden />
+      <span className={nivel === 0 ? 'font-bold text-ink uppercase' : nivel === 1 ? 'font-bold text-ink uppercase' : 'font-semibold text-ink'}>{titulo}</span>
+      <span className="text-xs font-normal normal-case text-ink-muted">{detalle}</span>
+    </button>
+  )
+}
+
+/** Todas las estaciones a la vez, con el código de producto de cada ítem. Se contrae por estación, estilo y deporte. */
 function PrendasTodas({ filtros, alcance, children }: { filtros: FiltrosEstaciones; alcance: string[]; children?: ReactNode }) {
   const marca = useMarcaEmpresa()
   const { data, isLoading, error } = useQuery({
@@ -106,6 +172,8 @@ function PrendasTodas({ filtros, alcance, children }: { filtros: FiltrosEstacion
     refetchInterval: 60_000,
   })
   const [exportando, setExportando] = useState(false)
+  // Solo lo que la persona abrió o cerró a mano; lo demás sale de la regla de ITEMS_PARA_CERRAR.
+  const [manual, setManual] = useState<Record<string, boolean>>({})
   async function exportar() {
     setExportando(true)
     const hoy = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Guatemala' })
@@ -118,6 +186,24 @@ function PrendasTodas({ filtros, alcance, children }: { filtros: FiltrosEstacion
     }
   }
   const vacio = !data || data.estaciones.length === 0
+  const grandes = (e: EstacionTodas) => e.items.length > ITEMS_PARA_CERRAR
+  const abierto = (clave: string, porDefecto: boolean) => manual[clave] ?? porDefecto
+  const alternar = (clave: string, porDefecto: boolean) => setManual((m) => ({ ...m, [clave]: !(m[clave] ?? porDefecto) }))
+
+  /** 0 = todo abierto · 1 = estaciones abiertas y estilos cerrados · 2 = solo las estaciones. */
+  function aplicar(nivel: 0 | 1 | 2) {
+    if (!data) return
+    const m: Record<string, boolean> = {}
+    for (const e of data.estaciones) {
+      m[kEstacion(e)] = nivel < 2
+      for (const s of agruparPorEstilo(e.items)) {
+        m[kEstilo(e, s.estilo)] = nivel === 0
+        for (const d of s.deportes) m[kDeporte(e, s.estilo, d.deporte)] = nivel === 0
+      }
+    }
+    setManual(m)
+  }
+
   return (
     <>
       <div className="flex flex-wrap items-end justify-between gap-2">
@@ -140,67 +226,95 @@ function PrendasTodas({ filtros, alcance, children }: { filtros: FiltrosEstacion
           </p>
           <p className="text-xs text-ink-muted">Una OP puede estar en varias estaciones a la vez (por partes, o en Diseño y en Corte desde que se importa), así que las prendas de una estación no se suman con las de otra: el total repite lo que está en dos lugares.</p>
           {vacio && <p className="text-sm text-ink-faint">No hay nada en planta.</p>}
-          {data.estaciones.map((e) => (
-            <section key={e.idEstacion} className="rounded-lg border border-border p-3 text-sm">
-              <h3 className="mb-2 flex flex-wrap items-baseline gap-x-3 font-bold text-ink uppercase">
-                {e.nombre}
-                <span className="text-xs font-normal normal-case text-ink-muted">
-                  {e.ordenes} OP · {e.piezas} prendas{e.yardas > 0 && ` · ${e.yardas} yd`}
-                </span>
-              </h3>
-              <div className="overflow-x-auto">
-                <table className="w-full min-w-[640px] text-left text-xs">
-                  <thead className="text-ink-muted">
-                    <tr>
-                      <th className="py-1 pr-2 font-semibold">Estilo · deporte</th>
-                      <th className="py-1 pr-2 font-semibold">Producto</th>
-                      <th className="py-1 pr-2 font-semibold">OP · Item</th>
-                      <th className="py-1 pr-2 font-semibold">Tallas</th>
-                      <th className="py-1 text-right font-semibold">Total</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {e.items.map((i, n) => {
-                      // El estilo y el deporte se escriben una vez por grupo y una línea más gruesa marca dónde cambia.
-                      const nuevoGrupo = n === 0 || e.items[n - 1].estilo !== i.estilo || e.items[n - 1].deporte !== i.deporte
-                      return (
-                      <tr key={`${i.codigoOrden}-${i.codigoLine}`} className={`align-top ${nuevoGrupo ? 'border-t-2 border-border' : 'border-t border-border/50'}`}>
-                        <td className="py-1 pr-2">
-                          {nuevoGrupo && (
-                            <>
-                              <b>{i.estilo}</b>
-                              <div className="text-ink-faint">{i.deporte}</div>
-                            </>
-                          )}
-                        </td>
-                        <td className="py-1 pr-2">
-                          <b>{i.producto}</b>
-                          <div className="max-w-[18rem] truncate text-ink-faint" title={i.descripcion}>
-                            {i.descripcion}
-                          </div>
-                        </td>
-                        <td className="py-1 pr-2">
-                          <b>{i.codigoOrden}</b>
-                          <div className="text-ink-faint">
-                            {i.codigoLine}
-                            {i.subestaciones.length > 0 && ` · ${i.subestaciones.join(', ')}`}
-                          </div>
-                        </td>
-                        <td className="py-1 pr-2 text-ink-muted">
-                          {i.tallas.length > 0 ? i.tallas.map((t) => `${t.talla} ${t.cantidad}`).join(' · ') : i.unidad === 'yd' ? 'Servicio por yardas' : 'Sin desglose'}
-                        </td>
-                        <td className="py-1 text-right font-bold tabular-nums">
-                          {i.cantidad}
-                          {i.unidad === 'yd' && ' yd'}
-                        </td>
-                      </tr>
-                    )
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            </section>
-          ))}
+          {!vacio && (
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <span className="text-ink-muted">Ver:</span>
+              <Button size="sm" variant="outline" onClick={() => aplicar(0)}>Todo abierto</Button>
+              <Button size="sm" variant="outline" onClick={() => aplicar(1)}>Por estilo</Button>
+              <Button size="sm" variant="outline" onClick={() => aplicar(2)}>Solo estaciones</Button>
+              <span className="text-ink-faint">o abrí y cerrá cada estación, estilo y deporte con un clic.</span>
+            </div>
+          )}
+          {data.estaciones.map((e) => {
+            const abiertaE = abierto(kEstacion(e), true)
+            return (
+              <section key={e.idEstacion} className="rounded-lg border border-border px-3 py-1 text-sm">
+                <Encabezado
+                  abierto={abiertaE}
+                  nivel={0}
+                  titulo={e.nombre}
+                  detalle={`${e.ordenes} OP · ${e.piezas} prendas${e.yardas > 0 ? ` · ${e.yardas} yd` : ''}`}
+                  onClick={() => alternar(kEstacion(e), true)}
+                />
+                {abiertaE && (
+                  <div className="overflow-x-auto pb-2">
+                    <table className="w-full min-w-[640px] text-left text-xs">
+                      <thead className="text-ink-muted">
+                        <tr>
+                          <th className="py-1 pr-2 font-semibold">Producto</th>
+                          <th className="py-1 pr-2 font-semibold">OP · Item</th>
+                          <th className="py-1 pr-2 font-semibold">Tallas</th>
+                          <th className="py-1 text-right font-semibold">Total</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {agruparPorEstilo(e.items).map((s) => {
+                          const abiertoS = abierto(kEstilo(e, s.estilo), true)
+                          return (
+                            <Fragment key={s.estilo}>
+                              <tr className="border-t-2 border-border">
+                                <td colSpan={4} className="p-0">
+                                  <Encabezado abierto={abiertoS} nivel={1} titulo={s.estilo} detalle={totalesDe(s.items)} onClick={() => alternar(kEstilo(e, s.estilo), true)} />
+                                </td>
+                              </tr>
+                              {abiertoS &&
+                                s.deportes.map((d) => {
+                                  const abiertoD = abierto(kDeporte(e, s.estilo, d.deporte), !grandes(e))
+                                  return (
+                                    <Fragment key={d.deporte}>
+                                      <tr className="border-t border-border/60">
+                                        <td colSpan={4} className="p-0">
+                                          <Encabezado abierto={abiertoD} nivel={2} titulo={d.deporte} detalle={totalesDe(d.items)} onClick={() => alternar(kDeporte(e, s.estilo, d.deporte), !grandes(e))} />
+                                        </td>
+                                      </tr>
+                                      {abiertoD &&
+                                        d.items.map((i) => (
+                                          <tr key={`${i.codigoOrden}-${i.codigoLine}`} className="border-t border-border/40 align-top">
+                                            <td className="py-1 pr-2 pl-7">
+                                              <b>{i.producto}</b>
+                                              <div className="max-w-[18rem] truncate text-ink-faint" title={i.descripcion}>
+                                                {i.descripcion}
+                                              </div>
+                                            </td>
+                                            <td className="py-1 pr-2">
+                                              <b>{i.codigoOrden}</b>
+                                              <div className="text-ink-faint">
+                                                {i.codigoLine}
+                                                {i.subestaciones.length > 0 && ` · ${i.subestaciones.join(', ')}`}
+                                              </div>
+                                            </td>
+                                            <td className="py-1 pr-2 text-ink-muted">
+                                              {i.tallas.length > 0 ? i.tallas.map((t) => `${t.talla} ${t.cantidad}`).join(' · ') : i.unidad === 'yd' ? 'Servicio por yardas' : 'Sin desglose'}
+                                            </td>
+                                            <td className="py-1 text-right font-bold tabular-nums">
+                                              {i.cantidad}
+                                              {i.unidad === 'yd' && ' yd'}
+                                            </td>
+                                          </tr>
+                                        ))}
+                                    </Fragment>
+                                  )
+                                })}
+                            </Fragment>
+                          )
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </section>
+            )
+          })}
         </>
       )}
     </>

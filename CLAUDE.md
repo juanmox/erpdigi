@@ -296,10 +296,13 @@ Cinco pedidos de planta (migraciones `20261224120000`, `20261224130000` y `20261
 - **Verificado en local** (usuarios y datos de prueba borrados por id): 225 pruebas unitarias; por API rollos, alias, prendas por estación (cuadrado contra SQL), acceso
   por estación y las dos pistas (import con ruta 1, Láser y sin ruta; salida parcial de Corte; aviso; anular; subir y bajar cantidad; cambio de ruta; borrar; tote con
   bulto de Corte); navegador a 1500 y 390 px sin desborde y con consola limpia.
-- **Orden del reporte «todas las estaciones» (2026-12-29, SOLO LOCAL, sin commitear)**: dentro de cada estación va estilo → deporte → producto → OP · Item (lo sin estilo o sin
+- **Orden del reporte «todas las estaciones» (2026-12-29, desplegado el mismo día en `8b7e2ee`)**: dentro de cada estación va estilo → deporte → producto → OP · Item (lo sin estilo o sin
   deporte al final de su grupo), en la regla común `mes-prendas-estaciones.ts` (con spec), así que pantalla, impresión y Excel coinciden. En pantalla e impresión el estilo y el
   deporte se escriben una vez por grupo, con una línea más marcada donde cambian, y las columnas pasan a Estilo · deporte | Producto | OP · Item. En el Excel, Estilo y Deporte van
   antes del código de producto.
+- **Reporte «todas las estaciones» colapsable (2026-12-29, SOLO LOCAL, sin commitear)**: en pantalla cada estación, cada estilo y cada deporte se abre y se cierra con un clic, con sus
+  totales (ítems · prendas · yd) en el encabezado, más tres atajos: «Todo abierto», «Por estilo» y «Solo estaciones». Una estación con más de 25 ítems abre hasta los deportes y deja los
+  ítems cerrados; una chica se ve completa. Solo es de pantalla: el impreso y el Excel siguen mostrando todo. Código en `components/resumen-prendas.tsx` (`PrendasTodas`).
 - ✅ **Desplegado el 2026-12-28 22:38 (`b02a496`)**, de noche y sin actividad (0 acciones en los 30 min previos). ⚠️ **Producción ya NO tenía 0 lecturas del MES**: tenía
   1,762 lecturas y 2,759 bultos (la planta ya escanea), así que las migraciones se **ensayaron antes sobre una copia fresca de producción** (aplican sin tocar datos, todos los
   bultos quedan en la pista PRINCIPAL) y la API se probó contra esa copia (endpoints de Estaciones, Dashboard, Seguimiento y una salida parcial real con su anulación).
@@ -308,7 +311,7 @@ Cinco pedidos de planta (migraciones `20261224120000`, `20261224130000` y `20261
   (ADMIN, SUPERVISOR_PRODUCCION); quien los reciba vuelve a entrar. El interruptor de acceso por estación sigue **apagado**; prenderlo y asignar estaciones a cada operario es
   decisión de personas, desde Configuración de planta. Las OP ya cargadas no tienen el ingreso automático a Corte/Diseño (no es retroactivo): solo las que se importen desde ahora.
 
-## Receta por talla: papel textprint en lote y «Sección del reporte» (2026-12-28, SOLO LOCAL, sin commitear)
+## Receta por talla: papel textprint en lote y «Sección del reporte» (2026-12-28; el renombre se desplegó el 2026-12-29 en `8b7e2ee`, el script no se ha aplicado en ninguna base)
 - **«Sección de reparto» se llama «Sección del reporte» en pantalla**, plantillas, Excel y bitácora (decisión del usuario). Los nombres internos (`secciones_reparto`,
   `seccionReparto`, `idSeccionReparto`) no cambian; la plantilla de secciones se lee por posición, así que los archivos armados siguen cargando.
 - **Papel textprint en las recetas** (`apps/api/scripts/agregar-papel-textprint.mjs`, solo revisión sin `--aplicar`; `--informe archivo.xlsx` guarda el detalle). Idea del usuario:
